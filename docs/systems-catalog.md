@@ -1,7 +1,7 @@
 # Built-in systems catalog
 
 The package exports built-in constructors for discrete maps and continuous ODE systems. The
-`DynamicsKitWorkbench.jl` package exposes the same systems with documented parameters, defaults, and
+[DynamicsKitWorkbench.jl](https://github.com/victor-ci/DynamicsKitWorkbench.jl) package exposes the same systems with documented parameters, defaults, and
 presets; the analyses listed below are library capabilities available to any caller.
 
 ## System table
@@ -191,4 +191,4 @@ To contribute a new built-in system to the package:
 3. Add system tests in `test/test_systems.jl`.
 
 To also surface the system in the browser workbench, add a catalog spec in the separate
-`DynamicsKitWorkbench.jl` package — that lives with the workbench, not here.
+[DynamicsKitWorkbench.jl](https://github.com/victor-ci/DynamicsKitWorkbench.jl) package, where the workbench catalog lives.

@@ -372,5 +372,5 @@ sys = logistic_system()
 # ... then run brute_force_diagram / continuation_branch / bifurcation_map on `sys`.
 ```
 
-(The browser workbench, in the separate `DynamicsKitWorkbench.jl` package, can also import such a
+(The browser workbench, in the separate [DynamicsKitWorkbench.jl](https://github.com/victor-ci/DynamicsKitWorkbench.jl) package, can also import such a
 file and run analyses on it interactively.)

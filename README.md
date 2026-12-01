@@ -70,8 +70,8 @@ See [`docs/validation.md`](docs/validation.md) for focused test targets, CI deta
 
 ## Related
 
-The interactive browser **workbench** lives in the separate `DynamicsKitWorkbench.jl` package, which
-depends on this library. This library never depends on the workbench.
+The interactive browser **workbench** lives in the separate [DynamicsKitWorkbench.jl](https://github.com/victor-ci/DynamicsKitWorkbench.jl) package,
+which depends on this library. This library never depends on the workbench.
 
 ## License
 
