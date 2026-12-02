@@ -4,7 +4,7 @@ This directory is the public documentation catalog for **DynamicsKit.jl** — th
 scripted bifurcation analysis: parameter sweeps, continuation, atlas discovery, plotting, saving,
 loading, and reproducible experiments.
 
-> The interactive browser workbench is a **separate package**, `DynamicsKitWorkbench.jl`, which
+> The interactive browser workbench is a **separate package**, [DynamicsKitWorkbench.jl](https://github.com/victor-ci/DynamicsKitWorkbench.jl), which
 > depends on this library. UI/HTTP/frontend instructions live in that repository, not here.
 
 ## Documentation map
