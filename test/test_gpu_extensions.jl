@@ -146,8 +146,15 @@ using TOML
             @test isfile(joinpath(ext_dir, filename))
         end
 
-        # No stray/undeclared extension mappings beyond the three this file checks.
-        @test Set(keys(extensions_table)) == Set(first.(extensions))
+        # No stray/undeclared extension mappings beyond the three GPU vendors and the
+        # non-GPU extensions listed here.
+        other_extensions = Dict("DynamicsKitDynamicalSystemsBaseExt" => "DynamicalSystemsBase")
+        for (module_name, package_name) in other_extensions
+            @test get(extensions_table, module_name, nothing) == package_name
+            @test haskey(weakdeps_table, package_name)
+            @test isfile(joinpath(ext_dir, module_name * ".jl"))
+        end
+        @test Set(keys(extensions_table)) == union(Set(first.(extensions)), Set(keys(other_extensions)))
         # The three vendors this file checks are exactly DynamicsKit's known/enumerable GPU vendors.
         @test Set(last.(extensions)) == Set(DynamicsKit._KNOWN_GPU_VENDORS)
     end

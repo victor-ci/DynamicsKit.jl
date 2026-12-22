@@ -46,6 +46,7 @@ include("systems/switching_map.jl")            # switching map generator (Affine
 include("utils/config.jl")
 include("utils/io.jl")
 include("utils/coercion.jl")               # value coercion + JSON-plain helpers (analysis caches use these)
+include("utils/dynamicalsystems_interop.jl") # `to_dynamicalsystem`; methods in the DynamicalSystemsBase extension
 
 # Analysis
 include("analysis/parameter_mapping.jl")   # shared param-vector mapping (before sweeps)
@@ -153,6 +154,7 @@ export map_lyapunov_diagnostics, map_neighbor_seed_diagnostics, poincare_crossin
 
 # Exports — scripted-analysis helpers (consumed by reproducibility scripts).
 export select_ode_solver, collect_trajectory_seed_points
+export to_dynamicalsystem
 
 # Exports — analysis
 export brute_force_diagram, continuation_branch, continuation_branches, continuation_branch_diagnostics, continuation_atlas, atlas_branches, find_periodic_skeleton
