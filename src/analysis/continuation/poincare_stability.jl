@@ -127,23 +127,6 @@ function _poincare_event_corrected_jacobian(sys::ContinuousODE,
     return Matrix(flow_jacobian) .- f_event * ((section_gradient' * Matrix(flow_jacobian)) ./ denominator)
 end
 
-"""Build an augmented RHS for state plus state-transition matrix integration."""
-# Recomputes the state Jacobian via ForwardDiff every step and allocates each call; acceptable at
-# current problem sizes.
-function _variational_rhs(sys::ContinuousODE)
-    n = sys.dim
-    return function(dz, z, p, t)
-        state = @view z[1:n]
-        du = @view dz[1:n]
-        sys.f(du, state, p, t)
-        A = _ode_state_jacobian(sys, state, p, t)
-        Φ = reshape(@view(z[n + 1:end]), n, n)
-        dΦ = A * Matrix(Φ)
-        dz[n + 1:end] .= vec(dΦ)
-        nothing
-    end
-end
-
 """Advance a variational state slightly off the section before enabling root finding."""
 function _warmup_variational_from_section(sys::ContinuousODE,
                                           state::AbstractVector,
@@ -163,7 +146,8 @@ function _warmup_variational_from_section(sys::ContinuousODE,
 
     warmup_t = max(10initial_dt, 10min_crossing_time, min(0.05, max(sys.tspan_hint * 1e-3, initial_dt)))
     z0 = vcat(u0, vec(identity_jacobian))
-    prob = ODEProblem(_variational_rhs(sys), z0, (0.0, warmup_t), collect(Float64, params))
+    pv = collect(Float64, params)
+    prob = ODEProblem(_flow_variational_rhs(sys, sys.dim, sys.dim, pv), z0, (0.0, warmup_t), pv)
     sol = solve(
         prob,
         solver;
@@ -252,7 +236,7 @@ function _poincare_variational_segment(sys::ContinuousODE,
         )
         z0 = vcat(warm_state, vec(Matrix{Float64}(I, sys.dim, sys.dim)))
         local_tmax = (isnothing(tmax) ? sys.tspan_hint : tmax) * (2.0 ^ retry)
-        prob = ODEProblem(_variational_rhs(sys), z0, (0.0, local_tmax), params_vec)
+        prob = ODEProblem(_flow_variational_rhs(sys, sys.dim, sys.dim, params_vec), z0, (0.0, local_tmax), params_vec)
         solve(
             prob,
             solver;

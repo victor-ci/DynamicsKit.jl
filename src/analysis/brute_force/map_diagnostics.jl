@@ -874,41 +874,6 @@ function _estimate_continuous_poincare_largest_lyapunov(sys::ContinuousODE,
 end
 
 """
-Inline single-tangent variational RHS for `[u; v]` augmented state where `u` is the physical state
-(dim-dimensional) and `v` is one tangent vector. `dv/dt = J(u, t) * v` is computed via ForwardDiff.
-Duplicates the k=1 case of `_flow_variational_rhs` (in `lyapunov_spectrum.jl`) so that
-`map_diagnostics.jl` has no include-order dependency on the spectrum analysis.
-"""
-function _make_variational_rhs_1tangent(sys::ContinuousODE, pv::Vector{Float64})
-    dim = sys.dim
-    state_buf = zeros(Float64, dim)
-    field_buf = zeros(Float64, dim)
-    jac_buf   = zeros(Float64, dim, dim)
-    time_ref  = Ref(0.0)
-    f_field!  = (out, x) -> (sys.f(out, x, pv, time_ref[]); nothing)
-    jac_cfg   = ForwardDiff.JacobianConfig(f_field!, field_buf, state_buf)
-    return function (dz, z, p, t)
-        T = promote_type(eltype(z), eltype(dz), typeof(t))
-        if T === Float64
-            time_ref[] = t
-            copyto!(state_buf, 1, z, 1, dim)
-            ForwardDiff.jacobian!(jac_buf, f_field!, field_buf, state_buf, jac_cfg)
-            copyto!(dz, 1, field_buf, 1, dim)
-            mul!(@view(dz[dim+1:2dim]), jac_buf, @view(z[dim+1:2dim]))
-        else
-            u  = collect(T, @view z[1:dim])
-            du = Vector{T}(undef, dim)
-            sys.f(du, u, pv, t)
-            copyto!(dz, 1, du, 1, dim)
-            f_ad = x -> (out = similar(x); sys.f(out, x, pv, t); out)
-            J = ForwardDiff.jacobian(f_ad, u)
-            mul!(@view(dz[dim+1:2dim]), J, @view(z[dim+1:2dim]))
-        end
-        return nothing
-    end
-end
-
-"""
 Tangent-space largest transverse Lyapunov exponent estimator for continuous flows. Integrates one
 augmented trajectory `[u; v]` through the first variational equation. At each accepted Poincaré
 section return the return-time correction
@@ -977,7 +942,7 @@ function _estimate_variational_continuous_lyapunov(sys::ContinuousODE,
     all(iszero, v0) && return _lyapunov_estimate_result(NaN, :degenerate_section, 0)
 
     pv = collect(Float64, params)
-    rhs! = _make_variational_rhs_1tangent(sys, pv)
+    rhs! = _flow_variational_rhs(sys, dim, 1, pv)
     z0 = vcat(state, v0)
 
     # Running accumulators — all captured by the callback closure.

@@ -52,6 +52,7 @@ include("utils/dynamicalsystems_interop.jl") # `to_dynamicalsystem`; methods in 
 include("analysis/parameter_mapping.jl")   # shared param-vector mapping (before sweeps)
 include("analysis/solvers.jl")             # public ODE solver selection
 include("analysis/compute_backend.jl")     # optional GPU backend selection (before the sweeps that accept it)
+include("analysis/variational.jl")         # flow variational right-hand side (before its users)
 include("analysis/brute_force.jl")
 include("analysis/lyapunov.jl")
 include("analysis/lyapunov_spectrum.jl")
