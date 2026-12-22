@@ -1179,6 +1179,8 @@ basins = basins_of_attraction(henon_map(), BasinsConfig(
 plot_basins(basins)
 ```
 
+Cells hold the detected period, `0` where none was found up to `max_period`, and `-1` where the orbit diverged (set `divergence_cutoff` to stop diverging orbits early; by default only non-finite states count). `plot_basins` draws diverged cells in their own color.
+
 For higher-dimensional systems, use `x_index`, `y_index`, and `ic_template` to choose which state dimensions the grid varies.
 
 `BasinsResult` now keeps the chosen `x_index`, `y_index`, and resolved `ic_template` so saved results preserve the slice-plane definition that produced the heatmap.

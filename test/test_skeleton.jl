@@ -135,5 +135,20 @@
         @test converged
         @test isapprox(x, target; rtol=1e-12)
     end
-end
 
+    @testset "Skeleton cache is keyed to the library version" begin
+        henon = henon_map()
+        mktempdir() do dir
+            file = joinpath(dir, "skeleton.jld2")
+            first = find_periodic_skeleton(henon, [1], 1.2; params=[1.2, 0.3], cache_file=file, threaded=false)
+            @test !isempty(first)
+            @test isfile(file)
+            DynamicsKit.JLD2.jldsave(file; results=Any[],
+                metadata=Dict{String, Any}("libraryVersion" => DynamicsKit._library_version()))
+            @test isempty(find_periodic_skeleton(henon, [1], 1.2; params=[1.2, 0.3], cache_file=file, threaded=false))
+            DynamicsKit.JLD2.jldsave(file; results=Any[], metadata=Dict{String, Any}("libraryVersion" => "0.0.0"))
+            @test length(find_periodic_skeleton(henon, [1], 1.2; params=[1.2, 0.3], cache_file=file, threaded=false)) ==
+                  length(first)
+        end
+    end
+end

@@ -247,4 +247,16 @@
         plus_labels = [k for (k, att) in attractors if mean(u[1] for u in att) > 0]
         @test count(in(plus_labels), basins) / length(basins) ≈ exact_plus atol = 1e-12
     end
+
+    @testset "escaping seeds" begin
+        # On coarser grids the recurrence mapper assigns escaping seeds that cross attractor cells
+        # to the attractor (10 of 3721 on 61 × 61, none on 151 × 151).
+        henon_basins = DynamicsKit.basins_of_attraction(henon, BasinsConfig(bif_param=1.4, fixed_params=[1.4, 0.3],
+            x_min=-2.0, x_max=2.0, x_steps=150, y_min=-2.0, y_max=2.0, y_steps=150, max_period=12, iterations=1000))
+        grid = (collect(henon_basins.x_grid), collect(henon_basins.y_grid))
+        boa = Attractors.basins_of_attraction(Attractors.BasinMapRecurrences(to_dynamicalsystem(henon; params=[1.4, 0.3]), grid;
+                                              sparse=false), grid; show_progress=false)
+        @test count(==(-1), henon_basins.periodicity) > 0
+        @test (henon_basins.periodicity .== -1) == (Attractors.extract_basins(boa) .== -1)
+    end
 end

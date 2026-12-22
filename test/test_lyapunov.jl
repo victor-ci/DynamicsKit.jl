@@ -464,4 +464,27 @@ using Setfield
         reused = robust_chaos_certificate(cat, cfg; initial_point=ip, lyapunov_result=supplied)
         @test lyapunov_item(reused)["method"] == "two_trajectory"
     end
+
+    @testset "Map fields carry the separation through a default transient" begin
+        catmap = DiscreteMap((x, p) -> SVector(mod(2x[1] + x[2], 1.0), mod(x[1] + x[2], 1.0)), 2, [:a, :b], "Cat")
+        config = BifurcationMapConfig(a_min=0.0, a_max=1.0, a_steps=1, b_min=0.0, b_max=1.0, b_steps=1,
+            a_index=1, b_index=2, base_params=[0.0, 0.0], lyapunov_iterations=64)
+        @test map_effective_settings(config).lyapunov_transient == 20
+        field = lyapunov_field(catmap, config; initial_point=[0.31, 0.47])
+        # Every orbit of the cat map has the exponent ln((3 + √5)/2).
+        @test all(abs.(field.exponents .- log((3 + sqrt(5)) / 2)) .< 1e-8)
+    end
+
+    @testset "Flow two-trajectory separation stays above the crossing error" begin
+        rossler = rossler_oscillator()
+        p = [0.2, 0.2, 2.5]
+        x = collect_poincare_points(rossler, p; initial_point=[1.0, 1.0, 1.0], crossings=1, transient=400,
+                                    projected=false, reltol=1e-11, abstol=1e-11)[1]
+        reference = estimate_continuous_poincare_largest_lyapunov(rossler, p, x, 20, 200, 1e-6, Inf;
+            solver=DynamicsKit.Tsit5(), reltol=1e-11, abstol=1e-11).exponent
+        estimate = estimate_continuous_poincare_largest_lyapunov(rossler, p, x, 20, 200, 1e-8, Inf;
+            solver=DynamicsKit.Tsit5(), reltol=1e-9, abstol=1e-9).exponent
+        @test reference < 0
+        @test abs(estimate - reference) < 1e-4
+    end
 end

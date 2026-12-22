@@ -453,6 +453,8 @@ Configuration for basins of attraction computation.
 - `fixed_params`: Full parameter vector (bif_param overrides the relevant entry)
 - `param_index`: Which parameter slot holds the bifurcation parameter
 - `min_crossing_time`: Ignore section crossings before this time for continuous-time systems
+- `divergence_cutoff`: State amplitude beyond which a seed counts as diverged (`Inf`: only
+  non-finite states do); diverged seeds are labelled `-1`
 """
 @with_kw struct BasinsConfig
     bif_param::Float64
@@ -476,7 +478,10 @@ Configuration for basins of attraction computation.
     x_index::Int = 1
     y_index::Int = 2
     ic_template::Vector{Float64} = Float64[]
+    divergence_cutoff::Float64 = Inf
+    @assert max_period >= 1 "BasinsConfig.max_period must be >= 1"
     @assert isfinite(min_crossing_time) && min_crossing_time >= 0.0 "BasinsConfig.min_crossing_time must be finite and >= 0"
+    @assert divergence_cutoff > 0.0 "BasinsConfig.divergence_cutoff must be > 0 (Inf disables the amplitude test)"
 end
 
 """
@@ -501,7 +506,8 @@ Configuration for 2D bifurcation map (two-parameter periodicity sweep).
  - `multistability_initial_points`: Additional fixed initial conditions sampled per parameter cell for opt-in coexistence diagnostics
  - `lyapunov_enabled`: Compute optional largest-Lyapunov diagnostics for each map cell
  - `lyapunov_iterations`: Renormalized steps used for Lyapunov estimation; `0` selects an internal default
- - `lyapunov_transient`: Extra post-classification transient before Lyapunov estimation; `nothing` uses `0`
+ - `lyapunov_transient`: Extra post-classification transient before Lyapunov estimation; `nothing` uses `20` steps, which turn
+   the separation (or tangent vector) towards the most expanding direction before the estimate starts
  - `lyapunov_perturbation`: Initial perturbation size for two-trajectory Lyapunov estimation (`:two_trajectory` method)
  - `lyapunov_neutral_tolerance`: Absolute exponent threshold for neutral/quasiperiodic candidates
  - `lyapunov_method`: Lyapunov estimation method — `:auto` (default), `:variational`, or `:two_trajectory`.

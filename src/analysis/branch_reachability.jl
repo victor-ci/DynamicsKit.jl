@@ -655,7 +655,7 @@ function branch_reachability(sys::DiscreteMap,
             _reach_validate_basins_reuse(
                 basins_crosscheck[knot_index], sys, config, knot_index, p, x_vals, y_vals, ic_template)
             _reach_cross_check_periodicity(
-                basins_crosscheck[knot_index].periodicity, terminal_period, knot_index)
+                basins_crosscheck[knot_index].periodicity, terminal_period, status, knot_index)
         end
 
         samples[knot_index] = _reach_assemble_sample(
@@ -689,11 +689,15 @@ function branch_reachability(sys::DiscreteMap,
     )
 end
 
-function _reach_cross_check_periodicity(supplied::Matrix{Int}, recomputed::Matrix{Int}, knot_index::Int)
+function _reach_cross_check_periodicity(supplied::Matrix{Int}, recomputed::Matrix{Int},
+                                        status::Matrix{Int}, knot_index::Int)
     size(supplied) == size(recomputed) || throw(ArgumentError(
         "branch_reachability: supplied basins result $knot_index periodicity shape $(size(supplied)) does not match the census $(size(recomputed))."))
     for idx in eachindex(supplied)
-        supplied[idx] == recomputed[idx] || throw(ArgumentError(
+        # Grids computed before the -1 label mark diverged seeds 0.
+        consistent = supplied[idx] == recomputed[idx] ||
+                     (status[idx] == _REACH_DIVERGED && supplied[idx] in (-1, 0))
+        consistent || throw(ArgumentError(
             "branch_reachability: supplied basins result $knot_index periodicity is inconsistent with the recomputed census at linear index $idx " *
             "($(supplied[idx]) vs $(recomputed[idx])); the supplied census used incompatible detection settings."))
     end

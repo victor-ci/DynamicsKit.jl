@@ -534,7 +534,7 @@ Configuration:
 | `fixed_params` | Full base parameter vector |
 | `transient` | Warm-up iterates / Poincare returns discarded before estimation; the separation (or tangent vector) is carried through them, so the estimate starts along the most expanding direction |
 | `iterations` | Renormalized steps / returns used for the finite-time estimate |
-| `perturbation` | Initial trajectory separation for the two-trajectory estimator. For flows it must stay well above the error with which the integrator locates section crossings. On a strongly contracting Rössler cycle at `reltol = 1e-9`, whose exponent is `-0.26` per return, a separation of `1e-8` gives an error of `0.02` to `0.06` and a separation of `1e-6` keeps it below `2e-4` |
+| `perturbation` | Initial trajectory separation for the two-trajectory estimator. For flows the separation is at least `1000 × max(reltol, abstol) × max(‖x‖, 1)`, because each return is integrated separately and a separation close to the crossing error biases the exponent. With this floor the error on a strongly contracting Rössler cycle stays below `5e-5` for `reltol` from `1e-7` to `1e-11` |
 | `method` | `:auto` (tangent map when the `DiscreteMap` is differentiable, else two-trajectory), `:variational`, or `:two_trajectory` |
 | `neutral_tolerance` | Threshold for near-zero exponent classification |
 | `divergence_cutoff` | Optional bailout for escaping trajectories |
@@ -590,7 +590,7 @@ Function:
 basins_of_attraction(sys, BasinsConfig(...); kwargs...)
 ```
 
-Basins sweep initial conditions at a fixed parameter value. The output matrix stores detected periods, using `0` for no finite period found.
+Basins sweep initial conditions at a fixed parameter value. The output matrix stores detected periods, `0` where no period up to `max_period` was found (chaos, quasiperiodicity or a longer period), and `-1` where the orbit diverged: it passed `divergence_cutoff` or left the finite floating-point range. Integration failures of flows stay `0`, because they can come from stiffness as well as escape.
 
 This sweep optionally runs on a GPU via `backend=` — for `sys::DiscreteMap` always, and for `sys::ContinuousODE` when the system has a GPU out-of-place RHS and `precision` is not below the section-crossing localization floor. See "Optional GPU acceleration" in `docs/julia-package.md`.
 
@@ -605,6 +605,7 @@ Configuration highlights:
 | `y_min`, `y_max`, `y_steps` | Second grid axis |
 | `fixed_params`, `param_index` | Parameter injection |
 | `min_crossing_time` | Continuous-time only: reject very early / duplicate Poincare crossings |
+| `divergence_cutoff` | State amplitude beyond which a seed counts as diverged (`Inf` by default: only non-finite states do) |
 | `x_index`, `y_index`, `ic_template` | Full-state initial-condition grid controls |
 
 `BasinsResult` preserves the resolved `x_index`, `y_index`, and `ic_template`, so saved grids keep their slice-plane definition.
@@ -737,7 +738,7 @@ Advanced fields:
 | `neighbor_tile_size_a`, `neighbor_tile_size_b` | Deterministic tile sizes for neighbor traversal |
 | `multistability_initial_points` | Additional fixed seeds per parameter cell, tried alongside `initial_point` |
 | `lyapunov_enabled` | Estimate largest Lyapunov exponent |
-| `lyapunov_iterations`, `lyapunov_transient` | Lyapunov sampling budgets |
+| `lyapunov_iterations`, `lyapunov_transient` | Lyapunov sampling budgets; the transient (20 steps unless set) turns the separation (or tangent vector) towards the most expanding direction before the estimate starts |
 | `lyapunov_perturbation` | Perturbation size for two-trajectory estimates |
 | `lyapunov_method` | `:auto`, `:variational` (tangent map for maps, variational equation for flows), or `:two_trajectory` |
 | `lyapunov_neutral_tolerance` | Threshold for neutral/quasiperiodic candidates |

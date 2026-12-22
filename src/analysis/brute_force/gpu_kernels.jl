@@ -94,16 +94,12 @@ end
 @kernel function _basins_gpu_kernel!(periodicity, @Const(x_vals), @Const(y_vals), @Const(known),
                                      f::F, p::SVector{P, Float64}, base_ic::SVector{D, Float64},
                                      x_index::Int, y_index::Int, transient::Int, max_period::Int,
-                                     precision::Float64) where {F, P, D}
+                                     precision::Float64, divergence_cutoff::Float64) where {F, P, D}
     i, j = @index(Global, NTuple)
     @inbounds if !known[i, j]
         x0 = setindex(setindex(base_ic, x_vals[i], x_index), y_vals[j], y_index)
-        # divergence_cutoff = Inf: basins has no state-amplitude cutoff of its own (unlike
-        # BifurcationMapConfig) — matches the CPU basins loop, which iterates unconditionally and
-        # lets a diverging orbit poison the closure comparison (never closes ⇒ period 0) rather than
-        # short-circuiting on an explicit cutoff.
-        core = _detect_discrete_map_period_core(f, p, x0, transient, max_period, precision, Inf)
-        periodicity[i, j] = core.period
+        core = _detect_discrete_map_period_core(f, p, x0, transient, max_period, precision, divergence_cutoff)
+        periodicity[i, j] = _basin_label(core.period, core.status)
     end
 end
 

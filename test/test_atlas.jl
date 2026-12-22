@@ -940,6 +940,17 @@
             @test length(second_result.windows) == length(first_result.windows)
             @test length(second_result.branch_records) == length(first_result.branch_records)
             @test any(occursin("Atlas cache hit", message) for message in second_log)
+
+            payload = DynamicsKit.JLD2.load(cache_file)
+            metadata = Dict{String, Any}(payload["metadata"])
+            metadata["libraryVersion"] = "0.0.0"
+            DynamicsKit.JLD2.jldsave(cache_file; brute_force=payload["brute_force"],
+                atlas_result=payload["atlas_result"], metadata=metadata)
+            third_log = String[]
+            third_result = continuation_atlas(sys, config; params=[0.3], cache_key="henon-cache-test",
+                cache_file=cache_file, log=message -> push!(third_log, message))
+            @test third_result.diagnostics["cacheHit"] == false
+            @test any(occursin("recomputing", message) for message in third_log)
         end
     end
 

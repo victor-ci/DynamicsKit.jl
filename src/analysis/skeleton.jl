@@ -24,8 +24,10 @@ function _deserialize_skeleton_result(data)
 end
 
 function _load_periodic_skeleton_cache(file_path::AbstractString)
-    raw = JLD2.load(String(file_path), "results")
-    return [_deserialize_skeleton_result(item) for item in raw]
+    payload = JLD2.load(String(file_path))
+    metadata = get(payload, "metadata", Dict{String, Any}())
+    get(metadata, "libraryVersion", nothing) == _library_version() || return nothing
+    return [_deserialize_skeleton_result(item) for item in payload["results"]]
 end
 
 function _save_periodic_skeleton_cache(file_path::AbstractString, results;
@@ -33,7 +35,9 @@ function _save_periodic_skeleton_cache(file_path::AbstractString, results;
     dir = dirname(String(file_path))
     !isempty(dir) && !isdir(dir) && mkpath(dir)
     payload = [_serialize_skeleton_result(item) for item in results]
-    jldsave(String(file_path); results=payload, metadata=Dict{String, Any}(String(k) => v for (k, v) in pairs(metadata)))
+    stored = Dict{String, Any}(String(k) => v for (k, v) in pairs(metadata))
+    stored["libraryVersion"] = _library_version()
+    jldsave(String(file_path); results=payload, metadata=stored)
     return String(file_path)
 end
 
@@ -65,7 +69,8 @@ function find_periodic_skeleton(sys::DiscreteMap, periods::AbstractVector{Int},
                                 cache_metadata::AbstractDict{<:AbstractString, <:Any}=Dict{String, Any}(),
                                 cache_enabled::Bool=true)
     if cache_enabled && !isnothing(cache_file) && isfile(String(cache_file))
-        return _load_periodic_skeleton_cache(String(cache_file))
+        cached = _load_periodic_skeleton_cache(String(cache_file))
+        isnothing(cached) || return cached
     end
 
     dim = sys.dim
@@ -175,7 +180,8 @@ function find_periodic_skeleton(sys::ContinuousODE, periods::AbstractVector{Int}
                                 cache_metadata::AbstractDict{<:AbstractString, <:Any}=Dict{String, Any}(),
                                 cache_enabled::Bool=true)
     if cache_enabled && !isnothing(cache_file) && isfile(String(cache_file))
-        return _load_periodic_skeleton_cache(String(cache_file))
+        cached = _load_periodic_skeleton_cache(String(cache_file))
+        isnothing(cached) || return cached
     end
 
     base_params = _resolve_continuous_params(sys, params)

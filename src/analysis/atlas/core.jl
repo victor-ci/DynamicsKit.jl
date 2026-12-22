@@ -115,6 +115,9 @@ function _load_cached_atlas_result(cache_path::String;
     brute_force = _deserialize_bruteforce_result(_jsonish_dict(brute_force_data))
     result = _deserialize_atlas_result(_jsonish_dict(atlas_data); brute_force=brute_force)
     metadata = _jsonish_dict(get(payload, "metadata", Dict{String, Any}()))
+    stored_version = get(metadata, "libraryVersion", nothing)
+    stored_version == _library_version() || error(
+        "Atlas cache '$cache_path' was written by $(isnothing(stored_version) ? "an unknown DynamicsKit version" : "DynamicsKit $stored_version"); this is $(_library_version()).")
     requested_key = isnothing(cache_key) ? nothing : String(cache_key)
     stored_key = get(metadata, "cacheKey", get(result.diagnostics, "cacheKey", nothing))
     if !isnothing(requested_key) && !isnothing(stored_key) && String(stored_key) != requested_key
@@ -139,6 +142,7 @@ function _store_cached_atlas_result(result::AtlasResult,
     !isempty(dir) && !isdir(dir) && mkpath(dir)
     metadata = Dict(
         "cacheKey" => isnothing(cache_key) ? nothing : String(cache_key),
+        "libraryVersion" => _library_version(),
         "cachedAt" => string(now()),
         "systemName" => result.system_name,
         "paramName" => String(result.param_name),

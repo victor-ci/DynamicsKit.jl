@@ -22,3 +22,5 @@ function load_result(filepath::String)
     JLD2.load(filepath, "result")
 end
 
+
+_library_version() = string(pkgversion(@__MODULE__))
