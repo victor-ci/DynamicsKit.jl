@@ -146,8 +146,7 @@ using TOML
             @test isfile(joinpath(ext_dir, filename))
         end
 
-        # No stray/undeclared extension mappings beyond the three GPU vendors and the
-        # non-GPU extensions listed here.
+        # No stray/undeclared extension mappings beyond the GPU vendors and these.
         other_extensions = Dict("DynamicsKitDynamicalSystemsBaseExt" => "DynamicalSystemsBase")
         for (module_name, package_name) in other_extensions
             @test get(extensions_table, module_name, nothing) == package_name

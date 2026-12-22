@@ -19,11 +19,6 @@ is a hyperplane (it has a `constant_normal` and an affine condition) with direct
 """
 function to_dynamicalsystem end
 
-"""
-Hyperplane `(normal, offset)` with `dot(normal, u) == offset` on the section of `sys`, checked
-against the section condition at a few probe states. Throws an `ArgumentError` when the section has
-no `constant_normal` or its condition is not the affine function of that normal.
-"""
 function _section_hyperplane(sys::ContinuousODE)
     normal = sys.section.constant_normal
     length(normal) == sys.dim || throw(ArgumentError(
@@ -39,9 +34,7 @@ function _section_hyperplane(sys::ContinuousODE)
     return collect(Float64, normal), offset
 end
 
-# DynamicsKit counts a crossing when the section condition rises through zero (`:up`) or falls
-# through it (`:down`). A DynamicalSystemsBase `PoincareMap` with `direction = -1` counts crossings
-# from `dot(normal, u) < offset` to `> offset`, which is `:up`.
+# `PoincareMap(direction = -1)` counts crossings with `dot(normal, u) - offset` rising, which is `:up`.
 function _poincaremap_direction(sys::ContinuousODE)
     sys.section.direction == 1 && return -1
     sys.section.direction == -1 && return 1

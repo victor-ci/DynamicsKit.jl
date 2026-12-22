@@ -23,8 +23,7 @@
     cat_λ = log((3 + sqrt(5)) / 2)
     henon_jacobian(x, a, b) = [-2a * x 1.0; b 0.0]
 
-    # Floquet exponents of a stable cycle from a tight return to the section and an independent
-    # variational integration of the monodromy matrix over one period.
+    # Independent of the code under test: tight section return, then the monodromy matrix.
     function floquet_reference(sys, p, u0)
         pm = to_dynamicalsystem(sys; params=p, initial_state=u0, poincare=true,
                                 solver=DynamicsKit.Vern9(), reltol=1e-13, abstol=1e-13, rootkw=(xrtol=1e-14, xatol=1e-14))
@@ -56,7 +55,6 @@
         @test ode isa DSB.CoupledODEs
         @test DSB.current_parameters(ode) == rossler.default_params
 
-        # A DynamicsKit `:up` section counts crossings with the condition rising through zero.
         pm = to_dynamicalsystem(rossler; poincare=true)
         @test pm isa DSB.PoincareMap
         for _ in 1:5
@@ -90,7 +88,7 @@
     end
 
     @testset "largest exponent of maps" begin
-        # Logistic map at r = 4: exactly ln 2. Statistical, so a seed-scatter tolerance.
+        # Logistic map at r = 4: ln 2 exactly.
         for method in (:two_trajectory, :variational)
             est = mean(estimate_discrete_map_largest_lyapunov(logistic, [4.0], SVector(0.1 + 0.07k), 500, 50_000,
                                                               1e-8, Inf; method=method).exponent for k in 1:5)
@@ -99,15 +97,14 @@
         ref = mean(ChaosTools.lyapunov(to_dynamicalsystem(logistic; params=[4.0], initial_state=[0.1 + 0.07k]), 50_000; Ttr=500) for k in 1:5)
         @test abs(ref - log(2)) < 3e-4
 
-        # Cat map: every orbit has the exponent ln((3 + √5)/2), so the estimate is exact up to the
-        # orientation of the separation; the transient orients it.
+        # Cat map: every orbit has the exponent ln((3 + √5)/2).
         for method in (:two_trajectory, :variational), steps in (300, 3000)
             r = estimate_discrete_map_largest_lyapunov(catmap, [0.0], SVector(0.31, 0.47), 1000, steps, 1e-8, Inf; method=method)
             @test r.estimation_status == :ok
             @test abs(r.exponent - cat_λ) < 1e-8
         end
 
-        # Stable Hénon fixed point: the exponent is ln |μ_max| of the closed-form orbit.
+        # Stable Hénon fixed point: ln |μ_max| of the closed-form orbit.
         a, b = 0.2, 0.3
         x = (-(1 - b) + sqrt((1 - b)^2 + 4a)) / (2a)
         ref = log(maximum(abs.(eigvals(henon_jacobian(x, a, b)))))
@@ -117,8 +114,6 @@
         end
         @test abs(ChaosTools.lyapunov(to_dynamicalsystem(henon; params=[a, b], initial_state=[x + 1e-3, b * x]), 300; Ttr=500) - ref) < 1e-4
 
-        # A diverging seed: DynamicsKit names the failure. ChaosTools 3.5 returns a bare NaN here,
-        # which is the difference the status exists for.
         r = estimate_discrete_map_largest_lyapunov(henon, [1.4, 0.3], SVector(3.0, 3.0), 10, 1000, 1e-8, 1e6)
         @test r.estimation_status == :diverged
         @test isnan(ChaosTools.lyapunov(to_dynamicalsystem(henon; params=[1.4, 0.3], initial_state=[3.0, 3.0]), 1000; Ttr=10))
@@ -146,7 +141,7 @@
     end
 
     @testset "Lyapunov exponents of flows" begin
-        # Lorenz: the exponents sum to the constant divergence -(σ + 1 + β), one exponent is zero.
+        # Lorenz: the exponents sum to the constant divergence -(σ + 1 + β); one is zero.
         p = [10.0, 28.0, 8 / 3]
         dk = lyapunov_spectrum(lorenz, LyapunovSpectrumConfig(transient=50, steps=2000, renorm_dt=1.0);
                                params=p, initial_point=[1.0, 1.0, 1.0]).exponents
@@ -156,7 +151,6 @@
         @test abs(dk[2]) < 5e-3
         @test abs(dk[1] - ct[1]) < 0.03
 
-        # Stable Rössler cycle: Floquet exponents from the monodromy matrix.
         p = [0.2, 0.2, 2.5]
         ref, period, x = floquet_reference(rossler, p, [1.0, 1.0, 1.0])
         @test abs(ref[1]) < 1e-9
@@ -167,8 +161,7 @@
         @test maximum(abs.(dk .- ref)) < 2e-3
         @test maximum(abs.(ct .- ref)) < 2e-3
 
-        # Transverse exponent on the return map: per unit time (variational) and per return
-        # (two-trajectory, with a perturbation well above the integration error).
+        # Transverse exponent: per unit time (variational) and per return (two-trajectory).
         v = DynamicsKit._estimate_variational_continuous_lyapunov(rossler, p, x, 20, 200, Inf;
             solver=DynamicsKit.Tsit5(), reltol=1e-11, abstol=1e-11)
         @test abs(v.exponent - ref[2]) < 1e-8
@@ -193,7 +186,7 @@
     end
 
     @testset "periodic orbits" begin
-        # Certified counts: interval root finding encloses every fixed point of f^k in the box.
+        # Interval root finding encloses every fixed point of f^k in the box.
         p = [1.4, 0.3]
         rule(u, q, n) = SVector(1.0 + u[2] - q[1] * u[1]^2, q[2] * u[1])
         jac(u, q, n) = SMatrix{2, 2}(-2q[1] * u[1], q[2], 1.0, 0.0)
@@ -215,7 +208,7 @@
                                        search_min=[-2.0, -0.6], search_max=[2.0, 0.6], threaded=false)
         @test [count(r -> r.period == k, found) for k in 1:kmax] == certified
 
-        # Davidchack-Lai from PeriodicOrbits.jl, counted by minimal period up to cyclic shifts.
+        # Counted by minimal period, one representative per orbit.
         ds = to_dynamicalsystem(henon; params=p, initial_state=[0.1, 0.1])
         traj, _ = DSB.trajectory(ds, 2000; Ttr=100)
         guesses = PeriodicOrbits.InitialGuess[PeriodicOrbits.InitialGuess(SVector{2}(u), nothing) for u in traj[1:20:end]]
@@ -233,7 +226,7 @@
     end
 
     @testset "basin fractions" begin
-        # x' = 1.5x - 0.5x³, y' = 0.5y: stable points (±1, 0) with the exact basin boundary x = 0.
+        # Stable points (±1, 0), exact basin boundary x = 0.
         cubic = DiscreteMap((x, p) -> SVector(1.5 * x[1] - 0.5 * x[1]^3, 0.5 * x[2]), 2, [:p], "CubicBistable")
         branch(x1) = BranchResult(CombinedBranchResult([(param=q, x1=x1, x2=0.0, stable=true) for q in range(0, 1, length=5)], Any[]),
                                   1, "CubicBistable", :p, DateTime(2026, 1, 1))
@@ -245,7 +238,7 @@
                                      y_min=-0.4, y_max=0.4, y_steps=ny, max_period=4, iterations=400, threaded=false)).samples[1]
         @test sample.matched_fractions ≈ [exact_plus, 1 - exact_plus] atol = 1e-12
 
-        # The recurrence mapper may split one attractor into several labels; group them by location.
+        # The recurrence mapper can split one attractor into several labels.
         grid = (collect(xs), collect(ys))
         boa = Attractors.basins_of_attraction(Attractors.BasinMapRecurrences(to_dynamicalsystem(cubic; params=[0.0]), grid; sparse=false), grid;
                                               show_progress=false)
