@@ -41,10 +41,12 @@ const ALL_TEST_FILES = [
     "test_gpu_backend.jl",
     "test_gpu_continuous.jl",
     "test_gpu_extensions.jl",
+    "test_dynamicalsystems_crossvalidation.jl",
 ]
 
 const TEST_TARGETS = Dict(
     "quality" => ["test_quality.jl"],
+    "dynamicalsystems" => ["test_dynamicalsystems_crossvalidation.jl"],
     "systems" => ["test_systems.jl"],
     "parameter-mapping" => ["test_parameter_mapping.jl"],
     "parameter_mapping" => ["test_parameter_mapping.jl"],
