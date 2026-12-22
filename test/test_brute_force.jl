@@ -251,8 +251,7 @@
         @test basins_of_attraction(henon, config(1e3)).periodicity == basins.periodicity
         @test_throws AssertionError BasinsConfig(bif_param=1.4, x_min=0.0, x_max=1.0, y_min=0.0, y_max=1.0, max_period=0)
 
-        # Flow on the section u2 = 0 with u1' = k u1: an escaping seed is -1 once it passes the
-        # cutoff, and stays 0 without one while its state is still finite.
+        # u1' = k u1 on the section u2 = 0: -1 past the cutoff, 0 without one while still finite.
         spiral = ContinuousODE(
             (du, u, p, t) -> (du[1] = p[1] * u[1]; du[2] = -u[3]; du[3] = u[2]; nothing), 3,
             PoincareSection((u, t, i) -> u[2]; direction=:up, projection=[1, 3], template=[0.0, 0.0, 0.0],

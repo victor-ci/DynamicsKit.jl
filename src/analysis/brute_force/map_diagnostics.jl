@@ -354,7 +354,6 @@ const _MAP_LYAPUNOV_ESTIMATION_STATUS_LABEL_BY_CODE = Dict{Int, String}(
 
 _map_lyapunov_enabled(config::BifurcationMapConfig) = config.lyapunov_enabled
 _map_lyapunov_iterations(config::BifurcationMapConfig) = config.lyapunov_iterations > 0 ? config.lyapunov_iterations : max(32, 8 * max(config.max_period, 1))
-# Steps that turn the separation towards the most expanding direction before the estimate starts.
 const _MAP_LYAPUNOV_ALIGNMENT_STEPS = 20
 _map_lyapunov_transient(config::BifurcationMapConfig) =
     isnothing(config.lyapunov_transient) ? _MAP_LYAPUNOV_ALIGNMENT_STEPS : Int(config.lyapunov_transient)
@@ -777,10 +776,8 @@ function _project_direction_onto_section(sys::ContinuousODE, state::AbstractVect
     return projected ./ projected_norm
 end
 
-# Separation of the two trajectories on the return map. Each return is integrated separately, so
-# their crossing errors do not cancel; a separation within a few orders of magnitude of the
-# integration tolerance biases the exponent, so the separation is at least 1000 times the larger
-# tolerance, scaled by max(‖x‖, 1).
+# Each return is integrated separately, so crossing errors do not cancel between the two
+# trajectories; a separation near the integration tolerance biases the exponent.
 const _FLOW_LYAPUNOV_SEPARATION_FACTOR = 1000.0
 _flow_lyapunov_separation(perturbation::Float64, state::AbstractVector, reltol::Float64, abstol::Float64) =
     max(perturbation, _FLOW_LYAPUNOV_SEPARATION_FACTOR * max(reltol, abstol) * max(norm(state), 1.0))

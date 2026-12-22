@@ -249,9 +249,8 @@
     end
 
     @testset "escaping seeds" begin
-        # Hénon at a = 1.4: seeds outside the basin of the attractor escape to infinity. On coarser
-        # grids the recurrence mapper assigns some escaping seeds to the attractor whose cells they
-        # cross on the way out (10 of 3721 seeds on a 61 × 61 grid, none on 151 × 151).
+        # On coarser grids the recurrence mapper assigns escaping seeds that cross attractor cells
+        # to the attractor (10 of 3721 on 61 × 61, none on 151 × 151).
         henon_basins = DynamicsKit.basins_of_attraction(henon, BasinsConfig(bif_param=1.4, fixed_params=[1.4, 0.3],
             x_min=-2.0, x_max=2.0, x_steps=150, y_min=-2.0, y_max=2.0, y_steps=150, max_period=12, iterations=1000))
         grid = (collect(henon_basins.x_grid), collect(henon_basins.y_grid))

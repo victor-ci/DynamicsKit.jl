@@ -18,8 +18,6 @@ function _basins_periodicity(cells::Union{Nothing, BasinsCellGrid}, nx::Int, ny:
     return cells.periodicity
 end
 
-# Basin label of one seed: its detected period, 0 when no period was found, and -1 when the orbit
-# diverged or left the finite floating-point range.
 @inline _basin_label(period::Int, status::Int) =
     (status == _MAP_STATUS_DIVERGED || status == _MAP_STATUS_INVALID_STATE) ? -1 : period
 _basin_label(period::Int, status::Symbol) = _basin_label(period, _map_status_code(status))
@@ -193,8 +191,7 @@ function basins_of_attraction(sys::ContinuousODE, config::BasinsConfig;
                 )
                 final_status = Symbol(String(get(sample.diagnostics, "finalStatus", "unknown")))
                 orbit = [SVector{length(point), Float64}(point) for point in sample.points]
-                # A closure reached before the orbit diverged still counts, as on the GPU path,
-                # which stops at the first closure.
+                # Matches the GPU path, which stops at the first closure.
                 period = length(orbit) >= 2 ? _detect_period(orbit, config.max_period, config.precision) : 0
                 periodicity[i, j] = if period > 0 && (length(orbit) == crossings_needed || final_status in (:diverged, :invalid_state))
                     period

@@ -471,8 +471,7 @@ using Setfield
             a_index=1, b_index=2, base_params=[0.0, 0.0], lyapunov_iterations=64)
         @test map_effective_settings(config).lyapunov_transient == 20
         field = lyapunov_field(catmap, config; initial_point=[0.31, 0.47])
-        # Every orbit of the cat map has the exponent ln((3 + √5)/2); 64 steps from an unaligned
-        # separation would read about 2.5e-3 low.
+        # Every orbit of the cat map has the exponent ln((3 + √5)/2).
         @test all(abs.(field.exponents .- log((3 + sqrt(5)) / 2)) .< 1e-8)
     end
 
@@ -483,7 +482,6 @@ using Setfield
                                     projected=false, reltol=1e-11, abstol=1e-11)[1]
         reference = estimate_continuous_poincare_largest_lyapunov(rossler, p, x, 20, 200, 1e-6, Inf;
             solver=DynamicsKit.Tsit5(), reltol=1e-11, abstol=1e-11).exponent
-        # With a fixed 1e-8 separation at reltol 1e-9 this estimate was off by about 2e-2.
         estimate = estimate_continuous_poincare_largest_lyapunov(rossler, p, x, 20, 200, 1e-8, Inf;
             solver=DynamicsKit.Tsit5(), reltol=1e-9, abstol=1e-9).exponent
         @test reference < 0

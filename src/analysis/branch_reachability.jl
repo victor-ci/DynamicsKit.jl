@@ -694,8 +694,7 @@ function _reach_cross_check_periodicity(supplied::Matrix{Int}, recomputed::Matri
     size(supplied) == size(recomputed) || throw(ArgumentError(
         "branch_reachability: supplied basins result $knot_index periodicity shape $(size(supplied)) does not match the census $(size(recomputed))."))
     for idx in eachindex(supplied)
-        # A basin grid labels a seed -1 only when its orbit left the finite range or passed the
-        # grid's own divergence cutoff, so a seed that diverged in the census can be labelled -1 or 0.
+        # Grids computed before the -1 label mark diverged seeds 0.
         consistent = supplied[idx] == recomputed[idx] ||
                      (status[idx] == _REACH_DIVERGED && supplied[idx] in (-1, 0))
         consistent || throw(ArgumentError(

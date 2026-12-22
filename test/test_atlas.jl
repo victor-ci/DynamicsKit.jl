@@ -941,7 +941,6 @@
             @test length(second_result.branch_records) == length(first_result.branch_records)
             @test any(occursin("Atlas cache hit", message) for message in second_log)
 
-            # A cache written by another library version is recomputed.
             payload = DynamicsKit.JLD2.load(cache_file)
             metadata = Dict{String, Any}(payload["metadata"])
             metadata["libraryVersion"] = "0.0.0"

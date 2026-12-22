@@ -23,7 +23,6 @@ function _deserialize_skeleton_result(data)
     )
 end
 
-# Returns `nothing` when the cache was written by another library version.
 function _load_periodic_skeleton_cache(file_path::AbstractString)
     payload = JLD2.load(String(file_path))
     metadata = get(payload, "metadata", Dict{String, Any}())
