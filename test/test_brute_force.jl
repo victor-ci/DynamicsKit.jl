@@ -240,4 +240,29 @@
         result = basins_of_attraction(rot4, config)
         @test all(result.periodicity .== 4)
     end
+
+    @testset "Basins label diverging seeds -1" begin
+        henon = henon_map()
+        config(cutoff) = BasinsConfig(bif_param=1.4, fixed_params=[1.4, 0.3], x_min=-2.0, x_max=2.0, x_steps=30,
+            y_min=-2.0, y_max=2.0, y_steps=30, max_period=8, iterations=300, divergence_cutoff=cutoff)
+        basins = basins_of_attraction(henon, config(Inf))
+        @test basins.periodicity[end, end] == -1
+        @test any(==(0), basins.periodicity)
+        @test basins_of_attraction(henon, config(1e3)).periodicity == basins.periodicity
+        @test_throws AssertionError BasinsConfig(bif_param=1.4, x_min=0.0, x_max=1.0, y_min=0.0, y_max=1.0, max_period=0)
+
+        # Flow on the section u2 = 0 with u1' = k u1: an escaping seed is -1 once it passes the
+        # cutoff, and stays 0 without one while its state is still finite.
+        spiral = ContinuousODE(
+            (du, u, p, t) -> (du[1] = p[1] * u[1]; du[2] = -u[3]; du[3] = u[2]; nothing), 3,
+            PoincareSection((u, t, i) -> u[2]; direction=:up, projection=[1, 3], template=[0.0, 0.0, 0.0],
+                            constant_normal=[0.0, 1.0, 0.0]),
+            [:k], "Spiral"; default_initial_state=[1.0, 0.0, 1.0], default_params=[1.0])
+        flow_config(k, cutoff) = BasinsConfig(bif_param=k, fixed_params=[k], x_min=0.5, x_max=1.0, x_steps=1,
+            y_min=0.5, y_max=1.0, y_steps=1, x_index=1, y_index=3, ic_template=[0.0, 0.0, 0.0],
+            max_period=2, iterations=10, divergence_cutoff=cutoff)
+        @test all(==(-1), basins_of_attraction(spiral, flow_config(1.0, 1e3)).periodicity)
+        @test all(==(0), basins_of_attraction(spiral, flow_config(1.0, Inf)).periodicity)
+        @test all(==(1), basins_of_attraction(spiral, flow_config(-1.0, 1e3)).periodicity)
+    end
 end

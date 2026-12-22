@@ -186,15 +186,14 @@ using Setfield
     end
 
     @testset "a divergent/chaotic fixture still gives GPU/CPU parity" begin
-        # Regression guard for the divergence_cutoff=Inf choice in the basins GPU kernel: an orbit
-        # that truly diverges must still classify identically (period 0) on both paths.
+        # An orbit that truly diverges must classify identically (-1) on both paths.
         b_cfg = BasinsConfig(bif_param=2.2, param_index=1, fixed_params=[2.2, 0.3],
                              x_min=-3.0, x_max=3.0, x_steps=12, y_min=-3.0, y_max=3.0, y_steps=12,
                              x_index=1, y_index=2, max_period=6, iterations=60, precision=1e-3)
         b_cpu = basins_of_attraction(sys, b_cfg)
         b_gpu = basins_of_attraction(sys, b_cfg; backend=gpu_backend(:_ka_cpu_test))
         @test b_gpu.periodicity == b_cpu.periodicity
-        @test any(==(0), b_cpu.periodicity)   # fixture actually exercises the diverging/aperiodic path
+        @test any(==(-1), b_cpu.periodicity)   # the fixture includes diverging seeds
     end
 
     @testset "cells= cache hook honored under a GPU backend (skip known, mark computed known)" begin

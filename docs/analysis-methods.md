@@ -590,7 +590,7 @@ Function:
 basins_of_attraction(sys, BasinsConfig(...); kwargs...)
 ```
 
-Basins sweep initial conditions at a fixed parameter value. The output matrix stores detected periods, using `0` for no finite period found.
+Basins sweep initial conditions at a fixed parameter value. The output matrix stores detected periods, `0` where no period up to `max_period` was found (chaos, quasiperiodicity or a longer period), and `-1` where the orbit diverged: it passed `divergence_cutoff` or left the finite floating-point range. Integration failures of flows stay `0`, because they can come from stiffness as well as escape.
 
 This sweep optionally runs on a GPU via `backend=` — for `sys::DiscreteMap` always, and for `sys::ContinuousODE` when the system has a GPU out-of-place RHS and `precision` is not below the section-crossing localization floor. See "Optional GPU acceleration" in `docs/julia-package.md`.
 
@@ -605,6 +605,7 @@ Configuration highlights:
 | `y_min`, `y_max`, `y_steps` | Second grid axis |
 | `fixed_params`, `param_index` | Parameter injection |
 | `min_crossing_time` | Continuous-time only: reject very early / duplicate Poincare crossings |
+| `divergence_cutoff` | State amplitude beyond which a seed counts as diverged (`Inf` by default: only non-finite states do) |
 | `x_index`, `y_index`, `ic_template` | Full-state initial-condition grid controls |
 
 `BasinsResult` preserves the resolved `x_index`, `y_index`, and `ic_template`, so saved grids keep their slice-plane definition.

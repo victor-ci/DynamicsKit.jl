@@ -644,13 +644,20 @@ function plot_overlay(bf_result::BruteForceResult, branch_results::Vector{Branch
 end
 
 """Discrete color gradient and ticks for integer-period heatmaps."""
-function _period_heatmap_style(max_period::Int; zero_label::String="0 / chaotic")
+function _period_heatmap_style(max_period::Int; zero_label::String="0 / chaotic",
+                               diverged_label::Union{Nothing, String}=nothing)
     periods = 0:max_period
     labels = [period == 0 ? zero_label : string(period) for period in periods]
-    return (
-        color=cgrad(:tab10, max(max_period + 1, 2), categorical=true),
+    period_colors = cgrad(:tab10, max(max_period + 1, 2), categorical=true)
+    isnothing(diverged_label) && return (
+        color=period_colors,
         clims=(-0.5, max_period + 0.5),
         colorbar_ticks=(collect(periods), labels)
+    )
+    return (
+        color=cgrad(vcat([RGB(0.0, 0.0, 0.0)], collect(period_colors.colors.colors)), categorical=true),
+        clims=(-1.5, max_period + 0.5),
+        colorbar_ticks=(vcat(-1, collect(periods)), vcat(diverged_label, labels))
     )
 end
 
@@ -658,6 +665,7 @@ end
     plot_basins(result::BasinsResult; figsize=(700,600), kwargs...)
 
 Plot basins of attraction as a colored grid where color indicates detected periodicity.
+Seeds labelled `-1` (diverged) are drawn in black, with `diverged_label` as their color-bar label.
 """
 function plot_basins(result::BasinsResult;
                      figsize=(700,600),
@@ -667,8 +675,10 @@ function plot_basins(result::BasinsResult;
                      xscale::Float64=1.0,
                      yscale::Float64=1.0,
                      zero_label::String="0 / chaotic",
+                     diverged_label::String="diverged",
                      kwargs...)
-    period_style = _period_heatmap_style(result.max_period; zero_label=zero_label)
+    period_style = _period_heatmap_style(result.max_period; zero_label=zero_label,
+        diverged_label=any(<(0), result.periodicity) ? diverged_label : nothing)
     p = heatmap(result.x_grid .* xscale, result.y_grid .* yscale, result.periodicity';
         color=period_style.color, clims=period_style.clims, colorbar_ticks=period_style.colorbar_ticks,
         xlabel=something(xlabel, "x_$(result.x_index)"),

@@ -453,6 +453,8 @@ Configuration for basins of attraction computation.
 - `fixed_params`: Full parameter vector (bif_param overrides the relevant entry)
 - `param_index`: Which parameter slot holds the bifurcation parameter
 - `min_crossing_time`: Ignore section crossings before this time for continuous-time systems
+- `divergence_cutoff`: State amplitude beyond which a seed counts as diverged (`Inf`: only
+  non-finite states do); diverged seeds are labelled `-1`
 """
 @with_kw struct BasinsConfig
     bif_param::Float64
@@ -476,7 +478,10 @@ Configuration for basins of attraction computation.
     x_index::Int = 1
     y_index::Int = 2
     ic_template::Vector{Float64} = Float64[]
+    divergence_cutoff::Float64 = Inf
+    @assert max_period >= 1 "BasinsConfig.max_period must be >= 1"
     @assert isfinite(min_crossing_time) && min_crossing_time >= 0.0 "BasinsConfig.min_crossing_time must be finite and >= 0"
+    @assert divergence_cutoff > 0.0 "BasinsConfig.divergence_cutoff must be > 0 (Inf disables the amplitude test)"
 end
 
 """

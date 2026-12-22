@@ -22,8 +22,8 @@
         # Should detect some periodic orbits (not all zeros)
         @test any(result.periodicity .> 0)
 
-        # Period values should be in valid range
-        @test all(result.periodicity .>= 0)
+        # Period values should be in valid range (-1 marks a diverged seed)
+        @test all(result.periodicity .>= -1)
         @test all(result.periodicity .<= config.max_period)
     end
 

@@ -347,7 +347,8 @@ Compute a conservative robust-chaos certificate by orchestrating three analysis 
 3. **Basin of attraction** (`basins_of_attraction` + per-seed Lyapunov re-estimation): verifies
    that basin-of-attraction grid seeds are predominantly chaotic. Seeds with detected periodicity
    (`BasinsResult.periodicity > 0`) are classified as periodic without re-estimation; seeds with
-   undetected period (`periodicity == 0`) are evaluated by the Lyapunov estimator.
+   no detected period (`periodicity == 0`) or a diverged orbit (`-1`) are evaluated by the Lyapunov
+   estimator, which reports the diverged ones as unresolved.
 
 **Conservative semantics**: a `:certified` verdict means all three layers passed their configured
 thresholds with sufficient resolved coverage within the configured sampling and search. It does
