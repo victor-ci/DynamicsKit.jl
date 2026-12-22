@@ -478,14 +478,21 @@ the public `Symbol` at the boundary.
                                                                divergence_cutoff::Float64) where {F, D}
     steps > 0 || return _lyapunov_estimate_result_code(NaN, 7, 0)   # :insufficient_samples
 
+    # A separation started fresh after the transient biases the estimate low by O(1/steps).
     point = initial_point
+    direction = _lyapunov_initial_direction(Val(D))
     for _ in 1:transient
-        point = f(point, params)
-        state_code = _map_state_status_code(point, divergence_cutoff)
+        next_point = f(point, params)
+        state_code = _map_state_status_code(next_point, divergence_cutoff)
         state_code != _STATE_CODE_OK && return _lyapunov_estimate_result_code(NaN, _lyapunov_estimation_code_from_state_code(state_code), 0)
+        delta = SVector{D, Float64}(f(point + perturbation * direction, params)) - next_point
+        distance = norm(delta)
+        if isfinite(distance) && distance > eps(Float64) * max(norm(next_point), 1.0)
+            direction = delta / distance
+        end
+        point = next_point
     end
 
-    direction = _lyapunov_initial_direction(Val(D))
     perturbed = point + perturbation * direction
     state_code = _map_state_status_code(perturbed, divergence_cutoff)
     state_code != _STATE_CODE_OK && return _lyapunov_estimate_result_code(NaN, _lyapunov_estimation_code_from_state_code(state_code), 0)
@@ -560,13 +567,22 @@ the GPU kernels share it.
     steps > 0 || return _lyapunov_estimate_result_code(NaN, 7, 0)   # :insufficient_samples
 
     point = initial_point
+    tangent = _lyapunov_initial_direction(Val(D))
     for _ in 1:transient
-        point = f(point, params)
-        state_code = _map_state_status_code(point, divergence_cutoff)
+        next_point, stretched = _map_tangent_step(f, params, point, tangent)
+        state_code = _map_state_status_code(next_point, divergence_cutoff)
         state_code != _STATE_CODE_OK && return _lyapunov_estimate_result_code(NaN, _lyapunov_estimation_code_from_state_code(state_code), 0)
+        growth = norm(stretched)
+        if !isfinite(growth)
+            stretched = (SVector{D, Float64}(f(point + perturbation * tangent, params)) - next_point) / perturbation
+            growth = norm(stretched)
+        end
+        if isfinite(growth) && growth > floatmin(Float64)
+            tangent = stretched / growth
+        end
+        point = next_point
     end
 
-    tangent = _lyapunov_initial_direction(Val(D))
     log_sum = 0.0
     sample_count = 0
     for _ in 1:steps
@@ -710,12 +726,14 @@ function _poincare_next_full_state(sys::ContinuousODE,
                                    reltol::Float64,
                                    abstol::Float64,
                                    divergence_cutoff::Float64,
-                                   min_crossing_time::Float64=1e-6)
+                                   min_crossing_time::Float64=1e-6,
+                                   tmax::Union{Nothing, Float64}=nothing)
     sample = _collect_poincare_points(
         sys,
         params;
         initial_point=state,
         crossings=1,
+        tmax=tmax,
         transient=0,
         solver=solver,
         reltol=reltol,
@@ -773,30 +791,29 @@ function _estimate_continuous_poincare_largest_lyapunov(sys::ContinuousODE,
     status = _map_state_status(state, divergence_cutoff)
     status != :ok && return _lyapunov_estimate_result(NaN, status, 0)
 
-    if transient > 0
-        warmed = _collect_poincare_points(
-            sys,
-            params;
-            initial_point=state,
-            crossings=1,
-            transient=transient,
-            solver=solver,
-            reltol=reltol,
-            abstol=abstol,
-            projected=false,
-            divergence_cutoff=divergence_cutoff,
-            min_crossing_time=min_crossing_time,
-            return_diagnostics=true
-        )
-        warm_status = _poincare_diagnostics_status(warmed.diagnostics)
-        warm_status == :ok && length(warmed.points) == 1 || return _lyapunov_estimate_result(NaN, warm_status, 0)
-        state = warmed.points[1]
-    end
-
     direction = zeros(Float64, length(state))
     isempty(direction) && return _lyapunov_estimate_result(NaN, :insufficient_samples, 0)
     direction[1] = 1.0
     direction = _project_direction_onto_section(sys, state, direction)
+
+    next_options = (solver=solver, reltol=reltol, abstol=abstol, divergence_cutoff=divergence_cutoff,
+                    min_crossing_time=min_crossing_time)
+    warmup_returns = transient > 0 ? transient + 1 : 0
+    for warmup_return in 1:warmup_returns
+        approach_budget = warmup_return == 1 ? sys.tspan_hint * warmup_returns * 2 : nothing
+        next_state = _poincare_next_full_state(sys, params, state; tmax=approach_budget, next_options...)
+        next_state.status == :ok || return _lyapunov_estimate_result(NaN, next_state.status, 0)
+        next_perturbed = _poincare_next_full_state(sys, params, state .+ perturbation .* direction; next_options...)
+        if next_perturbed.status == :ok
+            delta = next_perturbed.point .- next_state.point
+            distance = norm(delta)
+            if isfinite(distance) && distance > eps(Float64) * max(norm(next_state.point), 1.0)
+                direction = _project_direction_onto_section(sys, next_state.point, delta ./ distance)
+            end
+        end
+        state = next_state.point
+    end
+
     perturbed = state .+ perturbation .* direction
     status = _map_state_status(perturbed, divergence_cutoff)
     status != :ok && return _lyapunov_estimate_result(NaN, status, 0)
@@ -847,41 +864,6 @@ function _estimate_continuous_poincare_largest_lyapunov(sys::ContinuousODE,
     end
 
     return _lyapunov_estimate_result(log_sum / sample_count, :ok, sample_count)
-end
-
-"""
-Inline single-tangent variational RHS for `[u; v]` augmented state where `u` is the physical state
-(dim-dimensional) and `v` is one tangent vector. `dv/dt = J(u, t) * v` is computed via ForwardDiff.
-Duplicates the k=1 case of `_flow_variational_rhs` (in `lyapunov_spectrum.jl`) so that
-`map_diagnostics.jl` has no include-order dependency on the spectrum analysis.
-"""
-function _make_variational_rhs_1tangent(sys::ContinuousODE, pv::Vector{Float64})
-    dim = sys.dim
-    state_buf = zeros(Float64, dim)
-    field_buf = zeros(Float64, dim)
-    jac_buf   = zeros(Float64, dim, dim)
-    time_ref  = Ref(0.0)
-    f_field!  = (out, x) -> (sys.f(out, x, pv, time_ref[]); nothing)
-    jac_cfg   = ForwardDiff.JacobianConfig(f_field!, field_buf, state_buf)
-    return function (dz, z, p, t)
-        T = promote_type(eltype(z), eltype(dz), typeof(t))
-        if T === Float64
-            time_ref[] = t
-            copyto!(state_buf, 1, z, 1, dim)
-            ForwardDiff.jacobian!(jac_buf, f_field!, field_buf, state_buf, jac_cfg)
-            copyto!(dz, 1, field_buf, 1, dim)
-            mul!(@view(dz[dim+1:2dim]), jac_buf, @view(z[dim+1:2dim]))
-        else
-            u  = collect(T, @view z[1:dim])
-            du = Vector{T}(undef, dim)
-            sys.f(du, u, pv, t)
-            copyto!(dz, 1, du, 1, dim)
-            f_ad = x -> (out = similar(x); sys.f(out, x, pv, t); out)
-            J = ForwardDiff.jacobian(f_ad, u)
-            mul!(@view(dz[dim+1:2dim]), J, @view(z[dim+1:2dim]))
-        end
-        return nothing
-    end
 end
 
 """
@@ -953,7 +935,7 @@ function _estimate_variational_continuous_lyapunov(sys::ContinuousODE,
     all(iszero, v0) && return _lyapunov_estimate_result(NaN, :degenerate_section, 0)
 
     pv = collect(Float64, params)
-    rhs! = _make_variational_rhs_1tangent(sys, pv)
+    rhs! = _flow_variational_rhs(sys, dim, 1, pv)
     z0 = vcat(state, v0)
 
     # Running accumulators — all captured by the callback closure.

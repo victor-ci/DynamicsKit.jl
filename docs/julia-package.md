@@ -78,6 +78,22 @@ plot_lyapunov_spectrum(spectrum)
 
 `LyapunovSpectrumResult` carries the ordered `exponents`, a `convergence` matrix of the running finite-time estimates (one row per accumulated interval, one column per exponent), the `estimation_status`, and `total_time`. Set `k` to track only the leading exponents. Two built-in sanity checks: the exponents sum to the mean log volume-change rate — `log|det J|` for maps, and the long-time average of the flow's divergence (the time-averaged trace of `J(u(t))` along the trajectory) for ODEs — and a bounded non-equilibrium flow always shows one numerically zero exponent.
 
+## DynamicalSystems.jl systems
+
+With `DynamicalSystemsBase` loaded, `to_dynamicalsystem` turns a DynamicsKit system into the equivalent DynamicalSystems.jl system, so ChaosTools, Attractors and the other packages of that ecosystem run on DynamicsKit models.
+
+```julia
+using DynamicsKit, DynamicalSystemsBase, ChaosTools
+
+henon = to_dynamicalsystem(henon_map(); params=[1.4, 0.3], initial_state=[0.1, 0.1])  # DeterministicIteratedMap
+lyapunovspectrum(henon, 10_000)
+
+flow = to_dynamicalsystem(rossler_oscillator())                    # CoupledODEs
+pmap = to_dynamicalsystem(rossler_oscillator(); poincare=true)     # PoincareMap on the system's section
+```
+
+For a `ContinuousODE`, the keywords `solver`, `reltol` and `abstol` set the integrator (Tsit5 at `1e-9` by default). `poincare=true` needs a section with a `constant_normal`, an affine condition and direction `:up` or `:down`; other sections raise an `ArgumentError`. The root-finding tolerance of the `PoincareMap` defaults to `1e-12` (`rootkw`), because with the DynamicalSystemsBase default of `1e-6` the crossings are located only to about `1e-4`.
+
 ## Lyapunov field
 
 For a direct 2D exponent sweep, call `lyapunov_field(sys, config)` with the same parameter-plane axes you would use for a 2D map. This path skips period classification entirely and computes the Lyapunov field directly from the fixed initial condition at each cell. For continuous systems, `BifurcationMapConfig.min_crossing_time` controls the minimum accepted separation between Poincare crossings and therefore participates in both the run semantics and cache identity.
