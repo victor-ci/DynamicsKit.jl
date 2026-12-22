@@ -532,9 +532,9 @@ Configuration:
 | `param_min`, `param_max`, `param_steps` | Sweep interval and resolution |
 | `param_index`, `linked_param_indices` | Parameter injection controls |
 | `fixed_params` | Full base parameter vector |
-| `transient` | Warm-up iterates / Poincare returns discarded before estimation |
+| `transient` | Warm-up iterates / Poincare returns discarded before estimation; the separation (or tangent vector) is carried through them, so the estimate starts along the most expanding direction |
 | `iterations` | Renormalized steps / returns used for the finite-time estimate |
-| `perturbation` | Initial trajectory separation for the two-trajectory estimator |
+| `perturbation` | Initial trajectory separation for the two-trajectory estimator. For flows it must stay well above the error with which the integrator locates section crossings. On a strongly contracting Rössler cycle at `reltol = 1e-9`, whose exponent is `-0.26` per return, a separation of `1e-8` gives an error of `0.02` to `0.06` and a separation of `1e-6` keeps it below `2e-4` |
 | `method` | `:auto` (tangent map when the `DiscreteMap` is differentiable, else two-trajectory), `:variational`, or `:two_trajectory` |
 | `neutral_tolerance` | Threshold for near-zero exponent classification |
 | `divergence_cutoff` | Optional bailout for escaping trajectories |

@@ -478,14 +478,22 @@ the public `Symbol` at the boundary.
                                                                divergence_cutoff::Float64) where {F, D}
     steps > 0 || return _lyapunov_estimate_result_code(NaN, 7, 0)   # :insufficient_samples
 
+    # The transient also turns the separation towards the most expanding direction; a separation
+    # started fresh after the transient would bias the estimate low by O(1/steps).
     point = initial_point
+    direction = _lyapunov_initial_direction(Val(D))
     for _ in 1:transient
-        point = f(point, params)
-        state_code = _map_state_status_code(point, divergence_cutoff)
+        next_point = f(point, params)
+        state_code = _map_state_status_code(next_point, divergence_cutoff)
         state_code != _STATE_CODE_OK && return _lyapunov_estimate_result_code(NaN, _lyapunov_estimation_code_from_state_code(state_code), 0)
+        delta = SVector{D, Float64}(f(point + perturbation * direction, params)) - next_point
+        distance = norm(delta)
+        if isfinite(distance) && distance > eps(Float64) * max(norm(next_point), 1.0)
+            direction = delta / distance
+        end
+        point = next_point
     end
 
-    direction = _lyapunov_initial_direction(Val(D))
     perturbed = point + perturbation * direction
     state_code = _map_state_status_code(perturbed, divergence_cutoff)
     state_code != _STATE_CODE_OK && return _lyapunov_estimate_result_code(NaN, _lyapunov_estimation_code_from_state_code(state_code), 0)
@@ -559,14 +567,25 @@ the GPU kernels share it.
                                                                            divergence_cutoff::Float64) where {F, D}
     steps > 0 || return _lyapunov_estimate_result_code(NaN, 7, 0)   # :insufficient_samples
 
+    # The tangent is propagated through the transient as well, for the reason given in the
+    # two-trajectory core.
     point = initial_point
+    tangent = _lyapunov_initial_direction(Val(D))
     for _ in 1:transient
-        point = f(point, params)
-        state_code = _map_state_status_code(point, divergence_cutoff)
+        next_point, stretched = _map_tangent_step(f, params, point, tangent)
+        state_code = _map_state_status_code(next_point, divergence_cutoff)
         state_code != _STATE_CODE_OK && return _lyapunov_estimate_result_code(NaN, _lyapunov_estimation_code_from_state_code(state_code), 0)
+        growth = norm(stretched)
+        if !isfinite(growth)
+            stretched = (SVector{D, Float64}(f(point + perturbation * tangent, params)) - next_point) / perturbation
+            growth = norm(stretched)
+        end
+        if isfinite(growth) && growth > floatmin(Float64)
+            tangent = stretched / growth
+        end
+        point = next_point
     end
 
-    tangent = _lyapunov_initial_direction(Val(D))
     log_sum = 0.0
     sample_count = 0
     for _ in 1:steps
@@ -710,12 +729,14 @@ function _poincare_next_full_state(sys::ContinuousODE,
                                    reltol::Float64,
                                    abstol::Float64,
                                    divergence_cutoff::Float64,
-                                   min_crossing_time::Float64=1e-6)
+                                   min_crossing_time::Float64=1e-6,
+                                   tmax::Union{Nothing, Float64}=nothing)
     sample = _collect_poincare_points(
         sys,
         params;
         initial_point=state,
         crossings=1,
+        tmax=tmax,
         transient=0,
         solver=solver,
         reltol=reltol,
@@ -773,30 +794,33 @@ function _estimate_continuous_poincare_largest_lyapunov(sys::ContinuousODE,
     status = _map_state_status(state, divergence_cutoff)
     status != :ok && return _lyapunov_estimate_result(NaN, status, 0)
 
-    if transient > 0
-        warmed = _collect_poincare_points(
-            sys,
-            params;
-            initial_point=state,
-            crossings=1,
-            transient=transient,
-            solver=solver,
-            reltol=reltol,
-            abstol=abstol,
-            projected=false,
-            divergence_cutoff=divergence_cutoff,
-            min_crossing_time=min_crossing_time,
-            return_diagnostics=true
-        )
-        warm_status = _poincare_diagnostics_status(warmed.diagnostics)
-        warm_status == :ok && length(warmed.points) == 1 || return _lyapunov_estimate_result(NaN, warm_status, 0)
-        state = warmed.points[1]
-    end
-
     direction = zeros(Float64, length(state))
     isempty(direction) && return _lyapunov_estimate_result(NaN, :insufficient_samples, 0)
     direction[1] = 1.0
     direction = _project_direction_onto_section(sys, state, direction)
+
+    # Transient returns also turn the separation towards the most expanding direction (see the
+    # discrete two-trajectory core). Measurement starts at return `transient + 1`. The first
+    # return gets the time budget of the whole transient, so a seed far from the section still
+    # reaches it.
+    next_options = (solver=solver, reltol=reltol, abstol=abstol, divergence_cutoff=divergence_cutoff,
+                    min_crossing_time=min_crossing_time)
+    warmup_returns = transient > 0 ? transient + 1 : 0
+    for warmup_return in 1:warmup_returns
+        budget = warmup_return == 1 ? sys.tspan_hint * warmup_returns * 2 : nothing
+        next_state = _poincare_next_full_state(sys, params, state; tmax=budget, next_options...)
+        next_state.status == :ok || return _lyapunov_estimate_result(NaN, next_state.status, 0)
+        next_perturbed = _poincare_next_full_state(sys, params, state .+ perturbation .* direction; next_options...)
+        if next_perturbed.status == :ok
+            delta = next_perturbed.point .- next_state.point
+            distance = norm(delta)
+            if isfinite(distance) && distance > eps(Float64) * max(norm(next_state.point), 1.0)
+                direction = _project_direction_onto_section(sys, next_state.point, delta ./ distance)
+            end
+        end
+        state = next_state.point
+    end
+
     perturbed = state .+ perturbation .* direction
     status = _map_state_status(perturbed, divergence_cutoff)
     status != :ok && return _lyapunov_estimate_result(NaN, status, 0)
