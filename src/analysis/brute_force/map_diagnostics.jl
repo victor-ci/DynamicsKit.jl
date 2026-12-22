@@ -478,8 +478,7 @@ the public `Symbol` at the boundary.
                                                                divergence_cutoff::Float64) where {F, D}
     steps > 0 || return _lyapunov_estimate_result_code(NaN, 7, 0)   # :insufficient_samples
 
-    # The transient also turns the separation towards the most expanding direction; a separation
-    # started fresh after the transient would bias the estimate low by O(1/steps).
+    # A separation started fresh after the transient biases the estimate low by O(1/steps).
     point = initial_point
     direction = _lyapunov_initial_direction(Val(D))
     for _ in 1:transient
@@ -567,8 +566,6 @@ the GPU kernels share it.
                                                                            divergence_cutoff::Float64) where {F, D}
     steps > 0 || return _lyapunov_estimate_result_code(NaN, 7, 0)   # :insufficient_samples
 
-    # The tangent is propagated through the transient as well, for the reason given in the
-    # two-trajectory core.
     point = initial_point
     tangent = _lyapunov_initial_direction(Val(D))
     for _ in 1:transient
@@ -799,16 +796,12 @@ function _estimate_continuous_poincare_largest_lyapunov(sys::ContinuousODE,
     direction[1] = 1.0
     direction = _project_direction_onto_section(sys, state, direction)
 
-    # Transient returns also turn the separation towards the most expanding direction (see the
-    # discrete two-trajectory core). Measurement starts at return `transient + 1`. The first
-    # return gets the time budget of the whole transient, so a seed far from the section still
-    # reaches it.
     next_options = (solver=solver, reltol=reltol, abstol=abstol, divergence_cutoff=divergence_cutoff,
                     min_crossing_time=min_crossing_time)
     warmup_returns = transient > 0 ? transient + 1 : 0
     for warmup_return in 1:warmup_returns
-        budget = warmup_return == 1 ? sys.tspan_hint * warmup_returns * 2 : nothing
-        next_state = _poincare_next_full_state(sys, params, state; tmax=budget, next_options...)
+        approach_budget = warmup_return == 1 ? sys.tspan_hint * warmup_returns * 2 : nothing
+        next_state = _poincare_next_full_state(sys, params, state; tmax=approach_budget, next_options...)
         next_state.status == :ok || return _lyapunov_estimate_result(NaN, next_state.status, 0)
         next_perturbed = _poincare_next_full_state(sys, params, state .+ perturbation .* direction; next_options...)
         if next_perturbed.status == :ok

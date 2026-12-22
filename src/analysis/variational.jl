@@ -1,13 +1,5 @@
-# First variational equation of a flow, shared by the Lyapunov estimators, the Lyapunov
-# spectrum and the Poincaré multipliers.
-
-# Augmented right-hand side for the flow plus its first variational equation. The state
-# occupies the first `dim` slots; the tangent block Q (dim × k) is stored flattened after
-# it. Two execution paths share one closure: plain Float64 evaluations reuse a
-# preallocated ForwardDiff JacobianConfig and work buffers (no per-call allocation), and
-# an element-type-generic fallback handles the Dual numbers that stiff Rosenbrock
-# W-methods (e.g. `select_ode_solver("auto")`) push through the RHS when differentiating
-# it.
+# State in z[1:dim], tangent block Q (dim × k) flattened after it. Float64 calls reuse buffers; the
+# generic path handles the Dual numbers that stiff solvers push through the right-hand side.
 function _flow_variational_rhs(sys::ContinuousODE, dim::Int, k::Int, pv::Vector{Float64})
     state_buffer = Vector{Float64}(undef, dim)
     field_buffer = Vector{Float64}(undef, dim)
