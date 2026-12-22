@@ -780,6 +780,14 @@ function _project_direction_onto_section(sys::ContinuousODE, state::AbstractVect
     return projected ./ projected_norm
 end
 
+# Separation of the two trajectories on the return map. Each return is integrated separately, so
+# their crossing errors do not cancel; a separation within a few orders of magnitude of the
+# integration tolerance biases the exponent, so the separation is at least 1000 times the larger
+# tolerance, scaled by max(‖x‖, 1).
+const _FLOW_LYAPUNOV_SEPARATION_FACTOR = 1000.0
+_flow_lyapunov_separation(perturbation::Float64, state::AbstractVector, reltol::Float64, abstol::Float64) =
+    max(perturbation, _FLOW_LYAPUNOV_SEPARATION_FACTOR * max(reltol, abstol) * max(norm(state), 1.0))
+
 function _estimate_continuous_poincare_largest_lyapunov(sys::ContinuousODE,
                                                         params::AbstractVector,
                                                         initial_state::AbstractVector,
@@ -801,6 +809,7 @@ function _estimate_continuous_poincare_largest_lyapunov(sys::ContinuousODE,
     isempty(direction) && return _lyapunov_estimate_result(NaN, :insufficient_samples, 0)
     direction[1] = 1.0
     direction = _project_direction_onto_section(sys, state, direction)
+    requested_perturbation = perturbation
 
     # Transient returns also turn the separation towards the most expanding direction (see the
     # discrete two-trajectory core). Measurement starts at return `transient + 1`. The first
@@ -813,7 +822,8 @@ function _estimate_continuous_poincare_largest_lyapunov(sys::ContinuousODE,
         budget = warmup_return == 1 ? sys.tspan_hint * warmup_returns * 2 : nothing
         next_state = _poincare_next_full_state(sys, params, state; tmax=budget, next_options...)
         next_state.status == :ok || return _lyapunov_estimate_result(NaN, next_state.status, 0)
-        next_perturbed = _poincare_next_full_state(sys, params, state .+ perturbation .* direction; next_options...)
+        separation = _flow_lyapunov_separation(requested_perturbation, state, reltol, abstol)
+        next_perturbed = _poincare_next_full_state(sys, params, state .+ separation .* direction; next_options...)
         if next_perturbed.status == :ok
             delta = next_perturbed.point .- next_state.point
             distance = norm(delta)
@@ -824,6 +834,7 @@ function _estimate_continuous_poincare_largest_lyapunov(sys::ContinuousODE,
         state = next_state.point
     end
 
+    perturbation = _flow_lyapunov_separation(requested_perturbation, state, reltol, abstol)
     perturbed = state .+ perturbation .* direction
     status = _map_state_status(perturbed, divergence_cutoff)
     status != :ok && return _lyapunov_estimate_result(NaN, status, 0)

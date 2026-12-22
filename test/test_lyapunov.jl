@@ -475,4 +475,18 @@ using Setfield
         # separation would read about 2.5e-3 low.
         @test all(abs.(field.exponents .- log((3 + sqrt(5)) / 2)) .< 1e-8)
     end
+
+    @testset "Flow two-trajectory separation stays above the crossing error" begin
+        rossler = rossler_oscillator()
+        p = [0.2, 0.2, 2.5]
+        x = collect_poincare_points(rossler, p; initial_point=[1.0, 1.0, 1.0], crossings=1, transient=400,
+                                    projected=false, reltol=1e-11, abstol=1e-11)[1]
+        reference = estimate_continuous_poincare_largest_lyapunov(rossler, p, x, 20, 200, 1e-6, Inf;
+            solver=DynamicsKit.Tsit5(), reltol=1e-11, abstol=1e-11).exponent
+        # With a fixed 1e-8 separation at reltol 1e-9 this estimate was off by about 2e-2.
+        estimate = estimate_continuous_poincare_largest_lyapunov(rossler, p, x, 20, 200, 1e-8, Inf;
+            solver=DynamicsKit.Tsit5(), reltol=1e-9, abstol=1e-9).exponent
+        @test reference < 0
+        @test abs(estimate - reference) < 1e-4
+    end
 end
