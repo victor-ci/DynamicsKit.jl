@@ -737,7 +737,7 @@ Advanced fields:
 | `neighbor_tile_size_a`, `neighbor_tile_size_b` | Deterministic tile sizes for neighbor traversal |
 | `multistability_initial_points` | Additional fixed seeds per parameter cell, tried alongside `initial_point` |
 | `lyapunov_enabled` | Estimate largest Lyapunov exponent |
-| `lyapunov_iterations`, `lyapunov_transient` | Lyapunov sampling budgets |
+| `lyapunov_iterations`, `lyapunov_transient` | Lyapunov sampling budgets; the transient (20 steps unless set) turns the separation (or tangent vector) towards the most expanding direction before the estimate starts |
 | `lyapunov_perturbation` | Perturbation size for two-trajectory estimates |
 | `lyapunov_method` | `:auto`, `:variational` (tangent map for maps, variational equation for flows), or `:two_trajectory` |
 | `lyapunov_neutral_tolerance` | Threshold for neutral/quasiperiodic candidates |

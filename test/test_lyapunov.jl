@@ -464,4 +464,15 @@ using Setfield
         reused = robust_chaos_certificate(cat, cfg; initial_point=ip, lyapunov_result=supplied)
         @test lyapunov_item(reused)["method"] == "two_trajectory"
     end
+
+    @testset "Map fields carry the separation through a default transient" begin
+        catmap = DiscreteMap((x, p) -> SVector(mod(2x[1] + x[2], 1.0), mod(x[1] + x[2], 1.0)), 2, [:a, :b], "Cat")
+        config = BifurcationMapConfig(a_min=0.0, a_max=1.0, a_steps=1, b_min=0.0, b_max=1.0, b_steps=1,
+            a_index=1, b_index=2, base_params=[0.0, 0.0], lyapunov_iterations=64)
+        @test map_effective_settings(config).lyapunov_transient == 20
+        field = lyapunov_field(catmap, config; initial_point=[0.31, 0.47])
+        # Every orbit of the cat map has the exponent ln((3 + √5)/2); 64 steps from an unaligned
+        # separation would read about 2.5e-3 low.
+        @test all(abs.(field.exponents .- log((3 + sqrt(5)) / 2)) .< 1e-8)
+    end
 end

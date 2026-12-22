@@ -354,7 +354,10 @@ const _MAP_LYAPUNOV_ESTIMATION_STATUS_LABEL_BY_CODE = Dict{Int, String}(
 
 _map_lyapunov_enabled(config::BifurcationMapConfig) = config.lyapunov_enabled
 _map_lyapunov_iterations(config::BifurcationMapConfig) = config.lyapunov_iterations > 0 ? config.lyapunov_iterations : max(32, 8 * max(config.max_period, 1))
-_map_lyapunov_transient(config::BifurcationMapConfig) = isnothing(config.lyapunov_transient) ? 0 : Int(config.lyapunov_transient)
+# Steps that turn the separation towards the most expanding direction before the estimate starts.
+const _MAP_LYAPUNOV_ALIGNMENT_STEPS = 20
+_map_lyapunov_transient(config::BifurcationMapConfig) =
+    isnothing(config.lyapunov_transient) ? _MAP_LYAPUNOV_ALIGNMENT_STEPS : Int(config.lyapunov_transient)
 _map_lyapunov_status_code(status::Symbol) = get(_MAP_LYAPUNOV_STATUS_CODE_BY_SYMBOL, status, _MAP_LYAPUNOV_STATUS_CODE_BY_SYMBOL[:unresolved])
 _map_lyapunov_estimation_status_code(status::Symbol) = get(_MAP_LYAPUNOV_ESTIMATION_STATUS_CODE_BY_SYMBOL, status, _MAP_LYAPUNOV_ESTIMATION_STATUS_CODE_BY_SYMBOL[:insufficient_samples])
 _map_lyapunov_status_label(code::Integer) = get(_MAP_LYAPUNOV_STATUS_LABEL_BY_CODE, Int(code), "unresolved")

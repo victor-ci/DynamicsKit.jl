@@ -501,7 +501,8 @@ Configuration for 2D bifurcation map (two-parameter periodicity sweep).
  - `multistability_initial_points`: Additional fixed initial conditions sampled per parameter cell for opt-in coexistence diagnostics
  - `lyapunov_enabled`: Compute optional largest-Lyapunov diagnostics for each map cell
  - `lyapunov_iterations`: Renormalized steps used for Lyapunov estimation; `0` selects an internal default
- - `lyapunov_transient`: Extra post-classification transient before Lyapunov estimation; `nothing` uses `0`
+ - `lyapunov_transient`: Extra post-classification transient before Lyapunov estimation; `nothing` uses `20` steps, which turn
+   the separation (or tangent vector) towards the most expanding direction before the estimate starts
  - `lyapunov_perturbation`: Initial perturbation size for two-trajectory Lyapunov estimation (`:two_trajectory` method)
  - `lyapunov_neutral_tolerance`: Absolute exponent threshold for neutral/quasiperiodic candidates
  - `lyapunov_method`: Lyapunov estimation method — `:auto` (default), `:variational`, or `:two_trajectory`.
