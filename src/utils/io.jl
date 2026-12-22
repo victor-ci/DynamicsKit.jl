@@ -22,3 +22,7 @@ function load_result(filepath::String)
     JLD2.load(filepath, "result")
 end
 
+
+# Library version stored with cached results. A cache written by another version is recomputed,
+# because estimator changes between versions can move the cached numbers.
+_library_version() = string(pkgversion(@__MODULE__))
