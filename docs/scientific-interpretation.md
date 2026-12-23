@@ -89,6 +89,12 @@ Interpretation cautions:
 - **Tolerance probabilities are surrogate propagation, not a proof.** `tolerance_regime_map` estimates, by nearest-cell Monte-Carlo lookup over the fixed classified map, the probability that a tolerance-perturbed operating point stays in each regime. It is neither model reruns nor a closed-form tolerance bound; its resolution is the map's resolution, and integer regime labels are never interpolated. Report the Wilson interval, not just the point probability.
 - **Do not renormalize away unknown / out-of-domain mass.** Probability that lands in unknown cells or leaves the sampled domain is kept as its own category; the regime probabilities plus unknown plus out-of-domain sum to one. Rescaling the regimes to sum to one would fabricate confidence the map does not have. When both tolerances are zero the map collapses exactly to the deterministic classification (probability 1, entropy 0), which is the intended consistency check.
 
+`component_monte_carlo` simulates every circuit directly, so its results do not depend on the resolution of a bifurcation map. Three other points matter when reading them:
+
+- **The interval covers sampling only.** It says how well the fraction is known for the stated part distributions and model. Wrong distributions, missing parts and model error are not included.
+- **Report the number of `unconfirmed` circuits when it could change the conclusion.** Their orbit nearly closes, but no stable periodic orbit was found. In a measurement such circuits can look periodic.
+- **Aperiodic means aperiodic within the run.** A long chaotic transient can hide a stable periodic orbit. When only a few circuits are periodic, repeat the run with more `iterations` before relying on their fraction.
+
 
 ## Lyapunov diagnostics
 

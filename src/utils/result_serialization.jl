@@ -1803,6 +1803,129 @@ function _deserialize_regime_boundary_result(data::AbstractDict)::RegimeBoundary
     )
 end
 
+const _COMPONENT_MONTE_CARLO_FORMAT = "component-monte-carlo-v1"
+
+_serialize_outcomes(outcomes::Matrix{OperatingPointResult}) = Dict{String, Any}(
+    "period" => _serialize_reach_int_matrix(getfield.(outcomes, :period)),
+    "status" => [String.(row) for row in eachrow(getfield.(outcomes, :status))],
+    "closurePeriod" => _serialize_reach_int_matrix(getfield.(outcomes, :closure_period)),
+    "closureError" => _serialize_special_float_matrix(getfield.(outcomes, :closure_error)),
+    "multiplier" => _serialize_special_float_matrix(getfield.(outcomes, :multiplier)),
+    "reran" => _serialize_reach_int_matrix(Int.(getfield.(outcomes, :reran))),
+    "finalState" => [_encode_special_float.(state) for state in vec(getfield.(outcomes, :final_state))],
+)
+
+function _deserialize_outcomes(data)::Matrix{OperatingPointResult}
+    dict = _jsonish_dict(data)
+    integers(key) = _deserialize_robust_chaos_matrix(dict[key], Int, _as_int, "operating point $key")
+    floats(key) = _deserialize_special_float_matrix(dict[key], "operating point $key")
+    period = integers("period")
+    status = _deserialize_robust_chaos_matrix(
+        dict["status"], Symbol, value -> Symbol(value), "operating point status")
+    final_state = reshape([Float64[_decode_special_float(x) for x in state] for state in dict["finalState"]],
+        size(period))
+    columns = (period, status, integers("closurePeriod"), floats("closureError"), floats("multiplier"),
+        integers("reran") .!= 0, final_state)
+    allequal(size, columns) || error("Serialized operating point fields have different sizes.")
+    return OperatingPointResult.(columns...)
+end
+
+_serialize_part(part::CircuitPart) = Dict{String, Any}(
+    "name" => String(part.name),
+    "nominal" => part.nominal,
+    "tolerance" => part.tolerance,
+    "distribution" => String(part.distribution),
+    "excluded" => part.excluded,
+    "lot" => isnothing(part.lot) ? nothing : String(part.lot),
+    "lotTolerance" => part.lot_tolerance,
+)
+
+function _deserialize_part(data)::CircuitPart
+    dict = _jsonish_dict(data)
+    lot = get(dict, "lot", nothing)
+    return CircuitPart(Symbol(_as_string(dict["name"], "")), _as_float(dict["nominal"]), _as_float(dict["tolerance"]);
+        distribution=Symbol(_as_string(dict["distribution"], "")), excluded=_as_float(dict["excluded"]),
+        lot=isnothing(lot) ? nothing : Symbol(_as_string(lot, "")), lot_tolerance=_as_float(dict["lotTolerance"]))
+end
+
+_serialize_operating_point_config(config::OperatingPointConfig) = Dict{String, Any}(
+    "maxPeriod" => config.max_period,
+    "iterations" => config.iterations,
+    "precision" => config.precision,
+    "confirmation" => String(config.confirmation),
+    "rerunIterations" => config.rerun_iterations,
+    "rerunTolerance" => config.rerun_tolerance,
+    "rerunAbove" => config.rerun_above,
+    "divergenceCutoff" => _encode_special_float(config.divergence_cutoff),
+    "minCrossingTime" => config.min_crossing_time,
+)
+
+function _deserialize_operating_point_config(data)::OperatingPointConfig
+    dict = _jsonish_dict(data)
+    return OperatingPointConfig(
+        max_period=_as_int(dict["maxPeriod"]),
+        iterations=_as_int(dict["iterations"]),
+        precision=_as_float(dict["precision"]),
+        confirmation=Symbol(_as_string(dict["confirmation"], "")),
+        rerun_iterations=_as_int(dict["rerunIterations"]),
+        rerun_tolerance=_as_float(dict["rerunTolerance"]),
+        rerun_above=_as_int(dict["rerunAbove"]),
+        divergence_cutoff=_decode_special_float(dict["divergenceCutoff"]),
+        min_crossing_time=_as_float(dict["minCrossingTime"]))
+end
+
+function _serialize_component_monte_carlo_result(result::ComponentMonteCarloResult)::Dict{String, Any}
+    return Dict{String, Any}(
+        "format" => _COMPONENT_MONTE_CARLO_FORMAT,
+        "partNames" => String.(result.part_names),
+        "values" => _serialize_special_float_matrix(result.values),
+        "parameters" => copy.(result.parameters),
+        "outcomes" => _serialize_outcomes(result.outcomes),
+        "circuitsPerLot" => result.circuits_per_lot,
+        "parts" => _serialize_part.(result.parts),
+        "config" => _serialize_operating_point_config(result.config),
+        "solver" => result.solver,
+        "reltol" => result.reltol,
+        "abstol" => result.abstol,
+        "initialPoints" => copy.(result.initial_points),
+        "seed" => string(result.seed),
+        "label" => result.label,
+        "systemName" => result.system_name,
+        "libraryVersion" => result.library_version,
+        "timestamp" => _serialize_timestamp(result.timestamp),
+    )
+end
+
+function _deserialize_component_monte_carlo_result(data::AbstractDict)::ComponentMonteCarloResult
+    format = _as_string(get(data, "format", ""), "")
+    format == _COMPONENT_MONTE_CARLO_FORMAT || error(
+        "Unsupported circuit Monte Carlo format '$format'; expected '$(_COMPONENT_MONTE_CARLO_FORMAT)'.")
+    values = _deserialize_special_float_matrix(data["values"], "circuit Monte Carlo values")
+    outcomes = _deserialize_outcomes(data["outcomes"])
+    parameters = _as_float_vector.(data["parameters"])
+    size(values, 1) == size(outcomes, 1) == length(parameters) || error(
+        "Circuit Monte Carlo data are inconsistent: $(size(values, 1)) rows of part values, " *
+        "$(length(parameters)) parameter vectors and $(size(outcomes, 1)) rows of outcomes.")
+    return ComponentMonteCarloResult(
+        Symbol.(data["partNames"]),
+        values,
+        parameters,
+        outcomes,
+        _as_int(data["circuitsPerLot"]),
+        CircuitPart[_deserialize_part(part) for part in data["parts"]],
+        _deserialize_operating_point_config(data["config"]),
+        _as_string(data["solver"], ""),
+        _as_float(data["reltol"]),
+        _as_float(data["abstol"]),
+        Vector{Float64}[_as_float_vector(point) for point in data["initialPoints"]],
+        parse(UInt64, data["seed"]),
+        _as_string(data["label"], ""),
+        _as_string(data["systemName"], ""),
+        _as_string(data["libraryVersion"], ""),
+        _deserialize_timestamp(data["timestamp"]),
+    )
+end
+
 function _serialize_tolerance_map_result(result::ToleranceMapResult)::Dict{String, Any}
     return Dict{String, Any}(
         "format" => _TOLERANCE_MAP_FORMAT,
@@ -2527,6 +2650,10 @@ const deserialize_regime_boundary_result = _deserialize_regime_boundary_result
 const serialize_tolerance_map_result = _serialize_tolerance_map_result
 """    deserialize_tolerance_map_result(data::AbstractDict) -> ToleranceMapResult"""
 const deserialize_tolerance_map_result = _deserialize_tolerance_map_result
+"""    serialize_component_monte_carlo_result(result::ComponentMonteCarloResult) -> Dict — versioned JSON-plain form (format "component-monte-carlo-v1")."""
+const serialize_component_monte_carlo_result = _serialize_component_monte_carlo_result
+"""    deserialize_component_monte_carlo_result(data::AbstractDict) -> ComponentMonteCarloResult"""
+const deserialize_component_monte_carlo_result = _deserialize_component_monte_carlo_result
 """    serialize_mode_sequence_alignment(result::ModeSequenceAlignment) -> Dict — versioned JSON-plain mode-assimilation result."""
 const serialize_mode_sequence_alignment = _serialize_mode_sequence_alignment
 """    deserialize_mode_sequence_alignment(data::AbstractDict) -> ModeSequenceAlignment"""

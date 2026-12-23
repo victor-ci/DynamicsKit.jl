@@ -1219,6 +1219,105 @@ is a per-cell categorical distribution over regimes plus unknown and out-of-doma
 end
 
 """
+    OperatingPointConfig
+
+Settings for `classify_operating_point`.
+
+# Fields
+- `max_period`: longest period searched for.
+- `iterations`: map iterations or section returns per run; the last `max_period + 1` are tested.
+- `precision`: closure tolerance, i.e. how close the orbit must return to an earlier state to count as
+  periodic. It is relative to the norm of the state, and absolute when that norm is below one, so
+  rescale a system whose states are very small.
+- `confirmation`: how a closure is confirmed as a stable period.
+  - `:stability` (default): the exact periodic orbit is computed near the closure and must be stable.
+    Otherwise the system is run again from the start for `rerun_iterations` and tested once more. A
+    `DiscreteMap` must accept ForwardDiff dual numbers. A `ContinuousODE` must not depend on time, and
+    the `projection` and `template` of its section must determine the full state on the section. Use
+    `:rerun` for systems that do not meet these conditions.
+  - `:rerun`: an orbit that closes with a period above `rerun_above` must close again in the second run.
+  - `:none`: the first closure is accepted.
+- `rerun_iterations`: length of the second run (`0` means twice `iterations`).
+- `rerun_tolerance`: relative and absolute ODE tolerance of the second run and of the periodic-orbit
+  computation.
+- `rerun_above`: with `:rerun`, periods up to this value are accepted without a second run (`0` checks
+  every period).
+- `divergence_cutoff`: the orbit counts as diverged when the magnitude of a state component exceeds
+  this value.
+- `min_crossing_time`: shortest time between two section returns.
+"""
+@with_kw struct OperatingPointConfig
+    max_period::Int = 32
+    iterations::Int = 1440
+    precision::Float64 = 1e-4
+    confirmation::Symbol = :stability
+    rerun_iterations::Int = 0
+    rerun_tolerance::Float64 = 1e-10
+    rerun_above::Int = 0
+    divergence_cutoff::Float64 = 1e8
+    min_crossing_time::Float64 = 1e-6
+    @assert max_period >= 1 "OperatingPointConfig.max_period must be >= 1"
+    @assert iterations > max_period "OperatingPointConfig.iterations must exceed max_period"
+    @assert precision > 0 "OperatingPointConfig.precision must be > 0"
+    @assert confirmation in (:stability, :rerun, :none) "OperatingPointConfig.confirmation must be :stability, :rerun, or :none"
+    @assert rerun_iterations == 0 || rerun_iterations > max_period "OperatingPointConfig.rerun_iterations must be 0 or exceed max_period"
+    @assert rerun_tolerance > 0 "OperatingPointConfig.rerun_tolerance must be > 0"
+    @assert rerun_above >= 0 "OperatingPointConfig.rerun_above must be >= 0"
+end
+
+"""
+    CircuitPart(name, nominal, tolerance; distribution=:uniform, excluded=0.0, lot=nothing, lot_tolerance=0.0)
+
+A circuit part with a nominal value and a relative tolerance (`0.05` for ±5 %).
+
+- `distribution`:
+  - `:uniform`: every deviation within the tolerance is equally likely.
+  - `:gaussian`: standard deviation of half the tolerance, cut at the tolerance.
+  - `:loguniform`: between `nominal / (1 + tolerance)` and `nominal * (1 + tolerance)`, for values
+    known only to a factor, such as a diode saturation current.
+- `excluded`: deviations below this value do not occur. Use it for parts from which a tighter
+  grade has already been removed (`:uniform` only).
+- `lot`, `lot_tolerance`: parts with the same `lot` share one additional uniform deviation within
+  `lot_tolerance`. In PSpice terms, `lot_tolerance` is LOT and `tolerance` is DEV. The datasheet limit
+  is then the sum `tolerance + lot_tolerance`. With `:loguniform` the two factors are multiplied.
+
+The random values depend on the name, so renaming a part changes them.
+"""
+struct CircuitPart
+    name::Symbol
+    nominal::Float64
+    tolerance::Float64
+    distribution::Symbol
+    excluded::Float64
+    lot::Union{Nothing, Symbol}
+    lot_tolerance::Float64
+    function CircuitPart(name::Symbol, nominal::Real, tolerance::Real; distribution::Symbol=:uniform,
+                  excluded::Real=0.0, lot::Union{Nothing, Symbol}=nothing, lot_tolerance::Real=0.0)
+        isfinite(nominal) || throw(ArgumentError("CircuitPart $name: nominal must be finite; got $nominal."))
+        distribution in (:uniform, :gaussian, :loguniform) || throw(ArgumentError(
+            "CircuitPart $name: distribution must be :uniform, :gaussian, or :loguniform; got :$distribution."))
+        (isfinite(tolerance) && tolerance >= 0) || throw(ArgumentError(
+            "CircuitPart $name: tolerance must be finite and >= 0; got $tolerance."))
+        (isfinite(lot_tolerance) && lot_tolerance >= 0) || throw(ArgumentError(
+            "CircuitPart $name: lot_tolerance must be finite and >= 0; got $lot_tolerance."))
+        if distribution === :loguniform
+            nominal > 0 || throw(ArgumentError("CircuitPart $name: :loguniform needs a positive nominal value."))
+            lot_tolerance < 1 || throw(ArgumentError("CircuitPart $name: lot_tolerance must be below 1."))
+        else
+            tolerance + lot_tolerance < 1 || throw(ArgumentError(
+                "CircuitPart $name: tolerances are relative and must add up to less than 1 (0.05 means 5 %)."))
+        end
+        0 <= excluded <= tolerance || throw(ArgumentError(
+            "CircuitPart $name: excluded must lie between 0 and the tolerance; got $excluded."))
+        (excluded == 0 || distribution === :uniform) || throw(ArgumentError(
+            "CircuitPart $name: excluded is available for the :uniform distribution only."))
+        (lot_tolerance == 0 || !isnothing(lot)) || throw(ArgumentError(
+            "CircuitPart $name: lot_tolerance needs a lot name."))
+        return new(name, nominal, tolerance, distribution, excluded, lot, lot_tolerance)
+    end
+end
+
+"""
     AdaptiveMapConfig
 
 Configuration for first-class adaptive 2D bifurcation-map refinement via
