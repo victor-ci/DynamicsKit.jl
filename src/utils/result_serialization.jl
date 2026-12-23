@@ -1739,7 +1739,8 @@ function _deserialize_tolerance(data)::AbstractTolerance
     kind = lowercase(_as_string(get(dict, "kind", "uniform"), "uniform"))
     scale = _as_float(get(dict, "scale", 0.0), 0.0)
     kind == "gaussian" && return GaussianTolerance(scale)
-    return UniformTolerance(scale)
+    kind == "uniform" && return UniformTolerance(scale)
+    error("Unsupported tolerance kind '$kind'; expected 'uniform' or 'gaussian'.")
 end
 
 function _serialize_regime_boundary_result(result::RegimeBoundaryResult)::Dict{String, Any}
