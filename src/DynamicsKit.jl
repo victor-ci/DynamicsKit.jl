@@ -28,6 +28,7 @@ using Random
 using KernelAbstractions
 using DiffEqGPU
 using CSV
+using SpecialFunctions: beta_inc_inv, erf, erfinv
 
 # Type system
 include("systems/types.jl")
@@ -75,6 +76,8 @@ include("analysis/contract_accessors.jl")   # publish result/diagnostics accesso
 include("analysis/branch_families.jl")      # conservative orbit-geometry family inference
 include("analysis/branch_reachability.jl")  # multistability-aware continuation (basin reachability)
 include("analysis/tolerance_fields.jl")     # parameter-robustness: regime-boundary margins + tolerance maps
+include("analysis/operating_point.jl")      # confirmed regime of one operating point
+include("analysis/component_tolerance.jl")  # Monte Carlo over circuit parts
 include("analysis/mode_assimilation.jl")    # experimental mode-sequence assimilation against operating-map slices
 include("analysis/robust_chaos.jl")         # robust-chaos certificate (after atlas + kernels/accessors)
 include("analysis/hardware_acceptance.jl")  # hardware route acceptance against certificate + margin evidence
@@ -144,6 +147,8 @@ export reachability_category_counts, reachability_category_fractions, branch_rea
 export RegimeBoundaryResult, ToleranceMapResult, regime_boundary_distances, tolerance_regime_map
 export regime_boundary_summary, tolerance_regime_summary
 export AbstractTolerance, UniformTolerance, GaussianTolerance
+export OperatingPointConfig, OperatingPointResult, classify_operating_point
+export CircuitPart, ComponentMonteCarloResult, component_monte_carlo, accepted_fraction, part_values
 export ModeSequence, OperatingMapCrossSection, ModeTransition, ModeTransitionComparison, ModeSequenceAlignment
 export ModeAssimilationConfig, load_mode_sequence_csv, operating_map_cross_section
 export mode_sequence_transitions, assimilate_mode_sequence, mode_assimilation_summary
@@ -204,6 +209,7 @@ export serialize_chaos_design_result, deserialize_chaos_design_result
 export serialize_branch_reachability_result, deserialize_branch_reachability_result
 export serialize_regime_boundary_result, deserialize_regime_boundary_result
 export serialize_tolerance_map_result, deserialize_tolerance_map_result
+export serialize_component_monte_carlo_result, deserialize_component_monte_carlo_result
 export serialize_mode_sequence_alignment, deserialize_mode_sequence_alignment
 export serialize_hardware_acceptance_result, deserialize_hardware_acceptance_result
 export serialize_map_normal_form, deserialize_map_normal_form

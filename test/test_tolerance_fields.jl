@@ -476,6 +476,8 @@
         @test tr2.tolerance_b isa UniformTolerance && tr2.tolerance_b.half_width ≈ 0.5
         @test_throws ErrorException deserialize_tolerance_map_result(
             Dict{String, Any}("format" => "tolerance-map-v0"))
+        @test_throws ErrorException deserialize_tolerance_map_result(
+            merge(t, Dict("toleranceA" => Dict("kind" => "sorted", "scale" => 0.1))))
     end
 
     # --- 18. accessors ------------------------------------------------------------------------

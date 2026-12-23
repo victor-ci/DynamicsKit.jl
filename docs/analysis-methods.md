@@ -13,6 +13,7 @@ DynamicsKit provides complementary methods. They answer different scientific que
 | Which periodic orbits exist at one parameter value? | Periodic skeleton |
 | Which attractor is reached from each initial condition? | Basins of attraction |
 | What happens across two parameters? | 2D bifurcation map |
+| What fraction of circuits meets a requirement, given the tolerances of their parts? | Circuit Monte Carlo |
 | Which robust-chaos regions survive plane-level counter-evidence checks? | Robust-chaos region certificate |
 | Where does a continuation bifurcation boundary bend across two parameters? | Codimension-2 curve |
 | Where are fold / flip / Neimark-Sacker points and what is their local criticality? | Map special points + normal forms |
@@ -706,6 +707,35 @@ At each nominal grid cell the two parameters are independently perturbed by the 
 - **Bitwise reproducibility.** Each cell derives an independent `Xoshiro` stream from a stable `UInt64` mix of the global `seed` and `(i, j)`, so results are bitwise identical regardless of `threaded=false`/`true` or thread count/scheduling.
 
 This is Monte-Carlo propagation through a *finite classified-map surrogate*, not model reruns and not a closed-form tolerance proof. `ToleranceMapResult` carries the per-regime probability matrices (`Dict{Int,Matrix}`), `nominal_regime` / `nominal_resolved` / `nominal_probability`, `dominant_regime` / `dominant_probability`, `unknown_probability`, `out_of_domain_probability`, `entropy`, `nominal_standard_error`, `nominal_ci_lower` / `nominal_ci_upper`, the tolerances/seed/sample counts, and provenance. Accessor: `tolerance_regime_summary`. Serialize with `serialize_tolerance_map_result` / `deserialize_tolerance_map_result` (format `"tolerance-map-v1"`).
+
+## Confirmed periods and circuit Monte Carlo
+
+```julia
+classify_operating_point(sys, params, OperatingPointConfig(); initial_point=nothing) -> OperatingPointResult
+component_monte_carlo(build, parts, OperatingPointConfig(); n=1000, seed=1) -> ComponentMonteCarloResult
+```
+
+The period is found by a closure test: the orbit is periodic if it returns to an earlier state within the closure tolerance `precision`. A chaotic orbit can pass this test by chance when it comes close to an unstable periodic orbit. If only a few circuits in a thousand are periodic, such errors change the result noticeably. By default, `classify_operating_point` therefore checks every closure in these steps:
+
+1. The orbit is run for `iterations` steps or section returns and tested for periods up to `max_period`.
+2. Newton's method searches for the exact periodic orbit near the closure. It must converge close to its starting point, because a chaotic orbit can also close where no periodic orbit exists.
+3. The multipliers of that orbit must lie inside the unit circle. The period reported is the smallest one of the exact orbit.
+4. If this fails, twice the period is tried. Just after a period doubling the two halves of the orbit differ by less than the closure tolerance, and the closure test reports half the true period.
+5. If that fails too, the system is run again from the initial state, by default for twice as long and with an ODE tolerance of `1e-10`, and steps 1 to 4 are repeated.
+
+If the closure is still not confirmed, the result has `period = 0` and a positive `closure_period`; `accepted_fraction` lists such circuits as `unconfirmed`. A typical case is chaos confined to bands narrower than the closure tolerance.
+
+With `confirmation=:rerun` the periodic orbit is not computed; the closure must instead occur again in the longer second run. `confirmation=:none` accepts the first closure.
+
+An oscillation that dies out still crosses the section and closes like a period-one orbit. It gets the status `:steady_state` when a stable equilibrium lies within the closure tolerance of the final state or of the computed orbit. A cycle smaller than the closure tolerance therefore also counts as a steady state. With `:rerun` and `:none` the orbit is not computed, so an oscillation that is still dying out slowly can pass as period one.
+
+An ODE whose right-hand side depends on time, such as a driven circuit, needs `confirmation=:rerun`, because its return map cannot be restarted from a section point alone.
+
+**Limits.** A chaotic transient longer than the run is reported as aperiodic, and so is a stable orbit with a period above `max_period`. Only the attractors reached from the given initial states are found. The interval of `accepted_fraction` covers the sampling error, not classification errors.
+
+If the right-hand side of an ODE is discontinuous, list its `switching_events`. The multipliers are then computed by finite differences, which include the effect of the jumps. If the events are not listed, that effect can be missed.
+
+**Interval.** The Clopper-Pearson interval is exact for independent circuits. With `circuits_per_lot > 1` each lot counts as one observation, which is conservative.
 
 ## 2D bifurcation map
 

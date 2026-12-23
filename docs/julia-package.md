@@ -800,6 +800,33 @@ tolerance_regime_summary(tr)    # (n_regimes, n_effective, mean_nominal_probabil
 
 Regime probabilities + unknown + out-of-domain partition 1 (never renormalized). Both tolerances zero ⇒ deterministic exact collapse (probability `1`, entropy `0`, CI `[1, 1]`, `n_effective = 0`, no RNG). Each cell uses an independent `Xoshiro` stream seeded by a stable `UInt64` mix of `(seed, i, j)`, so `threaded=false` and `threaded=true` give bitwise-identical results regardless of thread count. This is propagation through a finite classified-map surrogate, not model reruns or a tolerance proof. Serialize with `serialize_tolerance_map_result` / `deserialize_tolerance_map_result` (format `"tolerance-map-v1"`).
 
+## Circuit Monte Carlo from part tolerances
+
+`component_monte_carlo` draws random values for all parts of a circuit within their tolerances and classifies each resulting circuit by direct simulation. Any number of parts can vary, and each circuit is simulated at its own part values, so the result does not depend on the resolution of a precomputed map. For a quick scan over two independent parameters, use `tolerance_regime_map`.
+
+```julia
+parts = [CircuitPart(:C1,   1e-9,   0.05),     # ±5 %
+         CircuitPart(:C2,   0.2e-9, 0.05),
+         CircuitPart(:trim, 1.0,    0.01)]     # factor on a, trimmed to within 1 %
+
+build(v) = (vilnius_oscillator(), [0.363 * v.trim, 30.0, v.C2 / v.C1])    # parameters a, b, ε
+
+result = component_monte_carlo(build, parts; n=1000, seed=1)
+accepted_fraction(point -> point.period == 0, result)    # chaos source: no stable period up to 32 found
+```
+
+- **`build`** receives the part values and returns `(system, parameters)`. Values passed to the system constructor can vary too, for example `(boost_converter(L=v.L, C=v.C, T=v.T), [v.Iref, v.E, v.R, 0.0])`.
+- **`CircuitPart`** takes a relative tolerance. `distribution` is `:uniform`, `:gaussian` or `:loguniform`; `excluded` leaves out small deviations, for parts from which a tighter grade has already been removed. Parts with the same `lot` share a deviation within `lot_tolerance`.
+- **`accepted_fraction`** applies the acceptance rule after the simulation, so another rule needs no new run. It returns an exact binomial interval. Circuits that diverged, stopped oscillating or failed to integrate are always rejected and are listed in `failed`. The rule `point.period == 0` also accepts the circuits listed in `unconfirmed`; use `point.closure_period == 0` to reject orbits that merely look periodic, such as chaos confined to very narrow bands.
+- **`circuits_per_lot`** builds several consecutive circuits from the same lots. `lot_fractions` then gives the accepted fraction of each lot. Circuits from the same lot are correlated, so the interval counts every lot as one observation and is wide unless there are many lots.
+- **Stored circuits** can be classified again by passing a vector of `NamedTuple`s in place of the parts; `part_values(result, i)` returns the part values of circuit `i` in this form.
+
+A `DiscreteMap` needs explicit `initial_points`; a `ContinuousODE` starts from its default state.
+
+Draws depend only on the seed, the part and the circuit number, and for parts that share a lot also on the lot name and `circuits_per_lot`. Results therefore do not change with the number of threads or when another part is added. Serialize with `serialize_component_monte_carlo_result` / `deserialize_component_monte_carlo_result` (format `"component-monte-carlo-v1"`).
+
+`classify_operating_point(sys, params, OperatingPointConfig(); initial_point=nothing)` classifies a single operating point in the same way. It returns the confirmed `period`, the `status`, the largest `multiplier` of the orbit and the `final_state`. See [analysis methods](analysis-methods.md#confirmed-periods-and-circuit-monte-carlo) for the confirmation rule.
+
 ## Experimental mode-sequence assimilation
 
 `load_mode_sequence_csv` reads measured operating modes along one swept parameter from a strict CSV contract. The default required columns are `parameter` and `mode`; an optional `weight` column supplies positive observation weights. Values must be finite and strictly increasing. Common labels are compared semantically (`P1`, `period 1`, and `1` are equivalent; `chaos`, `aperiodic`, and `UPI-*` share the aperiodic class) while the original labels remain available for plots.
