@@ -1926,6 +1926,66 @@ function _deserialize_component_monte_carlo_result(data::AbstractDict)::Componen
     )
 end
 
+const _WIDEST_TOLERANCE_FORMAT = "widest-tolerance-v1"
+
+_serialize_tolerance_grade_test(test::ToleranceGradeTest) = Dict{String, Any}(
+    "tolerances" => copy(test.tolerances),
+    "decision" => String(test.decision),
+    "rejected" => test.rejected,
+    "doubtful" => test.doubtful,
+    "monteCarlo" => _serialize_component_monte_carlo_result(test.monte_carlo),
+)
+
+function _deserialize_tolerance_grade_test(data)::ToleranceGradeTest
+    dict = _jsonish_dict(data)
+    return ToleranceGradeTest(
+        _as_float_vector(dict["tolerances"]),
+        Symbol(_as_string(dict["decision"], "")),
+        _as_int(dict["rejected"]),
+        _as_int(dict["doubtful"]),
+        _deserialize_component_monte_carlo_result(_jsonish_dict(dict["monteCarlo"])),
+    )
+end
+
+function _serialize_widest_tolerance_result(result::WidestToleranceResult)::Dict{String, Any}
+    return Dict{String, Any}(
+        "format" => _WIDEST_TOLERANCE_FORMAT,
+        "groups" => [String.(names) for names in result.groups],
+        "grades" => copy.(result.grades),
+        "widest" => copy.(result.widest),
+        "tests" => _serialize_tolerance_grade_test.(result.tests),
+        "checkpoints" => [Dict{String, Any}(
+            "circuits" => checkpoint.circuits,
+            "acceptUpTo" => checkpoint.accept_up_to,
+            "rejectFrom" => checkpoint.reject_from,
+        ) for checkpoint in result.checkpoints],
+        "maxRejected" => result.max_rejected,
+        "confidence" => result.confidence,
+        "seed" => string(result.seed),
+    )
+end
+
+function _deserialize_widest_tolerance_result(data::AbstractDict)::WidestToleranceResult
+    format = _as_string(get(data, "format", ""), "")
+    format == _WIDEST_TOLERANCE_FORMAT || error(
+        "Unsupported widest tolerance format '$format'; expected '$(_WIDEST_TOLERANCE_FORMAT)'.")
+    checkpoints = _ToleranceCheckpoint[(
+        circuits=_as_int(checkpoint["circuits"]),
+        accept_up_to=_as_int(checkpoint["acceptUpTo"]),
+        reject_from=_as_int(checkpoint["rejectFrom"]),
+    ) for checkpoint in _jsonish_dict.(data["checkpoints"])]
+    return WidestToleranceResult(
+        Vector{Symbol}[Symbol.(names) for names in data["groups"]],
+        Vector{Float64}[_as_float_vector(values) for values in data["grades"]],
+        Vector{Float64}[_as_float_vector(values) for values in data["widest"]],
+        ToleranceGradeTest[_deserialize_tolerance_grade_test(test) for test in data["tests"]],
+        checkpoints,
+        _as_float(data["maxRejected"]),
+        _as_float(data["confidence"]),
+        parse(UInt64, data["seed"]),
+    )
+end
+
 function _serialize_tolerance_map_result(result::ToleranceMapResult)::Dict{String, Any}
     return Dict{String, Any}(
         "format" => _TOLERANCE_MAP_FORMAT,
@@ -2654,6 +2714,10 @@ const deserialize_tolerance_map_result = _deserialize_tolerance_map_result
 const serialize_component_monte_carlo_result = _serialize_component_monte_carlo_result
 """    deserialize_component_monte_carlo_result(data::AbstractDict) -> ComponentMonteCarloResult"""
 const deserialize_component_monte_carlo_result = _deserialize_component_monte_carlo_result
+"""    serialize_widest_tolerance_result(result::WidestToleranceResult) -> Dict — versioned JSON-plain form (format "widest-tolerance-v1")."""
+const serialize_widest_tolerance_result = _serialize_widest_tolerance_result
+"""    deserialize_widest_tolerance_result(data::AbstractDict) -> WidestToleranceResult"""
+const deserialize_widest_tolerance_result = _deserialize_widest_tolerance_result
 """    serialize_mode_sequence_alignment(result::ModeSequenceAlignment) -> Dict — versioned JSON-plain mode-assimilation result."""
 const serialize_mode_sequence_alignment = _serialize_mode_sequence_alignment
 """    deserialize_mode_sequence_alignment(data::AbstractDict) -> ModeSequenceAlignment"""
