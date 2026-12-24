@@ -57,6 +57,8 @@ _is_driven(sys::ContinuousODE, params, state) = any(1:_TIME_SAMPLES) do k
     !isequal(_ode_rhs_vector(sys, state, params, t), _ode_rhs_vector(sys, state, params, 0.0))
 end
 
+_is_driven(::DiscreteMap, params, state) = false
+
 # Fails early on an error in the system function, which the ODE detector would report as a failed
 # integration.
 function _check_system_function(sys::DiscreteMap, params, start, config)
@@ -224,6 +226,13 @@ function _assess_run(sys, params, run, config, reran::Bool; solver)
     return result(run.period, :periodic, NaN), accepted
 end
 
+function _checked_start(sys, initial_point)
+    start = isnothing(initial_point) ? _default_start(sys) : collect(Float64, initial_point)
+    length(start) == sys.dim || throw(ArgumentError(
+        "initial_point has $(length(start)) entries; $(sys.name) has $(sys.dim) states."))
+    return start
+end
+
 _default_start(sys::ContinuousODE) = _resolve_initial_state(sys, nothing)
 _default_start(sys::DiscreteMap) = throw(ArgumentError(
     "$(sys.name) is a map and has no default initial state; pass initial_point (initial_points in " *
@@ -249,9 +258,7 @@ function classify_operating_point(sys::DynamicalSystem, params::AbstractVector,
                                   initial_point::Union{Nothing, AbstractVector}=nothing,
                                   solver=select_ode_solver("auto"),
                                   reltol::Float64=1e-8, abstol::Float64=1e-8)
-    start = isnothing(initial_point) ? _default_start(sys) : collect(Float64, initial_point)
-    length(start) == sys.dim || throw(ArgumentError(
-        "initial_point has $(length(start)) entries; $(sys.name) has $(sys.dim) states."))
+    start = _checked_start(sys, initial_point)
     parameters = collect(Float64, params)
     try
         _check_system_function(sys, parameters, start, config)

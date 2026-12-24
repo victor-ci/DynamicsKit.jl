@@ -81,7 +81,7 @@ Interpretation cautions:
 
 ### Parameter-robustness / tolerance fields
 
-`regime_boundary_distances` and `tolerance_regime_map` turn a classified operating map into a component-drift robustness statement. They are pure post-processing of the map surrogate — they never rerun the model — so their honesty depends on reading them as such.
+`regime_boundary_distances` and `tolerance_regime_map` turn a classified operating map into a statement about tolerance robustness. Both only post-process the map and never rerun the model, so their results are no more accurate than the map itself.
 
 - **Margins are to a boundary *cell centre*, not the true interface.** `regime_boundary_distances` reports the Euclidean distance to the nearest boundary cell centre on the sampled grid. This is a finite-grid convention carrying ≤ one cell-diagonal discretization error versus the continuous interface; refine the map to tighten it. The 2D norm combines raw parameter coordinates and is not physically meaningful for heterogeneous units or strongly different scales unless the axes are normalized first. Per-axis `distance_a` / `distance_b` are the single-parameter drift margins in each parameter's own units and are `Inf` when that grid line carries no boundary.
 - **Unknown is not a regime.** Cells whose regime cannot be resolved (period `0` without status evidence, or non-informative status codes) are treated as unknown: they get no margin and form a boundary for their neighbours. A margin therefore answers "distance to a *different known regime or to the edge of knowledge*," conservatively. Read `status_evidence`: without status codes the classification is periodicity-only and cannot separate chaos, divergence, and solver failure.
@@ -99,6 +99,12 @@ Two more points apply to `widest_tolerance`:
 
 - **`:undecided` does not mean that the grade fails.** The circuits tested do not settle whether the rejected fraction is above or below the limit. Repeat the search with a larger `n` if the grade matters.
 - **Do not quote the fraction seen in a test as an estimate.** The test stops as soon as the decision is clear, which biases the fraction. Run `component_monte_carlo` with a fixed `n` for an estimate.
+
+Three points apply to `component_drift`:
+
+- **The surviving fraction depends on the steps.** It is too high if circuits fail in narrow windows between the tested conditions. It is too low if the steps are so large that a carried-over state leaves its regime. Look at `refinement` to see whether the fraction still changes when the steps are halved.
+- **The starts of one circuit can give different results for three reasons.** The circuit can have coexisting regimes, the run can be shorter than its chaotic transient, or the step from the previous condition can be too large. Repeat the case with more `iterations` and with smaller steps to tell them apart. `first_failures` shows only a difference in the verdict of `accept`. Two regimes that are both accepted appear in `outcomes`.
+- **The result depends on the drift and ageing laws written in `build`.** Datasheets give few typical values for them. Most figures are limits, so a calculation based on them describes the worst case. Vary each assumed value to see whether the conclusion depends on it.
 
 
 ## Lyapunov diagnostics

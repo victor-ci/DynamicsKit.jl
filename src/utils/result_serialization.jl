@@ -1986,6 +1986,63 @@ function _deserialize_widest_tolerance_result(data::AbstractDict)::WidestToleran
     )
 end
 
+const _COMPONENT_DRIFT_FORMAT = "component-drift-v1"
+
+function _serialize_component_drift_result(result::ComponentDriftResult)::Dict{String, Any}
+    simulated = findall(!ismissing, result.outcomes)
+    return Dict{String, Any}(
+        "format" => _COMPONENT_DRIFT_FORMAT,
+        "atReference" => _serialize_component_monte_carlo_result(result.at_reference),
+        "conditions" => copy(result.conditions),
+        "reference" => result.reference,
+        "size" => collect(size(result.outcomes)),
+        "simulated" => [collect(Tuple(index)) for index in simulated],
+        "outcomes" => _serialize_outcomes(reshape(
+            OperatingPointResult[result.outcomes[index] for index in simulated], :, 1)),
+        "accepted" => Bool[result.accepted[index] for index in simulated],
+        "follow" => result.follow,
+        "refinement" => [Dict{String, Any}("conditions" => step.conditions, "survived" => step.survived)
+                         for step in result.refinement],
+    )
+end
+
+function _deserialize_component_drift_result(data::AbstractDict)::ComponentDriftResult
+    format = _as_string(get(data, "format", ""), "")
+    format == _COMPONENT_DRIFT_FORMAT || error(
+        "Unsupported component drift format '$format'; expected '$(_COMPONENT_DRIFT_FORMAT)'.")
+    dimensions = Tuple(_as_int.(data["size"]))
+    simulated = [CartesianIndex(_as_int.(index)...) for index in data["simulated"]]
+    points = _deserialize_outcomes(data["outcomes"])
+    verdicts = Bool[value for value in data["accepted"]]
+    length(simulated) == length(points) == length(verdicts) || error(
+        "Component drift data are inconsistent: $(length(simulated)) indices, $(length(points)) outcomes and " *
+        "$(length(verdicts)) verdicts.")
+    at_reference = _deserialize_component_monte_carlo_result(_jsonish_dict(data["atReference"]))
+    conditions = _as_float_vector(data["conditions"])
+    follow = _as_bool(data["follow"], false)
+    n_circuits, n_initial = size(at_reference.outcomes)
+    dimensions == (n_circuits, length(conditions), follow ? 2 * n_initial : n_initial) || error(
+        "Component drift data are inconsistent: size $dimensions does not match $n_circuits circuits and " *
+        "$(length(conditions)) conditions.")
+    reference = _as_float(data["reference"])
+    reference in conditions || error("Component drift data are inconsistent: no condition equals $reference.")
+    outcomes = fill!(Array{Union{Missing, OperatingPointResult}, 3}(undef, dimensions), missing)
+    accepted = fill!(Array{Union{Missing, Bool}, 3}(undef, dimensions), missing)
+    outcomes[simulated] = vec(points)
+    accepted[simulated] = verdicts
+    refinement = [(conditions=_as_int(step["conditions"]), survived=_as_int(step["survived"]))
+                  for step in _jsonish_dict.(data["refinement"])]
+    return ComponentDriftResult(
+        at_reference,
+        conditions,
+        reference,
+        outcomes,
+        accepted,
+        follow,
+        refinement,
+    )
+end
+
 function _serialize_tolerance_map_result(result::ToleranceMapResult)::Dict{String, Any}
     return Dict{String, Any}(
         "format" => _TOLERANCE_MAP_FORMAT,
@@ -2718,6 +2775,10 @@ const deserialize_component_monte_carlo_result = _deserialize_component_monte_ca
 const serialize_widest_tolerance_result = _serialize_widest_tolerance_result
 """    deserialize_widest_tolerance_result(data::AbstractDict) -> WidestToleranceResult"""
 const deserialize_widest_tolerance_result = _deserialize_widest_tolerance_result
+"""    serialize_component_drift_result(result::ComponentDriftResult) -> Dict — versioned JSON-plain form (format "component-drift-v1")."""
+const serialize_component_drift_result = _serialize_component_drift_result
+"""    deserialize_component_drift_result(data::AbstractDict) -> ComponentDriftResult"""
+const deserialize_component_drift_result = _deserialize_component_drift_result
 """    serialize_mode_sequence_alignment(result::ModeSequenceAlignment) -> Dict — versioned JSON-plain mode-assimilation result."""
 const serialize_mode_sequence_alignment = _serialize_mode_sequence_alignment
 """    deserialize_mode_sequence_alignment(data::AbstractDict) -> ModeSequenceAlignment"""

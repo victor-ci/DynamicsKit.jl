@@ -15,6 +15,7 @@ DynamicsKit provides complementary methods. They answer different scientific que
 | What happens across two parameters? | 2D bifurcation map |
 | What fraction of circuits meets a requirement, given the tolerances of their parts? | Circuit Monte Carlo |
 | How wide may the part tolerances be? | Widest acceptable tolerances |
+| Does a working circuit keep working when its temperature changes or its parts age? | Drift with temperature and ageing |
 | Which robust-chaos regions survive plane-level counter-evidence checks? | Robust-chaos region certificate |
 | Where does a continuation bifurcation boundary bend across two parameters? | Codimension-2 curve |
 | Where are fold / flip / Neimark-Sacker points and what is their local criticality? | Map special points + normal forms |
@@ -769,6 +770,18 @@ Within one group of parts, a wider grade is tested only after the smaller ones w
 The circuits listed as `unconfirmed` by `accepted_fraction` have an orbit that closed but was not confirmed as stable. Unless another initial state already rejects it, such a circuit counts as rejected in the test for acceptance and as accepted in the test for rejection. `doubtful` is the number of these circuits.
 
 **Limits.** The confidence covers the sampling error only and holds for the stated distributions of the part values. Misclassified circuits are an additional source of error. If parts from one reel deviate in the same direction, describe this with `lot` and `lot_tolerance`. Tolerances between the listed grades are not tested.
+
+### Drift with temperature and ageing
+
+```julia
+component_drift(build, parts, conditions, OperatingPointConfig(); accept, reference=first(conditions), follow=true, max_halvings=3) -> ComponentDriftResult
+```
+
+`component_drift` finds the fraction of working circuits that keep working while a condition such as the temperature changes. Each circuit accepted at the reference condition is classified at the next larger and the next smaller condition, and so on, until it is rejected or the range ends. At every condition the circuit is started from its initial states and, with `follow=true`, also from its final states at the previous condition (the carried-over states).
+
+After the first pass the steps are halved. The new conditions are simulated for every circuit up to its first rejection, and the carried-over states are followed again through all conditions, so the failures are the same as for a grid that was fine from the beginning. Circuits rejected only from a carried-over state count as undecided, because a smaller step can keep the state in its regime. The halving ends when the change in the number of survivors plus the number of undecided circuits, divided by the number accepted at the reference, is less than half the width of the 95% Clopper-Pearson interval, when every circuit is rejected from its initial states, or after `max_halvings`. A range of conditions in which a circuit is rejected can still be missed if it is narrower than the last step.
+
+`surviving_fraction` gives the fraction with its interval. The interval is conditional on the circuits accepted at the reference, whose own fraction is `accepted_fraction(accept, result.at_reference)`. Multiply the two fractions for the share of all circuits built that work at every condition.
 
 ## 2D bifurcation map
 
