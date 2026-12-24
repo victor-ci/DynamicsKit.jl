@@ -762,7 +762,7 @@ Integration is controlled by `ode_solver` (resolved by `select_ode_solver`), `od
 
 ## Parameter-robustness / tolerance fields
 
-Two separate layers post-process a classified 2D operating map (a `BifurcationMapResult`) into a component-drift robustness deliverable. Neither reruns the model.
+Two separate layers post-process a classified 2D operating map (a `BifurcationMapResult`) into a measure of tolerance robustness. Neither reruns the model.
 
 **A. Deterministic regime-boundary margins.** `regime_boundary_distances(map_result; cells=nothing, status_codes=nothing, config=RegimeBoundaryConfig()) -> RegimeBoundaryResult` gives, for each known-regime cell, the physical Euclidean distance to the nearest regime boundary (plus per-axis single-parameter margins), computed with a generalized distance transform at the true grid coordinates (monotone nonuniform grids supported; ≤ one cell-diagonal discretization error). The 2D Euclidean value combines raw parameter coordinates, so it is meaningful only for commensurate units/scales or normalized axes; otherwise interpret the per-axis margins independently.
 
@@ -852,6 +852,47 @@ result.widest    # [[0.1]]: ±10 % capacitors are acceptable
 - **No grade accepted.** `widest` is empty when the smallest grade was rejected or left undecided. `part_influence` then shows whether a part outside the listed groups is the cause. For a chaos source, this often means that the set point lies close to a periodic window; try a different set point. With two parameters, `tolerance_regime_map` shows where the nominal regime is most likely to survive the tolerances.
 
 To estimate the rejected fraction itself, run `component_monte_carlo` with a fixed `n`. The fraction seen in a test is biased, because the test stops as soon as the decision is clear. Serialize with `serialize_widest_tolerance_result` / `deserialize_widest_tolerance_result` (format `"widest-tolerance-v1"`).
+
+### Drift with temperature and ageing
+
+`component_drift` follows the circuits that work when they are built through a range of temperatures, operating hours or any other condition given as a number, and reports how many keep working.
+
+```julia
+parts = [CircuitPart(:C1, 1e-9, 0.05), CircuitPart(:C2, 0.13e-9, 0.05), CircuitPart(:trim, 1.0, 0.01),
+         CircuitPart(:tc_trim, 1.0, 100e-6)]    # 1 + temperature coefficient: ±100 ppm/K
+
+function build(v, temperature)
+    a = 0.4588 * v.trim * (1 + (v.tc_trim - 1) * (temperature - 25))
+    b = 30.0 * 298.15 / (273.15 + temperature)    # thermal voltage
+    return vilnius_oscillator(), [a, b, v.C2 / v.C1]
+end
+
+result = component_drift(build, parts, 0:12.5:50; reference=25, accept=point -> point.period == 0, n=100)
+surviving_fraction(result)    # share of the working circuits that work at every temperature
+first_failures(result)        # between which temperatures each of the others fails
+part_influence(result)        # which parts separate the two groups
+```
+
+- **`build(v, condition)`** contains the dependence of the parts on the condition, so any law can be used. Draw a temperature coefficient as a part with the nominal value `1`, as above. If it is distributed around another value, use for example `CircuitPart(:tc, 1 + 350e-6, 350e-6)`.
+- **Reference.** All circuits are first classified at `reference`, normally the temperature or the time at which they are built and trimmed. This result is stored in `result.at_reference`, and only the circuits accepted there are followed, outwards in both directions, until they fail.
+- **Starts.** At every condition a circuit is started from its initial states and, with `follow=true`, also from its final states at the previous condition. The first case is a circuit switched on at that condition, the second one a circuit that stays on. The two can end in different regimes; `first_failures` shows which start was rejected. The state is carried over in the coordinates of the model and displaced by a hundredth of the closure tolerance to represent noise. An ODE that depends on time needs `follow=false`.
+- **Steps.** The steps are halved until the fraction settles, at most `max_halvings` times, and `result.refinement` shows how it changed. Steps that are too large can miss a failure or cause one; see [Scientific interpretation](scientific-interpretation.md).
+- **Computing time.** Three halvings take up to 12 times the work of the first pass. Try a small `n` and `max_halvings=0` first.
+- **Failed circuits.** `build(part_values(result.at_reference, f.circuit), f.first_rejected)` returns the system and the parameters of a failure `f` from `first_failures`.
+- **Combined conditions.** For a circuit that ages and heats up at the same time, let the condition be the position along a path from `0` to `1` and compute both quantities in `build`.
+- **Uneven scales.** Steps are halved at their arithmetic midpoint. For a law that is logarithmic in time, use the logarithm of the hours as the condition.
+
+An oscillator between 0 and 60 °C and a boost converter with an ageing capacitor are worked through in [`docs/examples/component_drift.jl`](examples/component_drift.jl). Most coefficients come from datasheets, and the assumed ones are marked. Serialize with `serialize_component_drift_result` / `deserialize_component_drift_result` (format `"component-drift-v1"`).
+
+Manufacturers publish the following laws, which can be written into `build`:
+
+| Part | Law | Source |
+| --- | --- | --- |
+| Thin-film resistor | `ΔR/R = d0 * 2^((T - T0) / 30) * (t / t0)^(1/3)`, with the film temperature `T` in °C and the drift `d0` after `t0` hours at `T0` | [Vishay 28809](https://www.vishay.com/docs/28809/driftcalculation.pdf) |
+| X7R ceramic capacitor | `C = C0 * (1 - A/100 * log10(t))`, with `A` in percent per decade and `t` in hours; heating above the Curie point restarts the ageing | [Vishay 45263](https://www.vishay.com/docs/45263/timedepcapdrix7rmlccexptoconstdcbiasvolt.pdf) |
+| Aluminium electrolytic capacitor | The life doubles for every 10 °C below the rated temperature, down to 40 °C; no law for the loss before the end of life | [Nichicon CAT.8101H](https://www.nichicon.co.jp/english/products/pdf/aluminum.pdf) |
+
+Where a datasheet gives only a life-test limit, that limit is the largest change permitted after the test and describes the worst case.
 
 ## Experimental mode-sequence assimilation
 

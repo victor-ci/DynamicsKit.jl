@@ -14,6 +14,7 @@ deserves a full file.
 | `docs/examples/atlas_continuation.jl` | Automatic continuation atlas: recovers every periodic branch across a parameter window without hand-picked seeds |
 | `docs/examples/lyapunov_diagnostics.jl` | Lyapunov diagnostics: a 1D diagram (discrete map) and a full spectrum (continuous flow) |
 | `docs/examples/scientific_diagnostics_suite.jl` | Compact scientific diagnostics across discrete maps, ODE continuation, switching guards, and multistability maps |
+| `docs/examples/component_drift.jl` | Circuits in service: a Vilnius oscillator between 0 and 60 °C and a boost converter with an ageing capacitor |
 | `docs/examples/vilnius_oscillator_reference_figures.jl` | Vilnius oscillator reference figures from Ipatovs et al. (2023) |
 
 Run scripts from the repository root:
