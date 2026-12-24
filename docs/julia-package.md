@@ -825,7 +825,33 @@ A `DiscreteMap` needs explicit `initial_points`; a `ContinuousODE` starts from i
 
 Draws depend only on the seed, the part and the circuit number, and for parts that share a lot also on the lot name and `circuits_per_lot`. Results therefore do not change with the number of threads or when another part is added. Serialize with `serialize_component_monte_carlo_result` / `deserialize_component_monte_carlo_result` (format `"component-monte-carlo-v1"`).
 
+`part_influence(accept, result)` ranks the parts by how strongly their values differ between the rejected and the accepted circuits. A part matters if its `separation` exceeds the `chance_level`. Two parts that act only through their ratio, such as `C1` and `C2` above, both show a reduced separation.
+
 `classify_operating_point(sys, params, OperatingPointConfig(); initial_point=nothing)` classifies a single operating point in the same way. It returns the confirmed `period`, the `status`, the largest `multiplier` of the orbit and the `final_state`. See [analysis methods](analysis-methods.md#confirmed-periods-and-circuit-monte-carlo) for the confirmation rule.
+
+### Widest acceptable tolerances
+
+`widest_tolerance` finds the widest purchasable tolerance grades with which at most a given fraction of the circuits is rejected. It uses the `build` and `parts` of `component_monte_carlo`.
+
+```julia
+parts = [CircuitPart(:C1,   1e-9,    0.05),
+         CircuitPart(:C2,   0.13e-9, 0.05),
+         CircuitPart(:trim, 1.0,     0.01)]
+
+build(v) = (vilnius_oscillator(), [0.4588 * v.trim, 30.0, v.C2 / v.C1])
+
+result = widest_tolerance(build, parts, [:C1, :C2] => [0.01, 0.02, 0.05, 0.10];
+                          accept=point -> point.period == 0, max_rejected=0.05)
+result.widest    # [[0.1]]: ±10 % capacitors are acceptable
+```
+
+- **Grades** replace the tolerance of the listed parts; the others keep theirs. For several groups pass a vector, for example `[[:C1, :C2] => [0.01, 0.05], :R => [0.001, 0.01]]`. `widest` can then contain several combinations. Each of them is wider than any other in at least one group.
+- **Search order.** The smallest grade is tested first, and a grade is tested only if all smaller ones were accepted. At a wider tolerance the rejected fraction can fall again, so a wide grade may pass on its own where a smaller one fails.
+- **Decision.** With probability `confidence` (0.95 by default), no accepted grade has a true rejected fraction above `max_rejected`. Clear cases need about 100 to 200 circuits. A grade whose rejected fraction is close to the limit can remain `:undecided` after `n` circuits, and the search treats it as not accepted. A larger `n` may settle it.
+- **`widest_tolerance_summary(result)`** lists the decision and the counts of every tested grade. `result.tests` also holds all circuits; pass `test.monte_carlo` to `part_influence` to see which part causes the rejections.
+- **No grade accepted.** `widest` is empty when the smallest grade was rejected or left undecided. `part_influence` then shows whether a part outside the listed groups is the cause. For a chaos source, this often means that the set point lies close to a periodic window; try a different set point. With two parameters, `tolerance_regime_map` shows where the nominal regime is most likely to survive the tolerances.
+
+To estimate the rejected fraction itself, run `component_monte_carlo` with a fixed `n`. The fraction seen in a test is biased, because the test stops as soon as the decision is clear. Serialize with `serialize_widest_tolerance_result` / `deserialize_widest_tolerance_result` (format `"widest-tolerance-v1"`).
 
 ## Experimental mode-sequence assimilation
 

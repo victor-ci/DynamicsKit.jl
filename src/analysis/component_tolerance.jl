@@ -118,15 +118,25 @@ accepted_fraction(point -> point.period == 0, result)
 function component_monte_carlo(build, parts::AbstractVector{CircuitPart},
                                config::OperatingPointConfig=OperatingPointConfig();
                                n::Integer=1000, seed::Integer=1, circuits_per_lot::Integer=1, kwargs...)
+    _check_draws(parts, n, seed)
+    _check_lots(n, circuits_per_lot)
+    drawn = _draw_circuits(parts, Int(n), UInt64(seed), Int(circuits_per_lot))
+    return _component_monte_carlo(build, drawn.names, drawn.values, config, drawn.source; kwargs...)
+end
+
+function _check_draws(parts, n, seed)
     n >= 1 || throw(ArgumentError("n must be >= 1; got $n."))
     seed >= 0 || throw(ArgumentError("seed must be >= 0; got $seed."))
     isempty(parts) && throw(ArgumentError("parts must not be empty."))
     names = [part.name for part in parts]
     allunique(names) || throw(ArgumentError("part names must be unique; got $(join(names, ", "))."))
-    _check_lots(n, circuits_per_lot)
-    values = [_draw_part(part, UInt64(seed), i, Int(circuits_per_lot)) for i in 1:n, part in parts]
-    source = (parts=collect(parts), seed=UInt64(seed), circuits_per_lot=Int(circuits_per_lot))
-    return _component_monte_carlo(build, names, values, config, source; kwargs...)
+    return nothing
+end
+
+function _draw_circuits(parts, n::Int, seed::UInt64, circuits_per_lot::Int)
+    values = [_draw_part(part, seed, i, circuits_per_lot) for i in 1:n, part in parts]
+    source = (parts=collect(parts), seed=seed, circuits_per_lot=circuits_per_lot)
+    return (names=[part.name for part in parts], values=values, source=source)
 end
 
 function component_monte_carlo(build, values::AbstractVector{<:NamedTuple},
@@ -150,8 +160,8 @@ _check_lots(n, circuits_per_lot) = circuits_per_lot >= 1 && n % circuits_per_lot
 _solver_name(solver) = hasproperty(solver, :algs) ? join(_solver_name.(solver.algs), "+") :
     string(nameof(typeof(solver)))
 
-function _build_circuits(build, names, values)
-    return map(axes(values, 1)) do i
+function _build_circuits(build, names, values, rows)
+    return map(rows) do i
         sys, params = build(_named_values(names, view(values, i, :)))
         parameters = collect(Float64, params)
         all(isfinite, parameters) || throw(ArgumentError("circuit $i has a parameter that is not finite."))
@@ -159,17 +169,7 @@ function _build_circuits(build, names, values)
     end
 end
 
-function _component_monte_carlo(build, names::Vector{Symbol}, values::Matrix{Float64},
-                                config::OperatingPointConfig, source;
-                                initial_points::Union{Nothing, AbstractVector{<:AbstractVector}}=nothing,
-                                solver=select_ode_solver("auto"), reltol::Float64=1e-8,
-                                abstol::Float64=1e-8, threaded::Bool=true, label::AbstractString="")
-    all(isfinite, values) || throw(ArgumentError("part values must be finite."))
-    circuits = _build_circuits(build, names, values)
-    isnothing(initial_points) && foreach(circuit -> _default_start(first(circuit)), circuits)
-    starts = isnothing(initial_points) ? Vector{Float64}[] : [collect(Float64, x) for x in initial_points]
-    !isnothing(initial_points) && isempty(starts) && throw(ArgumentError("initial_points must not be empty."))
-
+function _classify_circuits(circuits, starts, config; solver, reltol, abstol, threaded)
     outcomes = Matrix{OperatingPointResult}(undef, length(circuits), max(length(starts), 1))
     function classify!(index)
         circuit, start = Tuple(index)
@@ -185,16 +185,49 @@ function _component_monte_carlo(build, names::Vector{Symbol}, values::Matrix{Flo
     else
         foreach(classify!, CartesianIndices(outcomes))
     end
+    return outcomes
+end
 
-    return ComponentMonteCarloResult(names, values, last.(circuits), outcomes, source.circuits_per_lot,
-        source.parts, config, _solver_name(solver), reltol, abstol, starts, source.seed, String(label),
-        circuits[1][1].name, _library_version(), now())
+# Classifies the circuits up to each number in `checkpoints` in turn and stops at the first one where
+# `finished(outcomes)` holds. The result contains the classified circuits only.
+function _component_monte_carlo(build, names::Vector{Symbol}, values::Matrix{Float64},
+                                config::OperatingPointConfig, source,
+                                checkpoints=(size(values, 1),), finished=(_ -> false);
+                                initial_points::Union{Nothing, AbstractVector{<:AbstractVector}}=nothing,
+                                solver=select_ode_solver("auto"), reltol::Float64=1e-8,
+                                abstol::Float64=1e-8, threaded::Bool=true, label::AbstractString="")
+    all(isfinite, values) || throw(ArgumentError("part values must be finite."))
+    !isnothing(initial_points) && isempty(initial_points) &&
+        throw(ArgumentError("initial_points must not be empty."))
+    starts = isnothing(initial_points) ? Vector{Float64}[] : [collect(Float64, x) for x in initial_points]
+
+    parameters = Vector{Float64}[]
+    outcomes = Matrix{OperatingPointResult}(undef, 0, max(length(starts), 1))
+    system_name = ""
+    for checkpoint in checkpoints
+        circuits = _build_circuits(build, names, values, size(outcomes, 1)+1:checkpoint)
+        isempty(starts) && foreach(circuit -> _default_start(first(circuit)), circuits)
+        isempty(parameters) && (system_name = circuits[1][1].name)
+        append!(parameters, last.(circuits))
+        outcomes = vcat(outcomes, _classify_circuits(circuits, starts, config;
+            solver=solver, reltol=reltol, abstol=abstol, threaded=threaded))
+        finished(outcomes) && break
+    end
+
+    return ComponentMonteCarloResult(names, values[axes(outcomes, 1), :], parameters, outcomes,
+        source.circuits_per_lot, source.parts, config, _solver_name(solver), reltol, abstol, starts,
+        source.seed, String(label), system_name, _library_version(), now())
 end
 
 _binomial_upper(k::Real, n::Real, alpha::Float64) =
     k >= n ? 1.0 : beta_inc_inv(k + 1.0, Float64(n - k), 1 - alpha)[1]
 _binomial_lower(k::Real, n::Real, alpha::Float64) =
     k <= 0 ? 0.0 : beta_inc_inv(Float64(k), n - k + 1.0, alpha)[1]
+
+_accepts(accept, point) = _is_resolved(point) && accept(point)::Bool
+
+_accepted_circuits(accept, outcomes) =
+    [all(point -> _accepts(accept, point), circuit) for circuit in eachrow(outcomes)]
 
 """
     accepted_fraction(accept, result::ComponentMonteCarloResult; confidence=0.95) -> NamedTuple
@@ -216,11 +249,11 @@ stopped oscillating or failed to integrate are rejected without calling `accept`
   rule `point.period == 0` accepts them.
 - `lot_fractions`: accepted fraction of each lot, empty unless several circuits share a lot.
 """
-function accepted_fraction(accept, result::ComponentMonteCarloResult; confidence::Float64=0.95)
+function accepted_fraction(accept, result::ComponentMonteCarloResult; confidence::Real=0.95)
     0 < confidence < 1 || throw(ArgumentError("confidence must lie between 0 and 1; got $confidence."))
     circuits = collect(eachrow(result.outcomes))
     n = length(circuits)
-    accepted = [all(point -> _is_resolved(point) && accept(point)::Bool, circuit) for circuit in circuits]
+    accepted = _accepted_circuits(accept, result.outcomes)
     per_lot = result.circuits_per_lot
     lot_fractions = per_lot == 1 ? Float64[] : [mean(lot) for lot in Iterators.partition(accepted, per_lot)]
     observations = n ÷ per_lot
@@ -236,4 +269,50 @@ function accepted_fraction(accept, result::ComponentMonteCarloResult; confidence
         unconfirmed=findall(circuit -> any(_is_unconfirmed, circuit), circuits),
         lot_fractions=lot_fractions,
     )
+end
+
+# Largest gap between the distributions of `x` in the rejected and in the accepted circuits.
+function _distribution_gap(x, accepted)
+    order = sortperm(x)
+    n_accepted, n_rejected = count(accepted), count(!, accepted)
+    gap = 0.0
+    accepted_below = 0
+    for (k, i) in enumerate(order)
+        accepted_below += accepted[i]
+        is_last_of_equals = k == length(order) || x[order[k + 1]] > x[i]
+        is_last_of_equals &&
+            (gap = max(gap, abs(accepted_below / n_accepted - (k - accepted_below) / n_rejected)))
+    end
+    return gap
+end
+
+"""
+    part_influence(accept, result::ComponentMonteCarloResult) -> Vector{NamedTuple}
+
+Rank the parts by how strongly their values differ between the rejected and the accepted circuits.
+
+`accept` is the rule described in `accepted_fraction`. Each entry has the fields
+
+- `part`: name of the part;
+- `separation`: largest difference between the cumulative distributions of the part value in the two
+  sets (Kolmogorov-Smirnov distance), from 0 to 1. The distance of the value from its median is tested
+  as well, so a part that fails at both ends of its range is found, and the larger result is returned;
+- `chance_level`: when no part has any influence, the largest separation exceeds this value in at
+  most 5 % of runs (large-sample approximation). It exceeds 1 when too few circuits were accepted or rejected to tell.
+
+The list is empty when all circuits were accepted or all were rejected. Each part is examined on its own,
+so two parts that matter only through their ratio both show a reduced separation.
+"""
+function part_influence(accept, result::ComponentMonteCarloResult)
+    accepted = _accepted_circuits(accept, result.outcomes)
+    n, k = length(accepted), count(accepted)
+    ranking = @NamedTuple{part::Symbol, separation::Float64, chance_level::Float64}[]
+    0 < k < n || return ranking
+    comparisons = 2 * length(result.part_names)
+    chance_level = sqrt(log(2 * comparisons / 0.05) / 2 * n / (k * (n - k)) * result.circuits_per_lot)
+    for (name, x) in zip(result.part_names, eachcol(result.values))
+        separation = max(_distribution_gap(x, accepted), _distribution_gap(abs.(x .- median(x)), accepted))
+        push!(ranking, (part=name, separation=separation, chance_level=chance_level))
+    end
+    return sort!(ranking; by=entry -> entry.separation, rev=true)
 end

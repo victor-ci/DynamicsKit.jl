@@ -95,6 +95,11 @@ Interpretation cautions:
 - **Report the number of `unconfirmed` circuits when it could change the conclusion.** Their orbit nearly closes, but no stable periodic orbit was found. In a measurement such circuits can look periodic.
 - **Aperiodic means aperiodic within the run.** A long chaotic transient can hide a stable periodic orbit. When only a few circuits are periodic, repeat the run with more `iterations` before relying on their fraction.
 
+Two more points apply to `widest_tolerance`:
+
+- **`:undecided` does not mean that the grade fails.** The circuits tested do not settle whether the rejected fraction is above or below the limit. Repeat the search with a larger `n` if the grade matters.
+- **Do not quote the fraction seen in a test as an estimate.** The test stops as soon as the decision is clear, which biases the fraction. Run `component_monte_carlo` with a fixed `n` for an estimate.
+
 
 ## Lyapunov diagnostics
 

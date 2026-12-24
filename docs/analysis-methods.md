@@ -14,6 +14,7 @@ DynamicsKit provides complementary methods. They answer different scientific que
 | Which attractor is reached from each initial condition? | Basins of attraction |
 | What happens across two parameters? | 2D bifurcation map |
 | What fraction of circuits meets a requirement, given the tolerances of their parts? | Circuit Monte Carlo |
+| How wide may the part tolerances be? | Widest acceptable tolerances |
 | Which robust-chaos regions survive plane-level counter-evidence checks? | Robust-chaos region certificate |
 | Where does a continuation bifurcation boundary bend across two parameters? | Codimension-2 curve |
 | Where are fold / flip / Neimark-Sacker points and what is their local criticality? | Map special points + normal forms |
@@ -736,6 +737,38 @@ An ODE whose right-hand side depends on time, such as a driven circuit, needs `c
 If the right-hand side of an ODE is discontinuous, list its `switching_events`. The multipliers are then computed by finite differences, which include the effect of the jumps. If the events are not listed, that effect can be missed.
 
 **Interval.** The Clopper-Pearson interval is exact for independent circuits. With `circuits_per_lot > 1` each lot counts as one observation, which is conservative.
+
+### Widest acceptable tolerances
+
+```julia
+widest_tolerance(build, parts, grades, OperatingPointConfig(); accept, max_rejected=0.05, n=1000, confidence=0.95) -> WidestToleranceResult
+```
+
+`widest_tolerance` finds the widest grades with which at most the fraction `max_rejected` of the circuits is rejected. The permitted error, `1 - confidence`, is the probability of accepting a grade that exceeds this limit. Each grade is tested on new circuits, and a decision is attempted at several checkpoints. With the default settings and one group of parts they are:
+
+| Circuits | Accepted with at most | Rejected with at least |
+| --- | --- | --- |
+| 90 | 0 rejected | 11 rejected |
+| 180 | 2 | 17 |
+| 360 | 8 | 29 |
+| 720 | 22 | 51 |
+| 1000 | 34 | 68 |
+
+These limits come from one-sided Clopper-Pearson bounds, with the permitted error divided equally among the checkpoints. The exact probabilities of each decision for the default settings are:
+
+| True rejected fraction | Accepted | Rejected | Undecided | Mean number of circuits |
+| --- | --- | --- | --- | --- |
+| 1% | 100% | 0% | 0% | 191 |
+| 3% | 83% | 0% | 17% | 692 |
+| 5% (the limit) | 2.9% | 2.8% | 94% | 967 |
+| 8% | 0.1% | 94% | 5% | 500 |
+| 11% | 0% | 100% | 0% | 190 |
+
+Within one group of parts, a wider grade is tested only after the smaller ones were accepted. A wrong result therefore requires that the first unacceptable grade is accepted by mistake, so the permitted error does not have to be divided by the number of grades. With several groups the same holds along the longest list of grades, and the permitted error is divided by the number of combinations of the remaining lists.
+
+The circuits listed as `unconfirmed` by `accepted_fraction` have an orbit that closed but was not confirmed as stable. Unless another initial state already rejects it, such a circuit counts as rejected in the test for acceptance and as accepted in the test for rejection. `doubtful` is the number of these circuits.
+
+**Limits.** The confidence covers the sampling error only and holds for the stated distributions of the part values. Misclassified circuits are an additional source of error. If parts from one reel deviate in the same direction, describe this with `lot` and `lot_tolerance`. Tolerances between the listed grades are not tested.
 
 ## 2D bifurcation map
 
