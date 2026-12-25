@@ -894,6 +894,32 @@ Manufacturers publish the following laws, which can be written into `build`:
 
 Where a datasheet gives only a life-test limit, that limit is the largest change permitted after the test and describes the worst case.
 
+### Clock jitter and current-reference noise
+
+`cycle_noise_regime` finds the regime of a map whose parameters change in every cycle, such as a converter with clock jitter or a noisy current reference. `escape_rate` counts how often the noise drives the converter out of its periodic orbit.
+
+```julia
+sys = boost_converter(clock_parameter=true)    # adds the clock period T to the parameters
+params = [4.87, 10.0, 20.0, 0.0, 100e-6]       # Iref, E, R, Sc, T in the period-3 window
+
+result = cycle_noise_regime(sys, params, CycleNoise(:T, 0.003); initial_point=[15.0, 0.8])
+result.regime                                  # :periodic, the orbit persists for all 100,000 cycles
+result.scatter                                 # rms deviation of voltage and current at each orbit point
+
+rates = escape_rate(sys, params, CycleNoise(:T, 0.001); initial_point=[15.0, 0.8], factors=3:6,
+                    cycles=10_000_000)
+rates.levels                                   # escapes per cycle at 0.3 to 0.6% jitter
+acceptable_noise(rates, 100_000)               # largest level with at most 5% probability of an escape in 100,000 cycles
+```
+
+- **`CycleNoise(parameter, amplitude)`** gives one parameter an independent Gaussian deviation in every cycle. The amplitude is the standard deviation divided by the nominal value for this default kind. Pass a vector of `CycleNoise` to combine several sources.
+- **Clock jitter.** Use the default kind for a free-running oscillator, in which every clock period has its own error. Use `kind=:edge` for a clock locked to a stable reference oscillator, in which every edge has its own timing error and a long period tends to be followed by a short one. The docstring of `CycleNoise` relates the amplitude to the rms period jitter and the cycle-to-cycle jitter of a datasheet.
+- **Spread spectrum and wander.** Pass the deviation of each cycle as `sequence`; it is multiplied by the amplitude and repeated. When its length and the period of the orbit have a common factor, the effect can depend on the orbit point at which the sequence starts. `escape_rate` covers all these positions, while `cycle_noise_regime` starts the sequence at the first orbit point; use `circshift` to test the others. A frequency error that is constant in time is a part tolerance, so describe it with `CircuitPart`.
+- **Converters.** `boost_converter`, `boost_converter_description` and `buck_converter_description` accept `clock_parameter=true`. `buck_converter_description` also has a `blanking` time, during which the comparator is ignored after the clock edge.
+- **Noise levels.** `factors` multiplies the amplitudes of all sources, so their ratio stays the same. To show that the probability of an escape in `N` cycles is at most 5%, simulate about `60 N` cycles per level or more. `acceptable_noise` throws an error that states the required number when there are too few.
+
+Period-1 operation with and without slope compensation, the period-3 window and a spread-spectrum clock are worked through in [`docs/examples/cycle_noise.jl`](examples/cycle_noise.jl). Serialize with `serialize_cycle_noise_result` / `deserialize_cycle_noise_result` (format `"cycle-noise-v1"`) and `serialize_escape_rate_result` / `deserialize_escape_rate_result` (format `"escape-rate-v1"`).
+
 ## Experimental mode-sequence assimilation
 
 `load_mode_sequence_csv` reads measured operating modes along one swept parameter from a strict CSV contract. The default required columns are `parameter` and `mode`; an optional `weight` column supplies positive observation weights. Values must be finite and strictly increasing. Common labels are compared semantically (`P1`, `period 1`, and `1` are equivalent; `chaos`, `aperiodic`, and `UPI-*` share the aperiodic class) while the original labels remain available for plots.

@@ -783,6 +783,38 @@ After the first pass the steps are halved. The new conditions are simulated for 
 
 `surviving_fraction` gives the fraction with its interval. The interval is conditional on the circuits accepted at the reference, whose own fraction is `accepted_fraction(accept, result.at_reference)`. Multiply the two fractions for the share of all circuits built that work at every condition.
 
+### Clock jitter and current-reference noise
+
+```julia
+cycle_noise_regime(sys, params, noise, OperatingPointConfig(); initial_point, cycles=100_000, transient=1_000, seed=1) -> CycleNoiseResult
+escape_rate(sys, params, noise, OperatingPointConfig(); initial_point, factors=[1.0], cycles=1_000_000, confidence=0.95, seed=1, threaded=true) -> EscapeRateResult
+acceptable_noise(result, cycles; probability=0.05) -> NamedTuple
+```
+
+A closure test cannot find a period under noise, because the orbit never returns exactly to an earlier state. `cycle_noise_regime` therefore classifies the operating point without noise first and computes its periodic orbit. It then simulates the map with noise and determines the regime from the largest Lyapunov exponent and the escapes from the orbit.
+
+**Exponent.** The largest Lyapunov exponent measures how fast two identical circuits with slightly different states and the same noise move apart (positive) or together (negative). It is computed from the Jacobian along the noisy trajectory. Its 95% confidence interval comes from the spread of the averages over 20 consecutive segments of the run.
+
+**Persistence of the orbit.** After every cycle, the noise-free map is iterated from the present state until it settles on the orbit. An escape is counted when it does not settle, or settles shifted by one or more cycles. An excursion that decays by itself is therefore not an escape, however large it is, and a shift by one cycle is an escape even though the state is then close to another point of the orbit. After an escape, the circuit counts as back on the orbit when these noise-free iterations lead to it and the nearest orbit point advances by one in every iteration.
+
+| `regime` | Condition |
+| --- | --- |
+| `:periodic` | No escape occurs and the exponent is negative |
+| `:intermittent` | At least one escape occurs, and less than half of the cycles are spent away from the orbit |
+| `:chaotic` | The exponent is positive |
+| `:irregular` | The exponent is negative, and there is no periodic orbit or most cycles are spent away from it |
+| `:undetermined` | The confidence interval of the exponent contains zero, or the exponent could not be computed |
+| `:diverged`, `:invalid_state` | The state exceeded `divergence_cutoff` or left the domain of the map, respectively |
+| `:integration_failed` | The noise-free map already left its domain |
+
+The first matching regime is reported, in the order `:integration_failed`, `:diverged` or `:invalid_state`, `:intermittent`, `:chaotic`, and then the others.
+
+**Scatter.** `scatter` is the rms deviation from the noise-free orbit. `predicted_scatter` is the same quantity for the map linearised along that orbit and driven by the same noise. `border_margin` is the distance of an orbit point from a switching border divided by the rms variation of that distance; the smallest value over all orbit points and borders is given. It uses the `switching_events` of the system and is `Inf` when there are none.
+
+**Escape rate.** `escape_rate` starts on the orbit, restarts there after every escape, and divides the number of escapes by the number of cycles. The limits of the rate are Garwood's exact limits for a Poisson count. Without an escape in `N` cycles the upper limit is about `3/N` at 95%. The cycles of each level are divided among 16 or more independent runs, with the same number of runs starting at each orbit point. A run ends after 100 escapes. If the noise contains a repeated sequence, the runs start at different positions of the sequence and of the orbit, and all of them are simulated to the end. The rate is then the average over the whole sequence and all its alignments with the orbit, which requires at least as many cycles as the length of the sequence times the period of the orbit. `acceptable_noise` compares the upper limit with the rate that gives the permitted probability of an escape in the requested number of cycles.
+
+**Requirements and limits.** Both functions accept only a `DiscreteMap` and need `confirmation=:stability`, the default. The map must accept ForwardDiff dual numbers for the state; `cycle_noise_regime` needs them for the parameters too. Both functions describe one periodic orbit, the one reached from `initial_point`. A state that has not settled after 20,000 cycles, or after a longer time calculated from the multiplier of the orbit (`noise_free.multiplier`) when that is close to one, counts as escaped. A state that moves irregularly for a shorter time and then happens to settle on the orbit without a shift does not count as an escape. The computing time grows as the multiplier approaches one, and an orbit that needs more than a million cycles to settle is rejected with an error.
+
 ## 2D bifurcation map
 
 Function:
@@ -1097,8 +1129,8 @@ converters.
 AffineModeSpec(A, b; duration=nothing, boundary=nothing, events=SwitchingEvent[])
 SwitchingCircuitDescription(modes, period; param_names=Symbol[], name="Switching Circuit", state_dim=nothing)
 switching_map(desc::SwitchingCircuitDescription; name=nothing) -> DiscreteMap
-buck_converter_description(; L=2.2e-6, T=1/0.5e6) -> SwitchingCircuitDescription
-boost_converter_description(; L=1e-3, C=12e-6, T=100e-6) -> SwitchingCircuitDescription
+buck_converter_description(; L=2.2e-6, T=1/0.5e6, clock_parameter=false, blanking=0.0) -> SwitchingCircuitDescription
+boost_converter_description(; L=1e-3, C=12e-6, T=100e-6, clock_parameter=false) -> SwitchingCircuitDescription
 cuk_converter_description(; ...) -> SwitchingCircuitDescription
 sepic_converter_description(; ...) -> SwitchingCircuitDescription
 ```

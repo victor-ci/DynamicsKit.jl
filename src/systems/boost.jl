@@ -113,7 +113,7 @@ function _boost_raw_on_time(x, p; L=1e-3)
 end
 
 """
-    boost_converter(; L=1e-3, C=12e-6, T=100e-6) -> DiscreteMap
+    boost_converter(; L=1e-3, C=12e-6, T=100e-6, clock_parameter=false) -> DiscreteMap
 
 Create a peak-current-mode PWM boost converter map. Bifurcation parameters are
 `[Iref, E, R, Sc]` (peak-current reference, input voltage, load resistance,
@@ -128,11 +128,15 @@ instability (period-1 → period-2 once the duty ratio exceeds 1/2, near
 `Iref ≈ 1.75 A` at the default `E = 10 V`, `R = 20 Ω`) into a period-doubling
 cascade and chaos for `Iref ≳ 2.7 A`, with a period-3 window near
 `Iref ≈ 4.8 A`. These thresholds shift with the operating point (`E`, `R`).
+
+With `clock_parameter=true` the clock period `T` becomes a fifth parameter, so that `CycleNoise` can vary it.
+The keyword `T` gives its value when the parameter vector does not contain it.
 """
-function boost_converter(; L::Float64=1e-3, C::Float64=12e-6, T::Float64=100e-6)
+function boost_converter(; L::Float64=1e-3, C::Float64=12e-6, T::Float64=100e-6, clock_parameter::Bool=false)
     (L > 0 && C > 0 && T > 0) ||
         throw(ArgumentError("boost_converter requires positive circuit constants: L=$L, C=$C, T=$T."))
-    f = (x, p) -> _boost_pcm_rule(x, p; L=L, C=C, T=T)
+    period = clock_parameter ? (p -> _sw_converter_param(p, 5, T)) : (p -> T)
+    f = (x, p) -> _boost_pcm_rule(x, p; L=L, C=C, T=period(p))
     events = [
         SwitchingEvent(
             "on-time-lower-border",
@@ -143,11 +147,12 @@ function boost_converter(; L::Float64=1e-3, C::Float64=12e-6, T::Float64=100e-6)
         ),
         SwitchingEvent(
             "on-time-upper-border",
-            (x, p) -> T - _boost_raw_on_time(x, p; L=L);
+            (x, p) -> period(p) - _boost_raw_on_time(x, p; L=L);
             description="Unclamped switch-on duration reaches the full clock period; the comparator never trips in the cycle.",
             tolerance=1e-9,
             scale=T
         )
     ]
-    DiscreteMap(f, 2, [:Iref, :E, :R, :Sc], "Boost (peak-current)"; switching_events=events)
+    param_names = clock_parameter ? [:Iref, :E, :R, :Sc, :T] : [:Iref, :E, :R, :Sc]
+    DiscreteMap(f, 2, param_names, "Boost (peak-current)"; switching_events=events)
 end

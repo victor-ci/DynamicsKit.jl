@@ -312,6 +312,66 @@ using StaticArrays
         @test isapprox(sys_gen.f(x_s, p1), sys_hand.f(x_s, p1); atol=1e-10)
     end
 
+    @testset "clock period as a parameter" begin
+        cases = (
+            (T -> boost_converter(; T=T), boost_converter(clock_parameter=true),
+                SVector(15.0, 0.9), [1.2, 10.0, 20.0, 0.0], 100e-6),
+            (T -> switching_map(boost_converter_description(; T=T)),
+                switching_map(boost_converter_description(clock_parameter=true)),
+                SVector(15.0, 0.9), [1.2, 10.0, 20.0, 0.0], 100e-6),
+            (T -> switching_map(buck_converter_description(; T=T)),
+                switching_map(buck_converter_description(clock_parameter=true)),
+                SVector(5.0, 0.5), [0.8, 10.0], 2e-6),
+        )
+        for (fixed, variable, x, p, nominal) in cases
+            @test last(variable.param_names) == :T
+            @test variable.param_names[1:end-1] == fixed(nominal).param_names
+            @test variable.f(x, p) == fixed(nominal).f(x, p)
+            for T in (0.5 * nominal, 1.3 * nominal)
+                @test variable.f(x, [p; T]) == fixed(T).f(x, p)
+                for border in switching_events(fixed(T))
+                    same = only(filter(event -> event.name == border.name, switching_events(variable)))
+                    @test same.guard(x, [p; T]) == border.guard(x, p)
+                end
+            end
+        end
+    end
+
+    @testset "buck comparator blanking" begin
+        x, p, T = SVector(5.0, 0.5), [0.8, 10.0], 2e-6
+        plain = buck_converter_description()
+        flow(mode, state, tau) = DynamicsKit._affine_flow_nd(state, mode.A_fn, SVector{2}(DynamicsKit._sw_b(mode.b_fn, p)), tau)
+        on(state, tau) = flow(plain.modes[1], state, tau)
+        off(state, tau) = flow(plain.modes[2], state, tau)
+        blanked(time) = switching_map(buck_converter_description(blanking=time))
+
+        # The comparator would trip after 0.13 µs, so 0.3 µs of blanking sets the on-time.
+        @test blanked(3e-7).f(x, p) ≈ off(on(x, 3e-7), T - 3e-7)
+        # A current that starts above the reference still rises until the blanking ends.
+        above = SVector(5.0, 1.0)
+        @test blanked(3e-7).f(above, p) ≈ off(on(above, 3e-7), T - 3e-7)
+        # Blanking that ends before the comparator trips leaves the peak current at the reference.
+        after = on(x, 5e-8)
+        rest = 2.2e-6 * (p[1] - after[2]) / (p[2] - after[1])
+        @test blanked(5e-8).f(x, p) ≈ off(SVector(on(after, rest)[1], p[1]), T - 5e-8 - rest)
+        @test blanked(5e-8).f(x, p) ≈ switching_map(plain).f(x, p) rtol = 1e-3
+
+        lower, upper = map(("switch-time-lower-border", "switch-time-period-border")) do name
+            only(filter(event -> event.name == name, switching_events(blanked(5e-8)))).guard
+        end
+        @test lower(x, p) ≈ rest
+        @test upper(x, p) ≈ 5e-8 + rest - T
+        @test lower(above, p) < 0
+        # A clock period shorter than the blanking keeps the switch closed for the whole cycle.
+        short = switching_map(buck_converter_description(blanking=3e-7, clock_parameter=true))
+        full_on = only(filter(event -> event.name == "switch-time-period-border", switching_events(short))).guard
+        @test full_on(above, [p; 2e-7]) > 0
+        @test short.f(above, [p; 2e-7]) ≈ on(above, 2e-7)
+        @test length(switching_events(switching_map(plain))) == 1
+        @test_throws ArgumentError buck_converter_description(blanking=2e-6)
+        @test_throws ArgumentError buck_converter_description(blanking=-1e-9)
+    end
+
     # ── ForwardDiff Jacobian parity ───────────────────────────────────────────
 
     @testset "ForwardDiff Jacobian — buck (state and parameter)" begin

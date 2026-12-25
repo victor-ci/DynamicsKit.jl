@@ -1318,6 +1318,59 @@ struct CircuitPart
 end
 
 """
+    CycleNoise(parameter, amplitude; kind=:independent, sequence=Float64[])
+
+Relative deviation of one `DiscreteMap` parameter, with a new value in every cycle, for example of the clock
+period or the current reference of a converter.
+
+- `amplitude`: size of the deviation relative to the nominal value (`0.001` for 0.1 %), as defined for each
+  `kind`. It must be below about 0.12 for `:independent` and 0.06 for `:edge`, so that the parameter cannot
+  change sign.
+- `kind`:
+  - `:independent`: every cycle has its own Gaussian deviation, with the standard deviation `amplitude`. For
+    the clock period this is the rms period jitter divided by the period; the rms cycle-to-cycle jitter is
+    √2 times this value.
+  - `:edge`: every clock edge has its own Gaussian timing error, so a long period tends to be followed by a
+    short one. `amplitude` is the rms error of one edge divided by the period; the rms period jitter is
+    √2 times this error and the rms cycle-to-cycle jitter √6 times.
+  - `:sequence`: the deviation in cycle `n` is `amplitude * sequence[n]`, and the sequence is repeated. Use
+    it for spread-spectrum clocks and slow wander. This kind is selected when a `sequence` is given.
+
+A deviation that is the same in every cycle is a part tolerance; describe it with `CircuitPart`.
+"""
+struct CycleNoise
+    parameter::Symbol
+    amplitude::Float64
+    kind::Symbol
+    sequence::Vector{Float64}
+    function CycleNoise(parameter::Symbol, amplitude::Real; sequence::AbstractVector{<:Real}=Float64[],
+                        kind::Symbol=isempty(sequence) ? :independent : :sequence)
+        kind in (:independent, :edge, :sequence) || throw(ArgumentError(
+            "CycleNoise $parameter: kind must be :independent, :edge, or :sequence; got :$kind."))
+        (kind === :sequence) == !isempty(sequence) || throw(ArgumentError(
+            "CycleNoise $parameter: a sequence is required for kind=:sequence and not used otherwise."))
+        all(isfinite, sequence) || throw(ArgumentError("CycleNoise $parameter: the sequence must be finite."))
+        (isfinite(amplitude) && amplitude >= 0) || throw(ArgumentError(
+            "CycleNoise $parameter: amplitude must be finite and >= 0; got $amplitude."))
+        limit = 1 / _largest_unit_deviation(kind, sequence)
+        amplitude < limit || throw(ArgumentError("CycleNoise $parameter: amplitude $amplitude is too large. It " *
+            "is relative (0.001 means 0.1 %) and must be below $(round(limit, RoundDown; sigdigits=2)) here, so that the " *
+            "parameter cannot change sign."))
+        return new(parameter, amplitude, kind, collect(Float64, sequence))
+    end
+end
+
+# Largest magnitude that `_standard_normal` returns.
+const _LARGEST_NORMAL = 8.3
+
+function _largest_unit_deviation(kind::Symbol, sequence)
+    kind === :sequence && return maximum(abs, sequence)
+    return kind === :edge ? 2 * _LARGEST_NORMAL : _LARGEST_NORMAL
+end
+
+_largest_deviation(noise::CycleNoise) = noise.amplitude * _largest_unit_deviation(noise.kind, noise.sequence)
+
+"""
     AdaptiveMapConfig
 
 Configuration for first-class adaptive 2D bifurcation-map refinement via

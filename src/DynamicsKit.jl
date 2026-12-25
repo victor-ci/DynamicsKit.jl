@@ -28,7 +28,7 @@ using Random
 using KernelAbstractions
 using DiffEqGPU
 using CSV
-using SpecialFunctions: beta_inc_inv, erf, erfinv
+using SpecialFunctions: beta_inc_inv, erf, erfinv, gamma_inc_inv
 
 # Type system
 include("systems/types.jl")
@@ -80,6 +80,7 @@ include("analysis/operating_point.jl")      # confirmed regime of one operating 
 include("analysis/component_tolerance.jl")  # Monte Carlo over circuit parts
 include("analysis/widest_tolerance.jl")     # widest acceptable tolerance grades
 include("analysis/component_drift.jl")      # circuits followed over temperature or ageing
+include("analysis/cycle_noise.jl")          # clock jitter and current-reference noise
 include("analysis/mode_assimilation.jl")    # experimental mode-sequence assimilation against operating-map slices
 include("analysis/robust_chaos.jl")         # robust-chaos certificate (after atlas + kernels/accessors)
 include("analysis/hardware_acceptance.jl")  # hardware route acceptance against certificate + margin evidence
@@ -153,6 +154,7 @@ export OperatingPointConfig, OperatingPointResult, classify_operating_point
 export CircuitPart, ComponentMonteCarloResult, component_monte_carlo, accepted_fraction, part_values, part_influence
 export ToleranceGradeTest, WidestToleranceResult, widest_tolerance, widest_tolerance_summary
 export ComponentDriftResult, component_drift, surviving_fraction, first_failures
+export CycleNoise, CycleNoiseResult, cycle_noise_regime, EscapeRateResult, escape_rate, acceptable_noise
 export ModeSequence, OperatingMapCrossSection, ModeTransition, ModeTransitionComparison, ModeSequenceAlignment
 export ModeAssimilationConfig, load_mode_sequence_csv, operating_map_cross_section
 export mode_sequence_transitions, assimilate_mode_sequence, mode_assimilation_summary
@@ -216,6 +218,8 @@ export serialize_tolerance_map_result, deserialize_tolerance_map_result
 export serialize_component_monte_carlo_result, deserialize_component_monte_carlo_result
 export serialize_widest_tolerance_result, deserialize_widest_tolerance_result
 export serialize_component_drift_result, deserialize_component_drift_result
+export serialize_cycle_noise_result, deserialize_cycle_noise_result
+export serialize_escape_rate_result, deserialize_escape_rate_result
 export serialize_mode_sequence_alignment, deserialize_mode_sequence_alignment
 export serialize_hardware_acceptance_result, deserialize_hardware_acceptance_result
 export serialize_map_normal_form, deserialize_map_normal_form
