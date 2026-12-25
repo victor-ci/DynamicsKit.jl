@@ -507,7 +507,8 @@ end
 # ─── Built-in circuit descriptions ───────────────────────────────────────────
 
 """
-    buck_converter_description(; L=2.2e-6, T=1/0.5e6) -> SwitchingCircuitDescription
+    buck_converter_description(; L=2.2e-6, T=1/0.5e6, clock_parameter=false, blanking=0.0)
+        -> SwitchingCircuitDescription
 
 Return the `SwitchingCircuitDescription` for the peak-current-mode buck
 converter with inductor `L` and clock period `T` (defaults: 2.2 µH, 2 µs).
@@ -533,10 +534,20 @@ At the switching instant the comparator trips at exactly `I = Iref`. The ON
 mode therefore carries a `boundary_fn` that keeps the voltage computed by the
 affine flow but forces the current component to `Iref = p[1]`, matching the
 hand-coded map's `k1 = Iref` assignment.
+
+**Clock and blanking.**
+With `clock_parameter=true` the clock period `T` becomes a third parameter, so that `CycleNoise` can vary it.
+`blanking` is the time in seconds after each clock edge during which the comparator is ignored, so the
+switch stays closed at least that long. With either option, the switching events also include the border at
+which the comparator trips as soon as it becomes active.
 """
-function buck_converter_description(; L::Float64=2.2e-6, T::Float64=1/0.5e6)
+function buck_converter_description(; L::Float64=2.2e-6, T::Float64=1/0.5e6, clock_parameter::Bool=false,
+                                    blanking::Float64=0.0)
     (L > 0 && T > 0) ||
         throw(ArgumentError("buck_converter_description requires positive L and T; got L=$L, T=$T."))
+    0 <= blanking < T || throw(ArgumentError(
+        "buck_converter_description: blanking must lie between 0 and the clock period; got $blanking."))
+    period = clock_parameter ? (p -> _sw_converter_param(p, 3, T)) : T
     R = 1.6
     C = 39.1e-6
 
@@ -560,32 +571,47 @@ function buck_converter_description(; L::Float64=2.2e-6, T::Float64=1/0.5e6)
     # keep V from the affine flow, override I with p[1].
     buck_on_boundary = (x_flow, p) -> SVector(x_flow[1], p[1])
 
+    after_blanking = blanking > 0 ? ((x, p) -> _affine_flow_nd(SVector{2}(x), A, b_on(p), blanking)) : ((x, p) -> x)
+    on_time = blanking > 0 ? ((x, p) -> blanking + max(t_on(after_blanking(x, p), p), 0.0)) : t_on
+
     events_on = [
         SwitchingEvent(
             "switch-time-period-border",
-            (x, p) -> t_on(x, p) - T;
+            (x, p) -> on_time(x, p) - _sw_period(period, p);
             description="Switching time tn reaches the clock period T; the map changes between switched and unswitched cycles.",
             tolerance=1e-9,
             scale=T
         )
     ]
+    # Listed with the new options only, so that border scans of the default description stay the same.
+    if clock_parameter || blanking > 0
+        push!(events_on, SwitchingEvent(
+            "switch-time-lower-border",
+            (x, p) -> t_on(after_blanking(x, p), p);
+            description="The current is already at the reference when the comparator becomes active.",
+            tolerance=1e-9,
+            scale=T
+        ))
+    end
 
     # OFF mode: switch open, freewheeling; equilibrium at (0, 0).
     b_off = SVector(0.0, 0.0)
 
     mode_on  = AffineModeSpec(A, b_on;  duration=t_on, boundary=buck_on_boundary, events=events_on)
     mode_off = AffineModeSpec(A, b_off)   # final mode: no duration_fn
+    mode_blanked = AffineModeSpec(A, b_on; duration=(x, p) -> blanking)
 
     SwitchingCircuitDescription(
-        (mode_on, mode_off), T;
-        param_names=[:Iref, :Ein],
+        blanking > 0 ? (mode_blanked, mode_on, mode_off) : (mode_on, mode_off), period;
+        param_names=clock_parameter ? [:Iref, :Ein, :T] : [:Iref, :Ein],
         name="Buck Converter",
         state_dim=2
     )
 end
 
 """
-    boost_converter_description(; L=1e-3, C=12e-6, T=100e-6) -> SwitchingCircuitDescription
+    boost_converter_description(; L=1e-3, C=12e-6, T=100e-6, clock_parameter=false)
+        -> SwitchingCircuitDescription
 
 Return the `SwitchingCircuitDescription` for the peak-current-mode boost
 converter with inductor `L`, output capacitor `C`, and clock period `T`
@@ -606,10 +632,14 @@ ON stage (`A` singular: `det = 0`, one zero eigenvalue) — decoupled V decay
 OFF stage — standard underdamped LC matrix with equilibrium `(E, E/R)`.
 The on-time `t_on = clamp((Iref − I)/(E/L + Sc), 0, T)` handles both
 saturation rails.
+
+`clock_parameter` adds the clock period as a parameter, as in `boost_converter`.
 """
-function boost_converter_description(; L::Float64=1e-3, C::Float64=12e-6, T::Float64=100e-6)
+function boost_converter_description(; L::Float64=1e-3, C::Float64=12e-6, T::Float64=100e-6,
+                                     clock_parameter::Bool=false)
     (L > 0 && C > 0 && T > 0) ||
         throw(ArgumentError("boost_converter_description requires positive L, C, T; got L=$L, C=$C, T=$T."))
+    period = clock_parameter ? (p -> _sw_converter_param(p, 5, T)) : T
 
     # ON mode: dV/dt = −V/(RC),  dI/dt = E/L
     # A_on is singular (det = 0): one zero eigenvalue, one eigenvalue −1/(RC).
@@ -642,7 +672,7 @@ function boost_converter_description(; L::Float64=1e-3, C::Float64=12e-6, T::Flo
         ),
         SwitchingEvent(
             "on-time-upper-border",
-            (x, p) -> T - t_on(x, p);
+            (x, p) -> _sw_period(period, p) - t_on(x, p);
             description="Unclamped switch-on duration reaches the full clock period; the comparator never trips in the cycle.",
             tolerance=1e-9,
             scale=T
@@ -664,8 +694,8 @@ function boost_converter_description(; L::Float64=1e-3, C::Float64=12e-6, T::Flo
     mode_off = AffineModeSpec(A_off, b_off)  # final mode
 
     SwitchingCircuitDescription(
-        (mode_on, mode_off), T;
-        param_names=[:Iref, :E, :R, :Sc],
+        (mode_on, mode_off), period;
+        param_names=clock_parameter ? [:Iref, :E, :R, :Sc, :T] : [:Iref, :E, :R, :Sc],
         name="Boost (peak-current)",
         state_dim=2
     )

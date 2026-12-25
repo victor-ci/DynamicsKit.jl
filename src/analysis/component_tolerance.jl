@@ -54,10 +54,12 @@ end
 
 # The uniform number depends only on seed, name and index, so adding a part or changing the thread
 # count leaves every other draw as it was.
-function _part_uniform(seed::UInt64, name::Symbol, index::Int)
-    bits = _splitmix64(_splitmix64(seed ⊻ _stable_name_key(name)) ⊻ UInt64(index))
-    return (Float64(bits >> 12) + 0.5) * 2.0^-52
-end
+_part_uniform(seed::UInt64, name::Symbol, index::Int) = _keyed_uniform(_named_key(seed, name), index)
+
+_named_key(seed::UInt64, name::Symbol) = _splitmix64(seed ⊻ _stable_name_key(name))
+
+_keyed_uniform(key::UInt64, index::Int) =
+    (Float64(_splitmix64(key ⊻ UInt64(index)) >> 12) + 0.5) * 2.0^-52
 
 const _GAUSSIAN_CUT = 2.0
 

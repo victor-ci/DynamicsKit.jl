@@ -2043,6 +2043,130 @@ function _deserialize_component_drift_result(data::AbstractDict)::ComponentDrift
     )
 end
 
+const _CYCLE_NOISE_FORMAT = "cycle-noise-v1"
+const _ESCAPE_RATE_FORMAT = "escape-rate-v1"
+
+_serialize_cycle_noise(noise::CycleNoise) = Dict{String, Any}(
+    "parameter" => String(noise.parameter),
+    "amplitude" => noise.amplitude,
+    "kind" => String(noise.kind),
+    "sequence" => copy(noise.sequence),
+)
+
+function _deserialize_cycle_noise(data)::CycleNoise
+    dict = _jsonish_dict(data)
+    return CycleNoise(Symbol(_as_string(dict["parameter"], "")), _as_float(dict["amplitude"]);
+        kind=Symbol(_as_string(dict["kind"], "")), sequence=_as_float_vector(dict["sequence"]))
+end
+
+function _serialize_cycle_noise_result(result::CycleNoiseResult)::Dict{String, Any}
+    return Dict{String, Any}(
+        "format" => _CYCLE_NOISE_FORMAT,
+        "regime" => String(result.regime),
+        "exponent" => _encode_special_float(result.exponent),
+        "exponentError" => _encode_special_float(result.exponent_error),
+        "escapes" => result.escapes,
+        "awayFraction" => _encode_special_float(result.away_fraction),
+        "orbit" => _serialize_special_float_matrix(result.orbit),
+        "scatter" => _serialize_special_float_matrix(result.scatter),
+        "predictedScatter" => _serialize_special_float_matrix(result.predicted_scatter),
+        "borderMargin" => _encode_special_float(result.border_margin),
+        "noiseFree" => _serialize_outcomes(fill(result.noise_free, 1, 1)),
+        "noise" => _serialize_cycle_noise.(result.noise),
+        "parameters" => copy(result.parameters),
+        "initialPoint" => copy(result.initial_point),
+        "config" => _serialize_operating_point_config(result.config),
+        "cycles" => result.cycles,
+        "transient" => result.transient,
+        "seed" => string(result.seed),
+        "systemName" => result.system_name,
+        "libraryVersion" => result.library_version,
+        "timestamp" => _serialize_timestamp(result.timestamp),
+    )
+end
+
+function _deserialize_cycle_noise_result(data::AbstractDict)::CycleNoiseResult
+    format = _as_string(get(data, "format", ""), "")
+    format == _CYCLE_NOISE_FORMAT || error(
+        "Unsupported cycle noise format '$format'; expected '$(_CYCLE_NOISE_FORMAT)'.")
+    noise_free = only(_deserialize_outcomes(data["noiseFree"]))
+    dimensions = (length(noise_free.final_state), max(noise_free.period, 0))
+    matrices = map(("orbit", "scatter", "predictedScatter")) do name
+        matrix = _deserialize_special_float_matrix(data[name], "cycle noise $name")
+        isempty(matrix) ? zeros(dimensions[1], 0) : matrix
+    end
+    allequal(size.(matrices)) && first(size.(matrices)) == dimensions || error(
+        "Cycle noise data are inconsistent: the orbit and scatter matrices have the sizes " *
+        "$(join(size.(matrices), ", ")) for $(dimensions[1]) states and period $(dimensions[2]).")
+    return CycleNoiseResult(
+        Symbol(_as_string(data["regime"], "")),
+        _decode_special_float(data["exponent"]),
+        _decode_special_float(data["exponentError"]),
+        _as_int(data["escapes"]),
+        _decode_special_float(data["awayFraction"]),
+        matrices...,
+        _decode_special_float(data["borderMargin"]),
+        noise_free,
+        CycleNoise[_deserialize_cycle_noise(noise) for noise in data["noise"]],
+        _as_float_vector(data["parameters"]),
+        _as_float_vector(data["initialPoint"]),
+        _deserialize_operating_point_config(data["config"]),
+        _as_int(data["cycles"]),
+        _as_int(data["transient"]),
+        parse(UInt64, data["seed"]),
+        _as_string(data["systemName"], ""),
+        _as_string(data["libraryVersion"], ""),
+        _deserialize_timestamp(data["timestamp"]),
+    )
+end
+
+function _serialize_escape_rate_result(result::EscapeRateResult)::Dict{String, Any}
+    return Dict{String, Any}(
+        "format" => _ESCAPE_RATE_FORMAT,
+        "levels" => [Dict{String, Any}(String(name) => value for (name, value) in pairs(level))
+                     for level in result.levels],
+        "cycles" => result.cycles,
+        "confidence" => result.confidence,
+        "noiseFree" => _serialize_outcomes(fill(result.noise_free, 1, 1)),
+        "noise" => _serialize_cycle_noise.(result.noise),
+        "parameters" => copy(result.parameters),
+        "initialPoint" => copy(result.initial_point),
+        "config" => _serialize_operating_point_config(result.config),
+        "seed" => string(result.seed),
+        "systemName" => result.system_name,
+        "libraryVersion" => result.library_version,
+        "timestamp" => _serialize_timestamp(result.timestamp),
+    )
+end
+
+function _deserialize_escape_rate_result(data::AbstractDict)::EscapeRateResult
+    format = _as_string(get(data, "format", ""), "")
+    format == _ESCAPE_RATE_FORMAT || error(
+        "Unsupported escape rate format '$format'; expected '$(_ESCAPE_RATE_FORMAT)'.")
+    levels = [(
+        factor=_as_float(level["factor"]),
+        escapes=_as_int(level["escapes"]),
+        cycles=_as_int(level["cycles"]),
+        rate=_as_float(level["rate"]),
+        lower=_as_float(level["lower"]),
+        upper=_as_float(level["upper"]),
+    ) for level in _jsonish_dict.(data["levels"])]
+    return EscapeRateResult(
+        levels,
+        _as_int(data["cycles"]),
+        _as_float(data["confidence"]),
+        only(_deserialize_outcomes(data["noiseFree"])),
+        CycleNoise[_deserialize_cycle_noise(noise) for noise in data["noise"]],
+        _as_float_vector(data["parameters"]),
+        _as_float_vector(data["initialPoint"]),
+        _deserialize_operating_point_config(data["config"]),
+        parse(UInt64, data["seed"]),
+        _as_string(data["systemName"], ""),
+        _as_string(data["libraryVersion"], ""),
+        _deserialize_timestamp(data["timestamp"]),
+    )
+end
+
 function _serialize_tolerance_map_result(result::ToleranceMapResult)::Dict{String, Any}
     return Dict{String, Any}(
         "format" => _TOLERANCE_MAP_FORMAT,
@@ -2779,6 +2903,14 @@ const deserialize_widest_tolerance_result = _deserialize_widest_tolerance_result
 const serialize_component_drift_result = _serialize_component_drift_result
 """    deserialize_component_drift_result(data::AbstractDict) -> ComponentDriftResult"""
 const deserialize_component_drift_result = _deserialize_component_drift_result
+"""    serialize_cycle_noise_result(result::CycleNoiseResult) -> Dict — versioned JSON-plain form (format "cycle-noise-v1")."""
+const serialize_cycle_noise_result = _serialize_cycle_noise_result
+"""    deserialize_cycle_noise_result(data::AbstractDict) -> CycleNoiseResult"""
+const deserialize_cycle_noise_result = _deserialize_cycle_noise_result
+"""    serialize_escape_rate_result(result::EscapeRateResult) -> Dict — versioned JSON-plain form (format "escape-rate-v1")."""
+const serialize_escape_rate_result = _serialize_escape_rate_result
+"""    deserialize_escape_rate_result(data::AbstractDict) -> EscapeRateResult"""
+const deserialize_escape_rate_result = _deserialize_escape_rate_result
 """    serialize_mode_sequence_alignment(result::ModeSequenceAlignment) -> Dict — versioned JSON-plain mode-assimilation result."""
 const serialize_mode_sequence_alignment = _serialize_mode_sequence_alignment
 """    deserialize_mode_sequence_alignment(data::AbstractDict) -> ModeSequenceAlignment"""

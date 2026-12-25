@@ -69,6 +69,8 @@ Typical uses:
 
 Basin analysis is rarely useful for this model; the default workflow focuses on the monostable cascade.
 
+`boost_converter(clock_parameter=true)` adds the clock period `T` as a fifth parameter, which `CycleNoise` needs for clock jitter.
+
 A description-based equivalent that produces the same `DiscreteMap` is available via
 `switching_map(boost_converter_description())` (see the switching-map generator below).
 
@@ -103,8 +105,8 @@ hand-deriving the period-advance formula.
 | `AffineModeSpec(A, b; duration, boundary, events)` | One operating mode |
 | `SwitchingCircuitDescription(modes, period; param_names, name, state_dim)` | Ordered list of modes + clock |
 | `switching_map(desc)` | Generate a ForwardDiff-compatible `DiscreteMap` |
-| `buck_converter_description()` | Description reproducing `buck_converter()` |
-| `boost_converter_description()` | Description reproducing `boost_converter()` |
+| `buck_converter_description()` | Description reproducing `buck_converter()`, with an optional clock parameter and comparator blanking |
+| `boost_converter_description()` | Description reproducing `boost_converter()`, with an optional clock parameter |
 | `cuk_converter_description()` | Description used by `cuk_converter()` |
 | `sepic_converter_description()` | Description used by `sepic_converter()` |
 

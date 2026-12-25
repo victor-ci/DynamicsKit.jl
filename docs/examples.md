@@ -15,6 +15,7 @@ deserves a full file.
 | `docs/examples/lyapunov_diagnostics.jl` | Lyapunov diagnostics: a 1D diagram (discrete map) and a full spectrum (continuous flow) |
 | `docs/examples/scientific_diagnostics_suite.jl` | Compact scientific diagnostics across discrete maps, ODE continuation, switching guards, and multistability maps |
 | `docs/examples/component_drift.jl` | Circuits in service: a Vilnius oscillator between 0 and 60 °C and a boost converter with an ageing capacitor |
+| `docs/examples/cycle_noise.jl` | Boost converter with clock jitter, current-reference noise and a spread-spectrum clock |
 | `docs/examples/vilnius_oscillator_reference_figures.jl` | Vilnius oscillator reference figures from Ipatovs et al. (2023) |
 
 Run scripts from the repository root:

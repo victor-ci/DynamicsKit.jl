@@ -31,6 +31,7 @@ julia --project=. -e 'using Pkg; Pkg.test(test_args=["tolerance-fields"])'
 julia --project=. -e 'using Pkg; Pkg.test(test_args=["component-tolerance"])'
 julia --project=. -e 'using Pkg; Pkg.test(test_args=["widest-tolerance"])'
 julia --project=. -e 'using Pkg; Pkg.test(test_args=["component-drift"])'
+julia --project=. -e 'using Pkg; Pkg.test(test_args=["cycle-noise"])'
 julia --project=. -e 'using Pkg; Pkg.test(test_args=["public-api"])'
 ```
 
@@ -93,6 +94,7 @@ julia --project=. docs/validation/switching_maps.jl
 | Circuit Monte Carlo | Logistic map with known periods, including both sides of a period doubling and closures where no periodic orbit exists; radial oscillator with a closed-form multiplier; part distributions and lot correlation against exact values; boost converter in its chaotic band; Vilnius circuits with stored periods (`component-tolerance` target) |
 | Widest tolerance | Exact probabilities of a wrong decision at the limit for several limits and numbers of circuits; a circuit that fails in a narrow band of deviations, where a wide grade passes and a smaller one fails; two groups of parts; repeatability of every test; unconfirmed orbits (`widest-tolerance` target) |
 | Component drift | Linear drift with the exact distribution of the first failure; windows found only after halving the steps; halved steps against a grid that was fine from the beginning; a bistable map in which the starts end in different states; radial oscillator with a closed-form multiplier; boost converter with an ageing capacitor (`component-drift` target) |
+| Cycle noise | Scatter of a linear map against its exact variance for independent, edge and sequence noise, with multipliers up to ±0.95; skew tent map with a varying peak against its exact exponent; escape rates against known probabilities, including an escape by a shift of one cycle, a period-2 orbit whose basin boundary lies away from the midpoint, and a coexisting orbit very close by; repeated sequences in every position relative to the orbit; distance from a border with a known variance; boost converter in its period-3 window and on its period-4 orbit; generated buck converter with blanking (`cycle-noise` target) |
 | Lyapunov maps | Confirm positive/neutral/unresolved classifications on known regions |
 | Lyapunov spectrum | Benettin/QR spectra recover analytic maps/ODEs, the Hénon volume invariant, and the Rössler `(+, 0, −)` signature |
 | Transverse-exponent field | Analytic radial-phase oscillator with a known closed-form transverse exponent; Vilnius variational field checked on the CPU seam and against cache-hook semantics. `docs/validation/transverse_exponent_field.jl` additionally runs a self-computed Vilnius operating-map grid and confirms the variational field's spurious-positive rate on interior periodic cells is no worse than (and typically far below) the legacy two-trajectory estimator's, while both fields agree on most chaotic cells. |
