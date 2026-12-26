@@ -91,7 +91,7 @@ Interpretation cautions:
 
 ### Part tolerances, drift and noise
 
-`component_monte_carlo`, `widest_tolerance`, `component_drift`, `cycle_noise_regime` and `escape_rate` simulate each circuit directly, so their results do not depend on the resolution of a bifurcation map. The results apply only to the model, part values, drift laws and noise levels you supply.
+`component_monte_carlo`, `widest_tolerance`, `component_drift`, `noise_regime` and `escape_rate` simulate each circuit directly, so their results do not depend on the resolution of a bifurcation map. The results apply only to the model, part values, drift laws and noise levels you supply.
 
 #### Circuit Monte Carlo
 
@@ -131,6 +131,14 @@ Noise can drive a circuit so far from its periodic orbit that it does not return
 | `scatter` differs clearly from `predicted_scatter` | The deviations are too large for the linear approximation behind `predicted_scatter`. This happens when the orbit passes close to a switching border (`border_margin`, the distance to the border divided by its rms variation, is below about 4) or when the operating point is close to a bifurcation, where deviations decay slowly and add up. | Use `scatter`, which is computed in the full simulation. |
 
 The other regimes are defined in [Analysis methods](analysis-methods.md#clock-jitter-and-current-reference-noise).
+
+#### Noise in circuit equations
+
+A periodic window can be too narrow to be observed in a real circuit, because the noise of the circuit drives the state out of the periodic orbit. `escape_rate` shows how strong the noise must be for this to happen. In the Vilnius oscillator with the part values of `docs/examples/circuit_noise.jl`, the narrow period-6 window at `a = 0.361854` is lost at a much lower noise level than the wide period-4 window at `a = 0.373`. At 30 times the noise of a typical amplifier, the circuit leaves the period-6 orbit after 100 to 200 returns on average. On the period-4 orbit it stays for more than 200 returns on average, even at 1000 times the amplifier noise.
+
+Compare the level at which a window is lost with all the noise that reaches the circuit. Supply ripple and interference are often stronger than the noise of the parts. They are not random, so `CircuitNoise` describes them only roughly.
+
+Read the regimes as in the table for clock jitter above. Here a cycle is one return to the section and the default is 10,000 cycles. The remarks on switching borders do not apply.
 
 ## Lyapunov diagnostics
 

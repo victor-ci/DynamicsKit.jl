@@ -131,6 +131,9 @@ function _section_value(sys::ContinuousODE, u::AbstractVector)
     end
 end
 
+_warmup_time(sys::ContinuousODE, min_crossing_time, initial_dt=_default_poincare_initial_dt(min_crossing_time)) =
+    max(10initial_dt, 10min_crossing_time, min(0.05, max(sys.tspan_hint * 1e-3, initial_dt)))
+
 """Advance a state slightly off the Poincaré section before enabling root finding."""
 function _warmup_from_section(sys::ContinuousODE, u0::AbstractVector, params::AbstractVector;
                               solver=Tsit5(),
@@ -144,7 +147,7 @@ function _warmup_from_section(sys::ContinuousODE, u0::AbstractVector, params::Ab
         return collect(Float64, u0)
     end
 
-    warmup_t = max(10initial_dt, 10min_crossing_time, min(0.05, max(sys.tspan_hint * 1e-3, initial_dt)))
+    warmup_t = _warmup_time(sys, min_crossing_time, initial_dt)
     prob = ODEProblem(sys.f, collect(Float64, u0), (0.0, warmup_t), collect(Float64, params))
 
     try

@@ -118,13 +118,17 @@ function _poincare_event_corrected_jacobian(sys::ContinuousODE,
                                             params::AbstractVector,
                                             t::Real,
                                             flow_jacobian::AbstractMatrix)
-    f_event = _ode_rhs_vector(sys, event_state, params, t)
+    return _project_on_section(sys, event_state, _ode_rhs_vector(sys, event_state, params, t), t, flow_jacobian)
+end
+
+# Moves deviations at a fixed time, the columns of `deviations`, along the flow until they lie on the section.
+function _project_on_section(sys::ContinuousODE, event_state, field, t, deviations)
     section_gradient = _section_condition_gradient(sys, event_state, t)
-    denominator = dot(section_gradient, f_event)
-    scale = max(norm(section_gradient) * norm(f_event), 1.0)
+    denominator = dot(section_gradient, field)
+    scale = max(norm(section_gradient) * norm(field), 1.0)
     abs(denominator) > 100eps(Float64) * scale ||
         error("Poincaré section is tangent to the flow for $(sys.name); variational derivative is ill-conditioned.")
-    return Matrix(flow_jacobian) .- f_event * ((section_gradient' * Matrix(flow_jacobian)) ./ denominator)
+    return Matrix(deviations) .- field * ((section_gradient' * Matrix(deviations)) ./ denominator)
 end
 
 """Advance a variational state slightly off the section before enabling root finding."""
@@ -144,7 +148,7 @@ function _warmup_variational_from_section(sys::ContinuousODE,
         return u0, identity_jacobian
     end
 
-    warmup_t = max(10initial_dt, 10min_crossing_time, min(0.05, max(sys.tspan_hint * 1e-3, initial_dt)))
+    warmup_t = _warmup_time(sys, min_crossing_time, initial_dt)
     z0 = vcat(u0, vec(identity_jacobian))
     pv = collect(Float64, params)
     prob = ODEProblem(_flow_variational_rhs(sys, sys.dim, sys.dim, pv), z0, (0.0, warmup_t), pv)

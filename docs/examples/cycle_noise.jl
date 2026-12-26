@@ -16,7 +16,7 @@ start = [15.0, 0.8]
 #    period doubling. Slope compensation moves the converter away from the period doubling and reduces this deviation.
 println("Period 1 at 1.7 A, 0.1 % clock jitter")
 for slope in (0.0, 2000.0)
-    result = cycle_noise_regime(converter, operating_point(1.7, slope), CycleNoise(:T, 0.001); initial_point=start)
+    result = noise_regime(converter, operating_point(1.7, slope), CycleNoise(:T, 0.001); initial_point=start)
     @printf("  slope compensation %4.0f A/s: %s, multiplier %.3f, rms voltage deviation %.1f mV\n",
         slope, result.regime, result.noise_free.multiplier, 1000 * result.scatter[1, 1])
 end
@@ -40,6 +40,6 @@ sweep = [abs(4 * n / 100 - 2) - 1 for n in 0:99]
 spread_spectrum = CycleNoise(:T, 0.05; sequence=sweep)
 println("Chaos at 2.9 A")
 for (name, noise) in (("fixed clock", CycleNoise(:T, 0.0)), ("spread-spectrum clock", spread_spectrum))
-    result = cycle_noise_regime(converter, operating_point(2.9, 0.0), noise; initial_point=start)
+    result = noise_regime(converter, operating_point(2.9, 0.0), noise; initial_point=start)
     @printf("  %s: %s, exponent %.3f ± %.3f per cycle\n", name, result.regime, result.exponent, result.exponent_error)
 end

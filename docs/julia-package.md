@@ -896,13 +896,13 @@ Where a datasheet gives only a life-test limit, that limit is the largest change
 
 ### Clock jitter and current-reference noise
 
-`cycle_noise_regime` finds the regime of a map whose parameters change in every cycle, such as a converter with clock jitter or a noisy current reference. `escape_rate` counts how often the noise drives the converter out of its periodic orbit.
+`noise_regime` finds the regime of a map whose parameters change in every cycle, such as a converter with clock jitter or a noisy current reference. `escape_rate` counts how often the noise drives the converter out of its periodic orbit.
 
 ```julia
 sys = boost_converter(clock_parameter=true)    # adds the clock period T to the parameters
 params = [4.87, 10.0, 20.0, 0.0, 100e-6]       # Iref, E, R, Sc, T in the period-3 window
 
-result = cycle_noise_regime(sys, params, CycleNoise(:T, 0.003); initial_point=[15.0, 0.8])
+result = noise_regime(sys, params, CycleNoise(:T, 0.003); initial_point=[15.0, 0.8])
 result.regime                                  # :periodic, the orbit persists for all 100,000 cycles
 result.scatter                                 # rms deviation of voltage and current at each orbit point
 
@@ -914,11 +914,36 @@ acceptable_noise(rates, 100_000)               # largest level with at most 5% p
 
 - **`CycleNoise(parameter, amplitude)`** gives one parameter an independent Gaussian deviation in every cycle. The amplitude is the standard deviation divided by the nominal value for this default kind. Pass a vector of `CycleNoise` to combine several sources.
 - **Clock jitter.** Use the default kind for a free-running oscillator, in which every clock period has its own error. Use `kind=:edge` for a clock locked to a stable reference oscillator, in which every edge has its own timing error and a long period tends to be followed by a short one. The docstring of `CycleNoise` relates the amplitude to the rms period jitter and the cycle-to-cycle jitter of a datasheet.
-- **Spread spectrum and wander.** Pass the deviation of each cycle as `sequence`; it is multiplied by the amplitude and repeated. When its length and the period of the orbit have a common factor, the effect can depend on the orbit point at which the sequence starts. `escape_rate` covers all these positions, while `cycle_noise_regime` starts the sequence at the first orbit point; use `circshift` to test the others. A frequency error that is constant in time is a part tolerance, so describe it with `CircuitPart`.
+- **Spread spectrum and wander.** Pass the deviation of each cycle as `sequence`; it is multiplied by the amplitude and repeated. When its length and the period of the orbit have a common factor, the effect can depend on the orbit point at which the sequence starts. `escape_rate` covers all these positions, while `noise_regime` starts the sequence at the first orbit point; use `circshift` to test the others. A frequency error that is constant in time is a part tolerance, so describe it with `CircuitPart`.
 - **Converters.** `boost_converter`, `boost_converter_description` and `buck_converter_description` accept `clock_parameter=true`. `buck_converter_description` also has a `blanking` time, during which the comparator is ignored after the clock edge.
 - **Noise levels.** `factors` multiplies the amplitudes of all sources, so their ratio stays the same. To show that the probability of an escape in `N` cycles is at most 5%, simulate about `60 N` cycles per level or more. `acceptable_noise` throws an error that states the required number when there are too few.
 
-Period-1 operation with and without slope compensation, the period-3 window and a spread-spectrum clock are worked through in [`docs/examples/cycle_noise.jl`](examples/cycle_noise.jl). Serialize with `serialize_cycle_noise_result` / `deserialize_cycle_noise_result` (format `"cycle-noise-v1"`) and `serialize_escape_rate_result` / `deserialize_escape_rate_result` (format `"escape-rate-v1"`).
+Period-1 operation with and without slope compensation, the period-3 window and a spread-spectrum clock are worked through in [`docs/examples/cycle_noise.jl`](examples/cycle_noise.jl). Serialize with `serialize_noise_regime_result` / `deserialize_noise_regime_result` (format `"noise-regime-v1"`) and `serialize_escape_rate_result` / `deserialize_escape_rate_result` (format `"escape-rate-v1"`).
+
+### Noise in circuit equations
+
+`noise_regime` and `escape_rate` also accept a `ContinuousODE` with noise in its equations, such as the noise of an amplifier or of a resistor.
+
+```julia
+sys = vilnius_oscillator()
+params = [0.373, 30.0, 0.2]                     # a, b, ε in a period-4 window
+noise = CircuitNoise(2, 1.7e-4; bandwidth=1.6)  # added to the second equation
+
+result = noise_regime(sys, params, noise)
+result.regime                                   # :periodic
+result.scatter                                  # rms deviation of the section coordinates at each orbit point
+result.predicted_scatter                        # the same from the linearised equations
+
+rates = escape_rate(sys, params, noise; factors=[300, 1000, 3000], cycles=10_000)
+rates.levels                                    # escapes per return at 300 to 3000 times this noise
+```
+
+- **`CircuitNoise(equation, density; bandwidth)`** gives the noise as a spectral density, as datasheets do, in the units of the equation to which it is added. For a noise current of `i` A/√Hz into a capacitor `C`, the voltage equation receives `i / C`. The conversion for dimensionless equations is given in the docstring of `CircuitNoise`.
+- **Bandwidth.** The wider the bandwidth, the more steps the solver needs. The circuit responds little to noise far above its oscillation frequency, so ten times this frequency is usually enough. Double the bandwidth to check that the result does not change.
+- **Several sources.** Pass a vector of `CircuitNoise`. All sources are independent, also when they act on the same equation with different bandwidths. Replace sources with the same equation and bandwidth by one source with the density `√(d₁² + d₂²)`.
+- **Computing time.** Simulating one return of the Vilnius oscillator takes about a millisecond, and several times longer when the noise is so strong that the circuit often leaves the neighbourhood of its orbit.
+
+The conversion of an amplifier's datasheet noise and the noise levels at which two periodic windows are lost are worked through in [`docs/examples/circuit_noise.jl`](examples/circuit_noise.jl).
 
 ## Experimental mode-sequence assimilation
 
