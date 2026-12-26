@@ -16,6 +16,7 @@ deserves a full file.
 | `docs/examples/scientific_diagnostics_suite.jl` | Compact scientific diagnostics across discrete maps, ODE continuation, switching guards, and multistability maps |
 | `docs/examples/component_drift.jl` | Circuits in service: a Vilnius oscillator between 0 and 60 °C and a boost converter with an ageing capacitor |
 | `docs/examples/cycle_noise.jl` | Boost converter with clock jitter, current-reference noise and a spread-spectrum clock |
+| `docs/examples/circuit_noise.jl` | Vilnius oscillator with the noise of its operational amplifier, in a wide and a narrow periodic window |
 | `docs/examples/vilnius_oscillator_reference_figures.jl` | Vilnius oscillator reference figures from Ipatovs et al. (2023) |
 
 Run scripts from the repository root:

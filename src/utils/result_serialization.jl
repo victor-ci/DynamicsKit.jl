@@ -2043,36 +2043,47 @@ function _deserialize_component_drift_result(data::AbstractDict)::ComponentDrift
     )
 end
 
-const _CYCLE_NOISE_FORMAT = "cycle-noise-v1"
+const _NOISE_REGIME_FORMAT = "noise-regime-v1"
 const _ESCAPE_RATE_FORMAT = "escape-rate-v1"
 
-_serialize_cycle_noise(noise::CycleNoise) = Dict{String, Any}(
+_serialize_noise(noise::CycleNoise) = Dict{String, Any}(
     "parameter" => String(noise.parameter),
     "amplitude" => noise.amplitude,
     "kind" => String(noise.kind),
     "sequence" => copy(noise.sequence),
 )
 
-function _deserialize_cycle_noise(data)::CycleNoise
-    dict = _jsonish_dict(data)
-    return CycleNoise(Symbol(_as_string(dict["parameter"], "")), _as_float(dict["amplitude"]);
-        kind=Symbol(_as_string(dict["kind"], "")), sequence=_as_float_vector(dict["sequence"]))
+_serialize_noise(noise::CircuitNoise) = Dict{String, Any}(
+    "equation" => noise.equation,
+    "density" => noise.density,
+    "bandwidth" => noise.bandwidth,
+)
+
+function _deserialize_noise(data)
+    sources = _jsonish_dict.(data)
+    isempty(sources) && error("The serialized result contains no noise source.")
+    haskey(first(sources), "equation") && return [CircuitNoise(_as_int(source["equation"]),
+        _as_float(source["density"]); bandwidth=_as_float(source["bandwidth"])) for source in sources]
+    return [CycleNoise(Symbol(_as_string(source["parameter"], "")), _as_float(source["amplitude"]);
+        kind=Symbol(_as_string(source["kind"], "")), sequence=_as_float_vector(source["sequence"]))
+        for source in sources]
 end
 
-function _serialize_cycle_noise_result(result::CycleNoiseResult)::Dict{String, Any}
+function _serialize_noise_regime_result(result::NoiseRegimeResult)::Dict{String, Any}
     return Dict{String, Any}(
-        "format" => _CYCLE_NOISE_FORMAT,
+        "format" => _NOISE_REGIME_FORMAT,
         "regime" => String(result.regime),
         "exponent" => _encode_special_float(result.exponent),
         "exponentError" => _encode_special_float(result.exponent_error),
         "escapes" => result.escapes,
         "awayFraction" => _encode_special_float(result.away_fraction),
+        "dimension" => size(result.orbit, 1),
         "orbit" => _serialize_special_float_matrix(result.orbit),
         "scatter" => _serialize_special_float_matrix(result.scatter),
         "predictedScatter" => _serialize_special_float_matrix(result.predicted_scatter),
         "borderMargin" => _encode_special_float(result.border_margin),
         "noiseFree" => _serialize_outcomes(fill(result.noise_free, 1, 1)),
-        "noise" => _serialize_cycle_noise.(result.noise),
+        "noise" => _serialize_noise.(result.noise),
         "parameters" => copy(result.parameters),
         "initialPoint" => copy(result.initial_point),
         "config" => _serialize_operating_point_config(result.config),
@@ -2085,20 +2096,20 @@ function _serialize_cycle_noise_result(result::CycleNoiseResult)::Dict{String, A
     )
 end
 
-function _deserialize_cycle_noise_result(data::AbstractDict)::CycleNoiseResult
+function _deserialize_noise_regime_result(data::AbstractDict)::NoiseRegimeResult
     format = _as_string(get(data, "format", ""), "")
-    format == _CYCLE_NOISE_FORMAT || error(
-        "Unsupported cycle noise format '$format'; expected '$(_CYCLE_NOISE_FORMAT)'.")
+    format == _NOISE_REGIME_FORMAT || error(
+        "Unsupported noise regime format '$format'; expected '$(_NOISE_REGIME_FORMAT)'.")
     noise_free = only(_deserialize_outcomes(data["noiseFree"]))
-    dimensions = (length(noise_free.final_state), max(noise_free.period, 0))
+    dimensions = (_as_int(data["dimension"]), max(noise_free.period, 0))
     matrices = map(("orbit", "scatter", "predictedScatter")) do name
-        matrix = _deserialize_special_float_matrix(data[name], "cycle noise $name")
+        matrix = _deserialize_special_float_matrix(data[name], "noise regime $name")
         isempty(matrix) ? zeros(dimensions[1], 0) : matrix
     end
     allequal(size.(matrices)) && first(size.(matrices)) == dimensions || error(
-        "Cycle noise data are inconsistent: the orbit and scatter matrices have the sizes " *
+        "Noise regime data are inconsistent: the orbit and scatter matrices have the sizes " *
         "$(join(size.(matrices), ", ")) for $(dimensions[1]) states and period $(dimensions[2]).")
-    return CycleNoiseResult(
+    return NoiseRegimeResult(
         Symbol(_as_string(data["regime"], "")),
         _decode_special_float(data["exponent"]),
         _decode_special_float(data["exponentError"]),
@@ -2107,7 +2118,7 @@ function _deserialize_cycle_noise_result(data::AbstractDict)::CycleNoiseResult
         matrices...,
         _decode_special_float(data["borderMargin"]),
         noise_free,
-        CycleNoise[_deserialize_cycle_noise(noise) for noise in data["noise"]],
+        _deserialize_noise(data["noise"]),
         _as_float_vector(data["parameters"]),
         _as_float_vector(data["initialPoint"]),
         _deserialize_operating_point_config(data["config"]),
@@ -2128,7 +2139,7 @@ function _serialize_escape_rate_result(result::EscapeRateResult)::Dict{String, A
         "cycles" => result.cycles,
         "confidence" => result.confidence,
         "noiseFree" => _serialize_outcomes(fill(result.noise_free, 1, 1)),
-        "noise" => _serialize_cycle_noise.(result.noise),
+        "noise" => _serialize_noise.(result.noise),
         "parameters" => copy(result.parameters),
         "initialPoint" => copy(result.initial_point),
         "config" => _serialize_operating_point_config(result.config),
@@ -2156,7 +2167,7 @@ function _deserialize_escape_rate_result(data::AbstractDict)::EscapeRateResult
         _as_int(data["cycles"]),
         _as_float(data["confidence"]),
         only(_deserialize_outcomes(data["noiseFree"])),
-        CycleNoise[_deserialize_cycle_noise(noise) for noise in data["noise"]],
+        _deserialize_noise(data["noise"]),
         _as_float_vector(data["parameters"]),
         _as_float_vector(data["initialPoint"]),
         _deserialize_operating_point_config(data["config"]),
@@ -2903,10 +2914,10 @@ const deserialize_widest_tolerance_result = _deserialize_widest_tolerance_result
 const serialize_component_drift_result = _serialize_component_drift_result
 """    deserialize_component_drift_result(data::AbstractDict) -> ComponentDriftResult"""
 const deserialize_component_drift_result = _deserialize_component_drift_result
-"""    serialize_cycle_noise_result(result::CycleNoiseResult) -> Dict — versioned JSON-plain form (format "cycle-noise-v1")."""
-const serialize_cycle_noise_result = _serialize_cycle_noise_result
-"""    deserialize_cycle_noise_result(data::AbstractDict) -> CycleNoiseResult"""
-const deserialize_cycle_noise_result = _deserialize_cycle_noise_result
+"""    serialize_noise_regime_result(result::NoiseRegimeResult) -> Dict — versioned JSON-plain form (format "noise-regime-v1")."""
+const serialize_noise_regime_result = _serialize_noise_regime_result
+"""    deserialize_noise_regime_result(data::AbstractDict) -> NoiseRegimeResult"""
+const deserialize_noise_regime_result = _deserialize_noise_regime_result
 """    serialize_escape_rate_result(result::EscapeRateResult) -> Dict — versioned JSON-plain form (format "escape-rate-v1")."""
 const serialize_escape_rate_result = _serialize_escape_rate_result
 """    deserialize_escape_rate_result(data::AbstractDict) -> EscapeRateResult"""

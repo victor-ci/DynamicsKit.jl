@@ -7,7 +7,7 @@ using Statistics
 
     @testset "scatter of a linear map" begin
         linear(mu) = DiscreteMap((x, p) -> SVector(mu * x[1] + p[1]), 1, [:offset], "Linear map")
-        regime(mu, noise) = cycle_noise_regime(linear(mu), [1.0], noise; initial_point=[0.0], cycles=200_000)
+        regime(mu, noise) = noise_regime(linear(mu), [1.0], noise; initial_point=[0.0], cycles=200_000)
         sigma = 0.001
         for mu in (0.5, -0.5, 0.95, -0.95)
             independent = regime(mu, offset_noise(sigma))
@@ -33,7 +33,7 @@ using Statistics
         tent = DiscreteMap((x, p) -> SVector(x[1] < p[1] ? x[1] / p[1] : (1 - x[1]) / (1 - p[1])), 1, [:peak], "Tent")
         entropy(c) = -c * log(c) - (1 - c) * log(1 - c)
         peaks = [0.1, 0.35, 0.6]
-        result = cycle_noise_regime(tent, [0.4], CycleNoise(:peak, 1.0; sequence=peaks ./ 0.4 .- 1);
+        result = noise_regime(tent, [0.4], CycleNoise(:peak, 1.0; sequence=peaks ./ 0.4 .- 1);
             initial_point=[0.3], cycles=400_000)
         @test result.regime === :chaotic
         @test result.exponent ≈ sum(entropy, peaks) / 3 atol = 2 * result.exponent_error
@@ -45,7 +45,7 @@ using Statistics
         nodes = range(-8, 8; length=4001)
         weights = exp.(-nodes .^ 2 ./ 2)
         expected = sum(weights .* entropy.(0.4 .* (1 .+ 0.1 .* nodes))) / sum(weights)
-        gaussian = cycle_noise_regime(tent, [0.4], CycleNoise(:peak, 0.1); initial_point=[0.3], cycles=400_000)
+        gaussian = noise_regime(tent, [0.4], CycleNoise(:peak, 0.1); initial_point=[0.3], cycles=400_000)
         @test gaussian.exponent ≈ expected atol = 2 * gaussian.exponent_error
     end
 
@@ -90,13 +90,13 @@ using Statistics
     end
 
     @testset "loss of the orbit" begin
-        result = cycle_noise_regime(trap(), [1.0], offset_noise(0.1); initial_point=[0.1])
+        result = noise_regime(trap(), [1.0], offset_noise(0.1); initial_point=[0.1])
         # The other fixed point is stable, so the orbit is lost once and never recovered.
         @test result.escapes == 1
         @test result.away_fraction > 0.95
         @test result.regime === :irregular
 
-        diverged = cycle_noise_regime(trap(far=1e9), [1.0], offset_noise(0.1); initial_point=[0.1])
+        diverged = noise_regime(trap(far=1e9), [1.0], offset_noise(0.1); initial_point=[0.1])
         @test diverged.regime === :diverged
         @test diverged.escapes == 1
         @test only(diverged.orbit) == 0
@@ -104,25 +104,25 @@ using Statistics
 
         # The map is not defined beyond the threshold.
         root = DiscreteMap((x, p) -> SVector(0 * sqrt(0.3 - x[1]) + (p[1] - 1)), 1, [:offset], "Root")
-        outside = cycle_noise_regime(root, [1.0], offset_noise(0.1); initial_point=[0.1])
+        outside = noise_regime(root, [1.0], offset_noise(0.1); initial_point=[0.1])
         @test (outside.regime, outside.escapes) == (:invalid_state, 1)
         rate = only(escape_rate(root, [1.0], offset_noise(0.1); initial_point=[0.1], cycles=400_000).levels)
         @test matches(rate, normal_tail(3))
 
         # One disturbance alone takes the state out of the permitted range.
         amplifier = DiscreteMap((x, p) -> SVector(1e9 * (p[1] - 1)), 1, [:offset], "Amplifier")
-        jump = cycle_noise_regime(amplifier, [1.0], offset_noise(0.04); initial_point=[0.0])
+        jump = noise_regime(amplifier, [1.0], offset_noise(0.04); initial_point=[0.0])
         @test (jump.regime, jump.escapes) == (:diverged, 1)
 
         # The noise-free map is not followed beyond the divergence cutoff.
         whole(x) = Int(floor(DynamicsKit.ForwardDiff.value(x)))
         steps = DiscreteMap((x, p) -> SVector((abs(x[1]) < 0.3 ? zero(x[1]) : 10 * x[1] + 0 * whole(x[1])) + (p[1] - 1)),
             1, [:offset], "Steps")
-        @test cycle_noise_regime(steps, [1.0], offset_noise(0.1); initial_point=[0.1]).regime === :diverged
+        @test noise_regime(steps, [1.0], offset_noise(0.1); initial_point=[0.1]).regime === :diverged
         @test only(escape_rate(steps, [1.0], offset_noise(0.1); initial_point=[0.1], cycles=1600).levels).escapes > 0
 
         growing = DiscreteMap((x, p) -> SVector(2 * x[1] + p[1]), 1, [:offset], "Growing")
-        @test cycle_noise_regime(growing, [1.0], offset_noise(0.1); initial_point=[0.1]).regime === :diverged
+        @test noise_regime(growing, [1.0], offset_noise(0.1); initial_point=[0.1]).regime === :diverged
 
         # Period two with the values center ± width. A large offset moves the state to the other point, which
         # shifts the orbit by one cycle although the state is never far from it.
@@ -130,7 +130,7 @@ using Statistics
             flip = DiscreteMap((x, p) -> SVector(center + width * ((x[1] > center ? -one(x[1]) : one(x[1])) +
                 10 * (p[1] - 1))), 1, [:offset], "Flip")
             start = [center + width]
-            slipping = cycle_noise_regime(flip, [1.0], offset_noise(0.04); initial_point=start)
+            slipping = noise_regime(flip, [1.0], offset_noise(0.04); initial_point=start)
             exact = normal_tail(1 / 0.4)
             @test slipping.noise_free.period == 2
             @test slipping.regime === :intermittent
@@ -150,7 +150,7 @@ using Statistics
 
         # Period four, with two of its points close together.
         converter = boost_converter(clock_parameter=true)
-        period_four = cycle_noise_regime(converter, [2.45, 10.0, 20.0, 0.0, 100e-6], CycleNoise(:T, 0.003);
+        period_four = noise_regime(converter, [2.45, 10.0, 20.0, 0.0, 100e-6], CycleNoise(:T, 0.003);
             initial_point=[15.0, 0.8])
         @test period_four.noise_free.period == 4
         @test (period_four.regime, period_four.escapes) == (:periodic, 0)
@@ -196,7 +196,7 @@ using Statistics
     @testset "slow decay" begin
         slow(mu) = DiscreteMap((x, p) -> SVector(1 + mu * (x[1] - 1) + (p[1] - 1)), 1, [:offset], "Slow")
         for mu in (0.999, -0.999)
-            @test only(escape_rate(slow(mu), [1.0], offset_noise(0.01); initial_point=[1.0], cycles=1600).levels).escapes == 0
+            @test only(escape_rate(slow(mu), [1.0], offset_noise(0.002); initial_point=[1.0], cycles=160_000).levels).escapes == 0
         end
         @test_throws "too close to a bifurcation" escape_rate(slow(0.999999), [1.0], offset_noise(0.01);
             initial_point=[1.0], cycles=1600)
@@ -220,7 +220,7 @@ using Statistics
         @test_throws "at least one random" escape_rate(flip, [1.0], offset_noise(0.2; sequence=[0, 1]);
             initial_point=[1.0])
         # The orbit is shifted once, during the cycles that are not recorded.
-        shifted = cycle_noise_regime(flip, [1.0], offset_noise(0.2; sequence=[0, -1]); initial_point=[1.0])
+        shifted = noise_regime(flip, [1.0], offset_noise(0.2; sequence=[0, -1]); initial_point=[1.0])
         @test (shifted.regime, shifted.escapes) == (:intermittent, 1)
     end
 
@@ -258,7 +258,7 @@ using Statistics
         flip = DiscreteMap((x, p) -> SVector((x[1] > 0 ? -one(x[1]) : one(x[1])) + 10 * (p[1] - 1)), 1, [:offset], "Flip")
         for position in 38:2:40
             sequence = [n == position ? -1.0 : 0.0 for n in 1:40]
-            result = cycle_noise_regime(flip, [1.0], offset_noise(0.2; sequence=sequence); initial_point=[1.0],
+            result = noise_regime(flip, [1.0], offset_noise(0.2; sequence=sequence); initial_point=[1.0],
                 cycles=40, transient=0)
             @test (result.regime, result.escapes) == (:intermittent, 1)
         end
@@ -268,14 +268,14 @@ using Statistics
         logistic(x, p) = p[1] * x * (1 - x)
         filter_first = DiscreteMap((x, p) -> SVector(0.5 * x[1] + x[2], logistic(x[2], p)), 2, [:gain], "Filter first")
         filter_last = DiscreteMap((x, p) -> SVector(logistic(x[1], p), 0.5 * x[2] + x[1]), 2, [:gain], "Filter last")
-        results = [cycle_noise_regime(sys, [3.9], CycleNoise(:gain, 0.001); initial_point=[0.3, 0.3])
+        results = [noise_regime(sys, [3.9], CycleNoise(:gain, 0.001); initial_point=[0.3, 0.3])
                    for sys in (filter_first, filter_last)]
         @test all(result -> result.regime === :chaotic, results)
         @test results[1].exponent ≈ results[2].exponent rtol = 1e-3
     end
 
     @testset "distance from a switching border" begin
-        margin(events) = cycle_noise_regime(trap(events=events), [1.0], offset_noise(0.05); initial_point=[0.1]).border_margin
+        margin(events) = noise_regime(trap(events=events), [1.0], offset_noise(0.05); initial_point=[0.1]).border_margin
         state_border = SwitchingEvent("threshold", (x, p) -> 0.3 - x[1])
         noisy_border = SwitchingEvent("noisy threshold", (x, p) -> 0.2 + (p[1] - 1) - x[1])
         @test margin([state_border]) ≈ 0.3 / 0.05 rtol = 0.02
@@ -317,7 +317,7 @@ using Statistics
     @testset "boost converter in the period-three window" begin
         sys = boost_converter(clock_parameter=true)
         params = [4.87, 10.0, 20.0, 0.0, 100e-6]
-        regime(noise; options...) = cycle_noise_regime(sys, params, noise; initial_point=[15.0, 0.8], options...)
+        regime(noise; options...) = noise_regime(sys, params, noise; initial_point=[15.0, 0.8], options...)
         quiet = regime(CycleNoise(:T, 0.0))
         @test quiet.regime === :periodic
         @test size(quiet.orbit) == (2, 3)
@@ -340,7 +340,7 @@ using Statistics
         @test rates[3].rate ≈ 1.0e-3 rtol = 0.2
 
         chaotic = [2.9, 10.0, 20.0, 0.0, 100e-6]
-        @test cycle_noise_regime(sys, chaotic, CycleNoise(:T, 0.01); initial_point=[15.0, 0.8]).regime === :chaotic
+        @test noise_regime(sys, chaotic, CycleNoise(:T, 0.01); initial_point=[15.0, 0.8]).regime === :chaotic
         @test_throws "needs a stable periodic orbit" escape_rate(sys, chaotic, CycleNoise(:T, 0.01); initial_point=[15.0, 0.8])
     end
 
@@ -348,7 +348,7 @@ using Statistics
         sys = switching_map(buck_converter_description(clock_parameter=true, blanking=1e-7))
         noise = [CycleNoise(:T, 0.001; kind=:edge), CycleNoise(:Iref, 0.001)]
         params = [2.0, 12.0, 2e-6]
-        result = cycle_noise_regime(sys, params, noise; initial_point=[1.0, 1.0], cycles=20_000)
+        result = noise_regime(sys, params, noise; initial_point=[1.0, 1.0], cycles=20_000)
         @test result.noise_free.period == 1
         @test result.regime === :periodic
         @test result.border_margin > 4
@@ -392,7 +392,7 @@ using Statistics
         @test_throws "must be finite" CycleNoise(:T, 0.5; sequence=[NaN])
         @test_throws "finite and >= 0" CycleNoise(:T, -0.1)
         regime(sys, params, noise, config=OperatingPointConfig(); options...) =
-            cycle_noise_regime(sys, params, noise, config; initial_point=[0.1], options...)
+            noise_regime(sys, params, noise, config; initial_point=[0.1], options...)
         @test_throws "has no parameter gain" regime(trap(), [1.0], CycleNoise(:gain, 0.01))
         hint = try
             regime(trap(), [1.0], CycleNoise(:gain, 0.01))
@@ -400,9 +400,9 @@ using Statistics
             err.msg
         end
         @test !occursin("clock_parameter", hint)
-        @test_throws "clock_parameter=true" cycle_noise_regime(boost_converter(), [4.87], CycleNoise(:T, 0.01);
+        @test_throws "clock_parameter=true" noise_regime(boost_converter(), [4.87], CycleNoise(:T, 0.01);
             initial_point=[15.0, 0.8])
-        @test_throws "must contain a value for T" cycle_noise_regime(boost_converter(clock_parameter=true), [4.87],
+        @test_throws "must contain a value for T" noise_regime(boost_converter(clock_parameter=true), [4.87],
             CycleNoise(:T, 0.01); initial_point=[15.0, 0.8])
         @test_throws "is zero" regime(trap(), [0.0], offset_noise(0.01))
         @test_throws "must not be empty" regime(trap(), [1.0], CycleNoise[])
@@ -410,16 +410,16 @@ using Statistics
         @test_throws "confirmation=:stability" regime(trap(), [1.0], offset_noise(0.01), OperatingPointConfig(confirmation=:none))
         @test_throws "cycles must be" regime(trap(), [1.0], offset_noise(0.01); cycles=5)
         @test_throws "transient >= 0" regime(trap(), [1.0], offset_noise(0.01); transient=-1)
-        @test_throws "times the period 3" cycle_noise_regime(boost_converter(), [4.87], CycleNoise(:Iref, 0.001);
+        @test_throws "times the period 3" noise_regime(boost_converter(), [4.87], CycleNoise(:Iref, 0.001);
             initial_point=[15.0, 0.8], cycles=50)
         @test_throws "2 parameters given" regime(trap(), [1.0, 2.0], offset_noise(0.01))
         @test_throws "too large together" regime(trap(), [1.0], [offset_noise(0.1), offset_noise(0.9; sequence=[-1])])
         typed = DiscreteMap((x, p) -> SVector(0.5 * x[1] + Float64(p[1])), 1, [:offset], "Typed")
         @test_throws "must accept ForwardDiff" regime(typed, [1.0], offset_noise(0.01))
-        @test DynamicsKit._noise_regime(0.0, 0.1, 0, NaN) === :undetermined
-        @test DynamicsKit._noise_regime(NaN, 0.0, 0, NaN) === :undetermined
+        @test DynamicsKit._classify_noise_regime(0.0, 0.1, 0, NaN) === :undetermined
+        @test DynamicsKit._classify_noise_regime(NaN, 0.0, 0, NaN) === :undetermined
         @test_throws "seed" regime(trap(), [1.0], offset_noise(0.01); seed=-1)
-        @test_throws "pass initial_point" cycle_noise_regime(trap(), [1.0], offset_noise(0.01))
+        @test_throws "pass initial_point" noise_regime(trap(), [1.0], offset_noise(0.01))
         rate(; options...) = escape_rate(trap(), [1.0], offset_noise(0.01); initial_point=[0.1], options...)
         @test_throws "factors" rate(factors=Float64[])
         @test_throws "too large" rate(factors=[100])
@@ -432,11 +432,11 @@ using Statistics
         henon = DiscreteMap((x, p) -> SVector(p[1] - 1.4 * x[1]^2 + x[2], 0.3 * x[1]), 2, [:offset], "Hénon")
         cases = ((trap(), noise, :irregular), (trap(far=1e9), noise, :diverged), (henon, [offset_noise(0.001)], :chaotic))
         for (sys, sources, regime) in cases
-            result = cycle_noise_regime(sys, [1.0], sources; initial_point=zeros(sys.dim) .+ 0.1, cycles=1000)
+            result = noise_regime(sys, [1.0], sources; initial_point=zeros(sys.dim) .+ 0.1, cycles=1000)
             @test result.regime === regime
-            data = serialize_cycle_noise_result(result)
-            restored = deserialize_cycle_noise_result(data)
-            @test isequal(serialize_cycle_noise_result(restored), data)
+            data = serialize_noise_regime_result(result)
+            restored = deserialize_noise_regime_result(data)
+            @test isequal(serialize_noise_regime_result(restored), data)
             @test isequal(restored.scatter, result.scatter) && size(restored.orbit) == size(result.orbit)
             @test restored.initial_point == result.initial_point
             @test restored.noise_free.final_state == result.noise_free.final_state
@@ -449,9 +449,9 @@ using Statistics
         @test restored.levels == result.levels && restored.initial_point == [0.1]
         @test acceptable_noise(restored, 1).factor == acceptable_noise(result, 1).factor
         @test_throws "Unsupported escape rate format" deserialize_escape_rate_result(Dict("format" => "x"))
-        @test_throws "Unsupported cycle noise format" deserialize_cycle_noise_result(Dict("format" => "x"))
-        broken = serialize_cycle_noise_result(cycle_noise_regime(trap(), [1.0], noise; initial_point=[0.1], cycles=100))
+        @test_throws "Unsupported noise regime format" deserialize_noise_regime_result(Dict("format" => "x"))
+        broken = serialize_noise_regime_result(noise_regime(trap(), [1.0], noise; initial_point=[0.1], cycles=100))
         broken["scatter"] = Any[]
-        @test_throws "inconsistent" deserialize_cycle_noise_result(broken)
+        @test_throws "inconsistent" deserialize_noise_regime_result(broken)
     end
 end

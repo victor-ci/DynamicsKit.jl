@@ -1371,6 +1371,38 @@ end
 _largest_deviation(noise::CycleNoise) = noise.amplitude * _largest_unit_deviation(noise.kind, noise.sequence)
 
 """
+    CircuitNoise(equation, density; bandwidth)
+
+Random noise added to one equation of a `ContinuousODE`, for example the thermal noise of a resistor.
+
+- `equation`: index of the state variable whose derivative receives the noise.
+- `density`: one-sided spectral density of the noise at low frequencies, as a datasheet gives it: the unit
+  of the derivative per √Hz. A noise current of `i` A/√Hz into a capacitor `C` gives the voltage equation the
+  density `i / C`. In an equation with the dimensionless time `t / T0` and voltage `v / V0`, it is
+  `i * √T0 / (C * V0)`.
+- `bandwidth`: frequency at which the noise has fallen by 3 dB (first-order low-pass filter), in cycles per
+  unit of time. The spectrum of thermal noise is flat far beyond the frequencies of the circuit. For such
+  noise choose about ten times the oscillation frequency and check that doubling it does not change the
+  result.
+
+The noise does not depend on the state of the circuit, so the shot noise of a diode, which follows its
+current, is not covered.
+"""
+struct CircuitNoise
+    equation::Int
+    density::Float64
+    bandwidth::Float64
+    function CircuitNoise(equation::Integer, density::Real; bandwidth::Real)
+        equation >= 1 || throw(ArgumentError("CircuitNoise: equation must be >= 1; got $equation."))
+        (isfinite(density) && density >= 0) || throw(ArgumentError(
+            "CircuitNoise: density must be finite and >= 0; got $density."))
+        (isfinite(bandwidth) && bandwidth > 0) || throw(ArgumentError(
+            "CircuitNoise: bandwidth must be finite and > 0; got $bandwidth."))
+        return new(equation, density, bandwidth)
+    end
+end
+
+"""
     AdaptiveMapConfig
 
 Configuration for first-class adaptive 2D bifurcation-map refinement via
