@@ -119,8 +119,10 @@ function _resolve_initial_state(sys::ContinuousODE, initial_point::Union{Nothing
     return collect(Float64, initial_point)
 end
 
-"""Choose a conservative explicit initial step to avoid repeated `initdt` warnings."""
-_default_poincare_initial_dt(min_crossing_time::Float64) = max(min_crossing_time, 1e-6)
+"""Limit the ignored time after a start and the first solver step for a circuit with fast returns."""
+_start_times(sys::ContinuousODE, min_crossing_time::Float64) =
+    (min_crossing_time=min(min_crossing_time, 1e-2 * sys.tspan_hint),
+     initial_dt=min(max(min_crossing_time, 1e-6), 1e-5 * sys.tspan_hint))
 
 """Evaluate the section condition at a state, returning `NaN` if the callback signature is incompatible."""
 function _section_value(sys::ContinuousODE, u::AbstractVector)
@@ -131,42 +133,63 @@ function _section_value(sys::ContinuousODE, u::AbstractVector)
     end
 end
 
-_warmup_time(sys::ContinuousODE, min_crossing_time, initial_dt=_default_poincare_initial_dt(min_crossing_time)) =
-    max(10initial_dt, 10min_crossing_time, min(0.05, max(sys.tspan_hint * 1e-3, initial_dt)))
+const _WARMUP_SAMPLES_PER_STEP = 4
 
-"""Advance a state slightly off the Poincaré section before enabling root finding."""
-function _warmup_from_section(sys::ContinuousODE, u0::AbstractVector, params::AbstractVector;
-                              solver=Tsit5(),
-                              reltol::Float64=1e-8,
-                              abstol::Float64=1e-8,
-                              maxiters::Int=10_000_000,
-                              min_crossing_time::Float64=1e-6,
-                              initial_dt::Float64=_default_poincare_initial_dt(min_crossing_time))
-    section_value = _section_value(sys, u0)
-    if !isfinite(section_value) || abs(section_value) > 100sqrt(eps(Float64))
-        return collect(Float64, u0)
+# Stops the trajectory when it reaches the opposite side of the section from the one it first moved to. This happens
+# at the latest at its next return.
+function _other_side_callback(sys::ContinuousODE, start_value)
+    side = Ref(0.0)
+    value_at(state) = _section_value(sys, @view(state[1:sys.dim]))
+    function reached(state, t, integrator)
+        for k in 1:_WARMUP_SAMPLES_PER_STEP
+            value = value_at(k == _WARMUP_SAMPLES_PER_STEP ? state :
+                integrator(integrator.tprev + (t - integrator.tprev) * k / _WARMUP_SAMPLES_PER_STEP))
+            if side[] == 0
+                abs(value) > abs(start_value) && (side[] = sign(value))
+            elseif value * side[] < 0
+                return true
+            end
+        end
+        return false
     end
+    return DiscreteCallback(reached, terminate!; save_positions=(false, false))
+end
 
-    warmup_t = _warmup_time(sys, min_crossing_time, initial_dt)
-    prob = ODEProblem(sys.f, collect(Float64, u0), (0.0, warmup_t), collect(Float64, params))
+# If `start` lies on the section, moves it off the section. The first `sys.dim` entries of `start` are the state. The
+# usual warm-up time is shortened when it would skip a return.
+function _leave_section(sys::ContinuousODE, rhs!, start::Vector{Float64}, params::AbstractVector;
+                        solver=Tsit5(), reltol::Float64=1e-8, abstol::Float64=1e-8, maxiters::Int=10_000_000,
+                        min_crossing_time::Float64=1e-6)
+    times = _start_times(sys, min_crossing_time)
+    unchanged = (; state=start, times...)
+    section_value = _section_value(sys, @view(start[1:sys.dim]))
+    isfinite(section_value) && abs(section_value) <= 100sqrt(eps(Float64)) || return unchanged
 
+    integrate(time, dt; kwargs...) = solve(ODEProblem(rhs!, start, (0.0, time), collect(Float64, params)), solver;
+        reltol, abstol, maxiters, dt, save_everystep=false, save_start=false, save_end=true, kwargs...)
+    duration = max(1e-5, 10min_crossing_time, min(0.05, sys.tspan_hint * 1e-3))
+    initial_dt = min(times.initial_dt, 1e-3 * duration)
     try
-        sol = solve(
-            prob,
-            solver;
-            reltol=reltol,
-            abstol=abstol,
-            save_everystep=false,
-            save_start=false,
-            save_end=true,
-            maxiters=maxiters,
-            dt=initial_dt
-        )
-        return collect(Float64, sol.u[end])
-    catch
-        return collect(Float64, u0)
+        solution = integrate(duration, initial_dt; callback=_other_side_callback(sys, section_value))
+        if solution.retcode == SciMLBase.ReturnCode.Terminated
+            duration = 0.1 * last(solution.t)
+            initial_dt = min(initial_dt, 0.1 * duration)
+            solution = integrate(duration, initial_dt)
+        end
+        return (state=collect(Float64, last(solution.u)), min_crossing_time=0.0, initial_dt=initial_dt)
+    catch err
+        err isa InterruptException && rethrow()
+        return unchanged
     end
 end
+
+"""
+Advance a state slightly off the Poincaré section before enabling root finding. Also returns the
+`min_crossing_time` and `initial_dt` for the integration that follows. `min_crossing_time` is zero after a start
+on the section, because every later crossing is then a return.
+"""
+_warmup_from_section(sys::ContinuousODE, u0::AbstractVector, params::AbstractVector; kwargs...) =
+    _leave_section(sys, sys.f, _plain_float_vector(u0), params; kwargs...)
 
 """Build a direction-aware Poincaré section callback."""
 function _make_poincare_callback(section::PoincareSection, on_crossing!::Function;
@@ -251,8 +274,7 @@ function _collect_poincare_points(sys::ContinuousODE, params::AbstractVector;
         return return_diagnostics ? (points=points, diagnostics=diagnostics) : points
     end
 
-    initial_dt = _default_poincare_initial_dt(min_crossing_time)
-    u0 = _plain_float_vector(_warmup_from_section(
+    u0, min_crossing_time, initial_dt = _warmup_from_section(
         sys,
         _resolve_initial_state(sys, initial_point),
         params;
@@ -260,9 +282,8 @@ function _collect_poincare_points(sys::ContinuousODE, params::AbstractVector;
         reltol=reltol,
         abstol=abstol,
         maxiters=maxiters,
-        min_crossing_time=min_crossing_time,
-        initial_dt=initial_dt
-    ))
+        min_crossing_time=min_crossing_time
+    )
     total_crossings = transient + crossings
     local_tmax = isnothing(tmax) ? sys.tspan_hint * max(total_crossings, 1) * 2 : tmax
 

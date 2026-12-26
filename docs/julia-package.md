@@ -758,7 +758,7 @@ result = branch_reachability(sys, branches,
     ))
 ```
 
-Integration is controlled by `ode_solver` (resolved by `select_ode_solver`), `ode_reltol`/`ode_abstol`, `min_crossing_time` (launch-crossing suppression), `ode_fd_step`, and `ode_tmax` (`Inf` uses the `tspan_hint`-scaled horizon). A branch whose return-map Newton solve does not converge is reported `uncovered`, and a seed the integrator cannot resolve is `unresolved` — neither throws nor fabricates a match. `basins_crosscheck` is **rejected** for `ContinuousODE` (the return-map census cannot prove identical crossing semantics against an independent basins census). For stiff systems (e.g. Murali–Lakshmanan–Chua) prefer `ode_solver="auto"` or `"rosenbrock23"`, tighten tolerances, and raise `tspan_hint`; the thesis validation recovers stable P1/P3/P3 MDB coexistence at `a=0.0155`.
+Integration is controlled by `ode_solver` (resolved by `select_ode_solver`), `ode_reltol`/`ode_abstol`, `min_crossing_time` (crossings ignored after the start), `ode_fd_step`, and `ode_tmax` (`Inf` uses the `tspan_hint`-scaled horizon). A branch whose return-map Newton solve does not converge is reported `uncovered`, and a seed the integrator cannot resolve is `unresolved` — neither throws nor fabricates a match. `basins_crosscheck` is **rejected** for `ContinuousODE` (the return-map census cannot prove identical crossing semantics against an independent basins census). For stiff systems (e.g. Murali–Lakshmanan–Chua) prefer `ode_solver="auto"` or `"rosenbrock23"`, tighten tolerances, and raise `tspan_hint`; the thesis validation recovers stable P1/P3/P3 MDB coexistence at `a=0.0155`.
 
 ## Parameter-robustness / tolerance fields
 

@@ -45,7 +45,7 @@ Configuration:
 | `param_index` | Swept parameter index |
 | `fixed_params` | Full base parameter vector |
 | `linked_param_indices` | Additional parameter slots set to the swept value |
-| `min_crossing_time` | Continuous-time only: reject very early / duplicate Poincare crossings |
+| `min_crossing_time` | Continuous-time only: time after the start during which section crossings are ignored, if the start is not on the section; limited to 1 % of `tspan_hint` |
 
 Discrete maps iterate `sys.f`. Continuous ODEs integrate to Poincare crossings. The result is a cloud of observed post-transient points, not a proof that all attractors or unstable orbits were found.
 
@@ -514,7 +514,7 @@ Configuration:
 | `time_start`, `time_stop` | Integration interval |
 | `tail_fraction` | Fraction of the trajectory retained after transient decay |
 | `poincare_crossings` | Number of crossings to keep |
-| `min_crossing_time` | Ignore crossings before this time |
+| `min_crossing_time` | Time after the start during which section crossings are ignored, if the start is not on the section; limited to 1 % of `tspan_hint` |
 | `max_saved_points` | Decimation cap for trajectory samples; `0` keeps all saved points |
 | `maxiters` | ODE solver iteration cap |
 
@@ -541,7 +541,7 @@ Configuration:
 | `method` | `:auto` (tangent map when the `DiscreteMap` is differentiable, else two-trajectory), `:variational`, or `:two_trajectory` |
 | `neutral_tolerance` | Threshold for near-zero exponent classification |
 | `divergence_cutoff` | Optional bailout for escaping trajectories |
-| `min_crossing_time` | Continuous-time only: reject very early / duplicate Poincare crossings |
+| `min_crossing_time` | Continuous-time only: time after the start during which section crossings are ignored, if the start is not on the section; limited to 1 % of `tspan_hint` |
 
 The result keeps one exponent per sampled parameter value plus estimator statuses and derived labels (`periodic`, `quasiperiodic_neutral_candidate`, `chaotic_candidate`, or `unresolved`).
 
@@ -607,7 +607,7 @@ Configuration highlights:
 | `x_min`, `x_max`, `x_steps` | First grid axis |
 | `y_min`, `y_max`, `y_steps` | Second grid axis |
 | `fixed_params`, `param_index` | Parameter injection |
-| `min_crossing_time` | Continuous-time only: reject very early / duplicate Poincare crossings |
+| `min_crossing_time` | Continuous-time only: time after the start during which section crossings are ignored, if the start is not on the section; limited to 1 % of `tspan_hint` |
 | `divergence_cutoff` | State amplitude beyond which a seed counts as diverged (`Inf` by default: only non-finite states do) |
 | `x_index`, `y_index`, `ic_template` | Full-state initial-condition grid controls |
 
@@ -645,7 +645,7 @@ Configuration highlights:
 | `branch_ids` | Optional stable branch IDs (deterministic `"branch-<k>"` fallback) |
 | `threaded` | Thread the per-cell census (deterministic, thread-parity safe) |
 | `ode_solver`, `ode_reltol`, `ode_abstol` | *(ContinuousODE only)* Poincaré return-map integrator key (resolved by `select_ode_solver`) and tolerances |
-| `min_crossing_time`, `ode_fd_step`, `ode_tmax` | *(ContinuousODE only)* launch-crossing suppression window, return-map finite-difference step, and integration horizon (`Inf` ⇒ `tspan_hint`-scaled) |
+| `min_crossing_time`, `ode_fd_step`, `ode_tmax` | *(ContinuousODE only)* time after the start during which section crossings are ignored, return-map finite-difference step, and integration horizon (`Inf` ⇒ `tspan_hint`-scaled) |
 
 `BranchReachabilityResult` carries system/parameter provenance, the census grid, the global branch identities and periods, and one `BranchReachabilitySample` per knot (per-branch matched counts/fractions, the seven category counts, and per-cell `assignment` / `status` / `match_distance` / `terminal_period` matrices). Accessors: `reachability_category_counts`, `reachability_category_fractions`, `branch_reachability_fractions`, `branch_reachability_status_label`. Serialize with `serialize_branch_reachability_result` / `deserialize_branch_reachability_result` (format `"branch-reachability-v1"`).
 
@@ -659,7 +659,7 @@ branch_reachability(sys::ContinuousODE, branches, BranchReachabilityConfig(...);
 
 For a `ContinuousODE` carrying a `PoincareSection`, the census runs on the section return map with the identical seven-category partition, stable-only branch identity, and full-census fractions as the discrete method:
 
-- **Seeds are full-state initial conditions.** Each `(x_index, y_index)` grid cell perturbs the full-state `ic_template`; the seed is integrated with launch-crossing suppression (`min_crossing_time`), its terminal orbit detected on the section, and its q-crossing cycle reconstructed in **projected** section coordinates.
+- **Seeds are full-state initial conditions.** Each `(x_index, y_index)` grid cell perturbs the full-state `ic_template`; the seed is integrated without counting crossings right after the start (`min_crossing_time`), its terminal orbit detected on the section, and its q-crossing cycle reconstructed in **projected** section coordinates.
 - **Branch states are projected section fixed points.** A branch's recorded `(x1, …)` are the section-projected coordinates; per knot they are interpolated from the bracketing continuation points and then Newton-corrected on the return map at the exact knot parameter. Stability is recomputed from the return-map multipliers using the projected states — the recorded `stable` flag is only a seed.
 - **A full-state `template`** on the `PoincareSection` is required to lift projected fixed points back to full states for integration; its length must equal the system state dimension, and the projection indices must lie within it.
 - **Honest degradation, never fabrication.** A branch whose return-map Newton solve does not converge (e.g. an integration horizon below one return time) is reported `uncovered` at that knot rather than matched against an uncorrected estimate; a seed the integrator cannot resolve to a bounded periodic orbit is `unresolved`. Neither throws nor invents a match.
@@ -833,7 +833,7 @@ escape_rate(sys::ContinuousODE, params, noise, OperatingPointConfig(); initial_p
 
 **Predicted scatter.** `predicted_scatter` is computed without a simulation. The equations are linearised along the noise-free orbit. The joint covariance of the state and the filtered noise is carried through each return and projected onto the section along the flow. The scatter follows from the covariance that repeats after one period of the orbit. The prediction holds at any bandwidth, provided that the noise is weak. As the noise grows, the prediction fails first for a coordinate that depends strongly nonlinearly on the others, such as a diode voltage.
 
-**Requirements and limits.** The equations must not depend on time, and the system must not list switching events. The noise does not depend on the state. A run should last many times `1 / bandwidth`, because slower noise acts like a constant offset. At the start of every return, crossings are ignored for a short time of at least `1e-5` time units. A return must last more than twice this time. A fast circuit with time in seconds is therefore rejected. Write its equations in microseconds. A state counts as escaped when it has not settled within 2000 returns, or within a longer time close to a bifurcation. After an escape, `escape_rate` restarts on the orbit with new noise. The solver tolerance also limits how narrow a window can be analysed. When another orbit or a switching border is too close to be separated at the present tolerances, an `ArgumentError` asks for smaller `reltol` and `abstol`.
+**Requirements and limits.** The equations must not depend on time, and the system must not list switching events. The noise does not depend on the state. A run should last many times `1 / bandwidth`, because slower noise acts like a constant offset. A state counts as escaped when it has not settled within 2000 returns, or within a longer time close to a bifurcation. After an escape, `escape_rate` restarts on the orbit with new noise. The solver tolerance also limits how narrow a window can be analysed. When another orbit or a switching border is too close to be separated at the present tolerances, an `ArgumentError` asks for smaller `reltol` and `abstol`.
 
 ## 2D bifurcation map
 
@@ -854,7 +854,7 @@ Core fields:
 | `max_period`, `precision`, `iterations` | Classification controls |
 | `base_params` | Full base parameter vector |
 | `divergence_cutoff` | State-amplitude bailout |
-| `min_crossing_time` | Continuous-time only: reject very early / duplicate Poincare crossings |
+| `min_crossing_time` | Continuous-time only: time after the start during which section crossings are ignored, if the start is not on the section; limited to 1 % of `tspan_hint` |
 
 Advanced fields:
 

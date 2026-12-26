@@ -468,8 +468,7 @@ function _detect_continuous_poincare_period(sys::ContinuousODE, params::Abstract
         ) : result
     end
 
-    initial_dt = _default_poincare_initial_dt(min_crossing_time)
-    u0 = _plain_float_vector(_warmup_from_section(
+    u0, min_crossing_time, initial_dt = _warmup_from_section(
         sys,
         initial_state,
         params;
@@ -477,9 +476,8 @@ function _detect_continuous_poincare_period(sys::ContinuousODE, params::Abstract
         reltol=reltol,
         abstol=abstol,
         maxiters=maxiters,
-        min_crossing_time=min_crossing_time,
-        initial_dt=initial_dt
-    ))
+        min_crossing_time=min_crossing_time
+    )
     total_crossings = transient + max_period + 1
     local_tmax = isnothing(tmax) ? sys.tspan_hint * max(total_crossings, 1) * 2 : tmax
 

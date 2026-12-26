@@ -97,6 +97,16 @@
             OperatingPointConfig(iterations=60, confirmation=:rerun)).period == 1
     end
 
+    @testset "circuit with returns of a few microseconds" begin
+        colpitts = colpitts_simple_oscillator()
+        in_microseconds = ContinuousODE((du, u, p, t) -> (colpitts.f(du, u, p, t); du .*= 1e-6; nothing), 3,
+            colpitts.section, colpitts.param_names, "Colpitts in microseconds"; tspan_hint=20.0,
+            default_initial_state=colpitts.default_initial_state)
+        points = [classify_operating_point(sys, [20e-9, 40e-9, 265.0, 5.0, 5.0]) for sys in (colpitts, in_microseconds)]
+        @test [point.period for point in points] == [8, 8]
+        @test points[1].multiplier ≈ points[2].multiplier rtol = 1e-4
+    end
+
     planar(f!, condition; dim=2, default_initial_state, tspan_hint=8.0, projection=[1], kwargs...) =
         ContinuousODE(f!, dim, PoincareSection(condition; direction=:up, projection=projection,
             template=zeros(dim), kwargs...), [:q], "Planar"; tspan_hint=tspan_hint,

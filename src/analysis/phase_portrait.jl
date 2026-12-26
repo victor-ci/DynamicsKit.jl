@@ -53,7 +53,7 @@ function phase_portrait(sys::ContinuousODE, config::PhasePortraitConfig;
                         state_names::Vector{Symbol}=_default_state_names(sys.dim))
     config.time_stop > config.time_start || error("Phase portrait time_stop must be greater than time_start.")
     local_params = _resolve_continuous_params(sys, params)
-    u0 = _warmup_from_section(
+    u0, min_crossing_time, initial_dt = _warmup_from_section(
         sys,
         _resolve_initial_state(sys, initial_point),
         local_params;
@@ -73,7 +73,7 @@ function phase_portrait(sys::ContinuousODE, config::PhasePortraitConfig;
         push!(crossing_states, collect(Float64, integrator.u))
     end
 
-    cb = _make_poincare_callback(sys.section, on_crossing!; min_crossing_time=config.min_crossing_time)
+    cb = _make_poincare_callback(sys.section, on_crossing!; min_crossing_time=min_crossing_time)
     prob = ODEProblem(sys.f, u0, (config.time_start, config.time_stop), local_params)
     save_times = _phase_save_times(config)
     sol = if isnothing(save_times)
@@ -87,7 +87,7 @@ function phase_portrait(sys::ContinuousODE, config::PhasePortraitConfig;
             save_start=true,
             save_end=true,
             maxiters=config.maxiters,
-            dt=_default_poincare_initial_dt(config.min_crossing_time)
+            dt=initial_dt
         )
     else
         solve(
@@ -101,7 +101,7 @@ function phase_portrait(sys::ContinuousODE, config::PhasePortraitConfig;
             save_start=false,
             save_end=false,
             maxiters=config.maxiters,
-            dt=_default_poincare_initial_dt(config.min_crossing_time)
+            dt=initial_dt
         )
     end
 

@@ -159,10 +159,48 @@
             [1.0, 0.0],
             [0.3];
             min_crossing_time=1e-6
-        )
+        ).state
 
         @test length(warmed) == 2
         @test abs(sys.section.condition(warmed, 0.0, nothing)) > 1e-10
+    end
+
+    @testset "No return is skipped when returns are fast" begin
+        μ = 0.05
+        point = [-sqrt(μ)]
+        # One turn takes 2π / speed time units.
+        for speed in (1.0, 3e5, 5e5, 1e6, 1e9), (direction, turns) in ((:up, 1.0), (:both, 0.5))
+            sys = radial_oscillator(; speed, direction)
+            multiplier = exp(-4π * μ * turns)
+            _, jacobian, found = DynamicsKit._poincare_return_variational(sys, point, [μ]; period=2)
+            @test found
+            @test jacobian[1, 1] ≈ multiplier^2 rtol = 1e-4
+            moved, _ = DynamicsKit._poincare_projected(sys, 1.001point, [μ])
+            @test abs(abs(moved[1]) - sqrt(μ)) ≈ 0.001sqrt(μ) * multiplier rtol = 1e-2
+            estimate = DynamicsKit._estimate_continuous_poincare_largest_lyapunov(sys, [μ], [point[1], 0.0], 0, 5,
+                1e-5, 1e6; solver=DynamicsKit.Tsit5(), reltol=1e-9, abstol=1e-9)
+            @test estimate.exponent ≈ log(multiplier) rtol = 1e-2
+        end
+        for speed in (1.0, 1e6, 1e9)
+            # The orbit rises above this section for only 2 % of a turn.
+            angle = 0.063
+            grazing = radial_oscillator(; speed, level=sqrt(μ) * cos(angle))
+            start = [-sqrt(μ) * sin(angle)]
+            for solver in (DynamicsKit.Tsit5(), DynamicsKit.Vern9(), select_ode_solver("auto"))
+                _, jacobian, _ = DynamicsKit._poincare_return_variational(grazing, start, [μ]; solver)
+                @test jacobian[1, 1] ≈ exp(-4π * μ) rtol = 1e-3
+            end
+
+            sys = radial_oscillator(; speed)
+            for initial_point in ([point[1], 0.0], [0.0, sqrt(μ)])
+                portrait = phase_portrait(sys, PhasePortraitConfig(time_stop=5.9 * 2π / speed, poincare_crossings=20);
+                    params=[μ], initial_point)
+                @test size(portrait.poincare_points, 1) == (initial_point[2] == 0 ? 5 : 6)
+            end
+            estimate = DynamicsKit._estimate_variational_continuous_lyapunov(sys, [μ], [0.0, sqrt(μ)], 0, 5, 1e6;
+                solver=DynamicsKit.Tsit5(), reltol=1e-9, abstol=1e-9)
+            @test estimate.exponent ≈ -2μ * speed rtol = 1e-3
+        end
     end
 
     @testset "_detect_period boundary and amplitude scaling" begin

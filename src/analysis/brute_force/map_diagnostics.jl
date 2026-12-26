@@ -958,8 +958,9 @@ function _estimate_variational_continuous_lyapunov(sys::ContinuousODE,
     early_status     = Ref{Union{Nothing, Symbol}}(nothing)
     total_crossings  = transient + steps + 1
 
+    ignored_time, initial_dt = _start_times(sys, min_crossing_time)
     on_crossing! = function(integrator)
-        integrator.t <= min_crossing_time && return
+        integrator.t <= ignored_time && return
         early_status[] !== nothing && return
         cc = crossing_count[] + 1
         crossing_count[] = cc
@@ -1024,9 +1025,8 @@ function _estimate_variational_continuous_lyapunov(sys::ContinuousODE,
         cc >= total_crossings && terminate!(integrator)
     end
 
-    section_cb = _make_poincare_callback(sys.section, on_crossing!; min_crossing_time=min_crossing_time)
+    section_cb = _make_poincare_callback(sys.section, on_crossing!; min_crossing_time=ignored_time)
     local_tmax = sys.tspan_hint * max(total_crossings + 2, 4) * 4
-    initial_dt = _default_poincare_initial_dt(min_crossing_time)
     prob = ODEProblem(rhs!, z0, (0.0, local_tmax), pv)
 
     # State-divergence callback: detect non-finite/out-of-bounds state between crossings.

@@ -249,8 +249,8 @@ Run a GPU ensemble of independent continuous-time Poincaré-map period detection
 `(u0_list[k], p_list[k])` trajectory — on `ka_backend` via DiffEqGPU's `EnsembleGPUKernel`, and return
 a `Vector` of per-trajectory result NamedTuples in the CPU detector's exact shape.
 
-`u0_list` must be *already warmed* physical initial states (host-side `_warmup_from_section`, so the GPU
-path shares the CPU warmup semantics verbatim). Requires `has_continuous_gpu_rhs(sys)`.
+`u0_list` must be *already warmed* physical initial states (host-side `_warmup_from_section`, as on
+the CPU path). Requires `has_continuous_gpu_rhs(sys)`.
 """
 function _continuous_poincare_gpu_sweep(sys::ContinuousODE,
                                         u0_list::Vector{<:AbstractVector},
@@ -295,7 +295,7 @@ function _continuous_poincare_gpu_sweep(sys::ContinuousODE,
 
     total_crossings = transient + max_period + 1
     local_tmax = sys.tspan_hint * max(total_crossings, 1) * 2
-    initial_dt = _default_poincare_initial_dt(min_crossing_time)
+    min_crossing_time, initial_dt = _start_times(sys, min_crossing_time)
 
     # Build the augmented initial states (physical warmed state + detector registers seeded so that
     # min_error/min_threshold start at the sentinel and last-crossing coords start at the warmed state).
@@ -376,12 +376,9 @@ function _continuous_gpu_warmup_states(sys::ContinuousODE, u0_list::Vector{<:Abs
                                        min_crossing_time::Float64)
     n = length(u0_list)
     warmed = Vector{Vector{Float64}}(undef, n)
-    initial_dt = _default_poincare_initial_dt(min_crossing_time)
     Threads.@threads for k in 1:n
-        warmed[k] = _plain_float_vector(_warmup_from_section(
-            sys, u0_list[k], p_list[k];
-            solver = solver, reltol = reltol, abstol = abstol,
-            min_crossing_time = min_crossing_time, initial_dt = initial_dt))
+        warmed[k] = _warmup_from_section(sys, u0_list[k], p_list[k];
+            solver, reltol, abstol, min_crossing_time).state
     end
     return warmed
 end
@@ -628,7 +625,7 @@ function _variational_lyapunov_gpu_sweep(sys::ContinuousODE,
 
     total_crossings = transient + steps + 1
     local_tmax  = sys.tspan_hint * max(total_crossings + 2, 4) * 4
-    initial_dt  = _default_poincare_initial_dt(min_crossing_time)
+    min_crossing_time, initial_dt = _start_times(sys, min_crossing_time)
 
     rhs_valD = Val(D)
     rhs      = (u, p, t) -> _variational_lyapunov_gpu_rhs(f_oop, u, p, t, rhs_valD)

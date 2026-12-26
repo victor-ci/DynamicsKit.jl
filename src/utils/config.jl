@@ -16,7 +16,7 @@ Configuration for brute-force bifurcation diagram generation.
 - `param_index`: Which parameter to vary (index into params vector)
 - `fixed_params`: Values for non-varied parameters
  - `linked_param_indices`: Additional parameter slots that should be set to the same swept value
- - `min_crossing_time`: Ignore section crossings before this time for continuous-time systems
+ - `min_crossing_time`: time after the start during which section crossings are ignored, if the start is not on the section; limited to 1 % of `tspan_hint` (continuous-time systems)
 """
 @with_kw struct BruteForceConfig
     param_min::Float64
@@ -46,7 +46,7 @@ Configuration for a 1D largest-Lyapunov-Exponent parameter sweep.
 - `perturbation`: Initial trajectory separation for the two-trajectory estimator
 - `neutral_tolerance`: Absolute exponent threshold used to classify near-neutral samples
 - `divergence_cutoff`: Optional state-amplitude cutoff; `Inf` disables bailout
-- `min_crossing_time`: Ignore section crossings before this time for continuous-time Poincare-return estimation
+- `min_crossing_time`: time after the start during which section crossings are ignored, if the start is not on the section; limited to 1 % of `tspan_hint` (continuous-time systems)
 - `method`: `:auto` (default), `:variational`, or `:two_trajectory`. For a `DiscreteMap`, `:auto`
   takes the tangent map through the forward-mode Jacobian when the map accepts dual numbers and the
   two-trajectory estimator otherwise; `:variational` requires the tangent map. For a `ContinuousODE`
@@ -452,7 +452,7 @@ Configuration for basins of attraction computation.
 - `y_min`, `y_max`, `y_steps`: Grid for second state variable (initial condition)
 - `fixed_params`: Full parameter vector (bif_param overrides the relevant entry)
 - `param_index`: Which parameter slot holds the bifurcation parameter
-- `min_crossing_time`: Ignore section crossings before this time for continuous-time systems
+- `min_crossing_time`: time after the start during which section crossings are ignored, if the start is not on the section; limited to 1 % of `tspan_hint` (continuous-time systems)
 - `divergence_cutoff`: State amplitude beyond which a seed counts as diverged (`Inf`: only
   non-finite states do); diverged seeds are labelled `-1`
 """
@@ -517,7 +517,7 @@ Configuration for 2D bifurcation map (two-parameter periodicity sweep).
    the map function accepts dual numbers, and to `:two_trajectory` otherwise; the method is resolved
    once per analysis, so every cell uses the same one, and the result records it.
    `:two_trajectory` keeps the coupled two-trajectory Poincaré estimator as an explicit cheap screen.
- - `min_crossing_time`: Ignore section crossings before this time for continuous-time maps and Lyapunov-field runs
+ - `min_crossing_time`: time after the start during which section crossings are ignored, if the start is not on the section; limited to 1 % of `tspan_hint` (continuous-time systems)
 """
 @with_kw struct BifurcationMapConfig
     a_min::Float64
@@ -569,7 +569,7 @@ Configuration for continuous-time phase portrait generation.
 - `time_start`, `time_stop`: Integration interval
 - `tail_fraction`: Fraction of the trajectory retained for plotting after transient decay
 - `poincare_crossings`: Maximum number of Poincaré section crossings to retain
-- `min_crossing_time`: Ignore section crossings before this time
+- `min_crossing_time`: time after the start during which section crossings are ignored, if the start is not on the section; limited to 1 % of `tspan_hint` (continuous-time systems)
 - `max_saved_points`: Maximum number of trajectory samples retained from the solver (`0` keeps every saved step)
 - `maxiters`: Maximum ODE solver iterations
 """
@@ -1046,7 +1046,7 @@ shared ODE/Poincaré kernels (they are ignored for `DiscreteMap`):
 - `ode_solver`: solver key resolved by `select_ode_solver` (`"auto"`, `"tsit5"`, `"rosenbrock23"`);
   `"auto"` is the stiff/non-stiff auto-switcher. Resolution is strict — an unknown key throws.
 - `ode_reltol`, `ode_abstol`: integrator tolerances for section-return integration
-- `min_crossing_time`: ignore section crossings before this time (drops the launch crossing)
+- `min_crossing_time`: time after the start during which section crossings are ignored, if the start is not on the section; limited to 1 % of `tspan_hint` (continuous-time systems)
 - `ode_fd_step`: finite-difference step for the return-map Newton/Jacobian (projected fixed-point
   correction and multiplier stability)
 - `ode_tmax`: maximum integration horizon per Poincaré segment; `Inf` (the default) uses the
@@ -1244,7 +1244,7 @@ Settings for `classify_operating_point`.
   every period).
 - `divergence_cutoff`: the orbit counts as diverged when the magnitude of a state component exceeds
   this value.
-- `min_crossing_time`: shortest time between two section returns.
+- `min_crossing_time`: time after the start during which section crossings are ignored, if the start is not on the section; limited to 1 % of `tspan_hint` (continuous-time systems)
 """
 @with_kw struct OperatingPointConfig
     max_period::Int = 32

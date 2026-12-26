@@ -218,7 +218,7 @@ function _start_noise_analysis(sys, params, noise, config, initial_point, seed, 
     noise_free = _classify_noise_free(sys, parameters, config, start, settings)
     noisy_settings = _noisy_settings(sys, parameters, noise_free, config, settings)
     orbit = noise_free.period > 0 ?
-        _noise_free_orbit(sys, parameters, noise_free, config, settings, threaded) : nothing
+        _noise_free_orbit(sys, parameters, noise_free, config, noisy_settings, threaded) : nothing
     return (parameters=parameters, noise=noise_vector, start=start, noise_free=noise_free, orbit=orbit,
         settings=noisy_settings)
 end

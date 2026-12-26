@@ -131,41 +131,10 @@ function _project_on_section(sys::ContinuousODE, event_state, field, t, deviatio
     return Matrix(deviations) .- field * ((section_gradient' * Matrix(deviations)) ./ denominator)
 end
 
-"""Advance a variational state slightly off the section before enabling root finding."""
-function _warmup_variational_from_section(sys::ContinuousODE,
-                                          state::AbstractVector,
-                                          params::AbstractVector;
-                                          solver=Tsit5(),
-                                          reltol::Float64=1e-8,
-                                          abstol::Float64=1e-8,
-                                          maxiters::Int=10_000_000,
-                                          min_crossing_time::Float64=1e-6,
-                                          initial_dt::Float64=_default_poincare_initial_dt(min_crossing_time))
-    u0 = collect(Float64, state)
-    identity_jacobian = Matrix{Float64}(I, sys.dim, sys.dim)
-    section_value = _section_value(sys, u0)
-    if !isfinite(section_value) || abs(section_value) > 100sqrt(eps(Float64))
-        return u0, identity_jacobian
-    end
-
-    warmup_t = _warmup_time(sys, min_crossing_time, initial_dt)
-    z0 = vcat(u0, vec(identity_jacobian))
-    pv = collect(Float64, params)
-    prob = ODEProblem(_flow_variational_rhs(sys, sys.dim, sys.dim, pv), z0, (0.0, warmup_t), pv)
-    sol = solve(
-        prob,
-        solver;
-        reltol=reltol,
-        abstol=abstol,
-        save_everystep=false,
-        save_start=false,
-        save_end=true,
-        maxiters=maxiters,
-        dt=initial_dt
-    )
-    !isempty(sol.u) || error("Variational warmup for $(sys.name) produced no states.")
-    z = collect(Float64, sol.u[end])
-    return z[1:sys.dim], Matrix{Float64}(reshape(z[sys.dim + 1:end], sys.dim, sys.dim))
+"""Same as `_warmup_from_section`, but also integrates the derivative of the flow with respect to the initial state."""
+function _warmup_variational_from_section(sys::ContinuousODE, u0::AbstractVector, params::AbstractVector; kwargs...)
+    start = vcat(collect(Float64, u0), vec(Matrix{Float64}(I, sys.dim, sys.dim)))
+    return _leave_section(sys, _flow_variational_rhs(sys, sys.dim, sys.dim, params), start, params; kwargs...)
 end
 
 """Build a direction-aware Poincaré callback for augmented variational states."""
@@ -203,7 +172,7 @@ function _poincare_variational_segment(sys::ContinuousODE,
                                        max_retries::Int=3,
                                        maxiters::Int=10_000_000)
     params_vec = collect(Float64, params)
-    warm_state, warm_jacobian = _warmup_variational_from_section(
+    warm, min_crossing_time, initial_dt = _warmup_variational_from_section(
         sys,
         state,
         params_vec;
@@ -213,6 +182,8 @@ function _poincare_variational_segment(sys::ContinuousODE,
         maxiters=maxiters,
         min_crossing_time=min_crossing_time
     )
+    warm_state = warm[1:sys.dim]
+    warm_jacobian = reshape(warm[sys.dim + 1:end], sys.dim, sys.dim)
 
     for retry in 0:max_retries
         found_state = Ref{Union{Nothing, Vector{Float64}}}(nothing)
@@ -251,7 +222,7 @@ function _poincare_variational_segment(sys::ContinuousODE,
             save_start=false,
             save_end=false,
             maxiters=maxiters,
-            dt=_default_poincare_initial_dt(min_crossing_time)
+            dt=initial_dt
         )
 
         if !isnothing(found_state[]) && !isnothing(found_jacobian[])

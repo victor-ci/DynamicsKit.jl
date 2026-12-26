@@ -109,7 +109,8 @@ A continuous-time ODE system `du/dt = f(u, p, t)` with a Poincaré section.
 - `section`: Poincaré section definition
 - `param_names`: Names of bifurcation parameters
 - `name`: Human-readable system name
-- `tspan_hint`: Suggested integration time span for one return to section
+- `tspan_hint`: Suggested integration time span for one return to section, in the time unit of the equations.
+  Choose it close to the longest return; time limits and the first solver step are derived from it
 - `default_initial_state`: Default state used by brute-force and skeleton searches
 - `default_params`: Default parameter vector used when callers omit `params`
 - `switching_events`: Optional guard functions for nonsmooth borders/grazing events
