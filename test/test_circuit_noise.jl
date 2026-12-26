@@ -296,6 +296,17 @@ using Statistics
         @test without.predicted_scatter ≈ with.predicted_scatter rtol = 1e-3
     end
 
+    @testset "circuits with time in seconds" begin
+        slow = noise_regime(circle, attracting(0.5), CircuitNoise(1, 1e-3; bandwidth=1.6); cycles=200, loose...)
+        for speed in (1e6, 1e9)
+            fast = noise_regime(planar(; tspan_hint=7.0 / speed), speed .* attracting(0.5),
+                CircuitNoise(1, 1e-3 * sqrt(speed); bandwidth=1.6speed); cycles=200, loose...)
+            @test fast.exponent ≈ slow.exponent rtol = 1e-3
+            @test fast.scatter ≈ slow.scatter rtol = 0.15    # different random numbers
+            @test fast.predicted_scatter ≈ slow.predicted_scatter rtol = 1e-3
+        end
+    end
+
     @testset "input checks" begin
         noise = CircuitNoise(1, 1e-3; bandwidth=1.0)
         @test_throws ArgumentError CircuitNoise(0, 1e-3; bandwidth=1.0)
@@ -313,8 +324,6 @@ using Statistics
         driven = ContinuousODE((du, u, p, t) -> (du[1] = -u[2] + 0.1 * sin(t); du[2] = u[1]; nothing), 2,
             planar_section(), [:rate], "Driven"; default_initial_state=[1.0, 0.0])
         @test_throws "depends on time" noise_regime(driven, [0.5], noise)
-        @test_throws "shorter unit of time" noise_regime(planar(; tspan_hint=7e-6),
-            [5e5, -5e5, 0.0, 0.0, 1e6], noise; loose...)
         blunt = PoincareSection((u, t, integrator) -> Float64(u[2]); direction=:up, projection=[1], template=[0.0, 0.0])
         @test_throws "Could not differentiate" noise_regime(planar(; section=blunt), attracting(0.5), noise; loose...)
         @test_throws "at least one random" escape_rate(circle, attracting(0.5), CircuitNoise(1, 0.0; bandwidth=1.0); loose...)

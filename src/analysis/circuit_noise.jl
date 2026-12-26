@@ -8,6 +8,9 @@ struct _ReturnSettings{S}
     return_time::Float64
 end
 
+_with_min_crossing_time(settings::_ReturnSettings, min_crossing_time) = _ReturnSettings(settings.solver,
+    settings.reltol, settings.abstol, min_crossing_time, settings.return_time)
+
 _solver(settings::_ReturnSettings) = settings.solver
 
 # Solver errors must stay small compared with the distances that are tested.
@@ -52,7 +55,10 @@ function _crosses_without_noise(sys::ContinuousODE, state, params)
     return sys.section.direction == 0 || speed * sys.section.direction > 0
 end
 
-function _noise_free_step(sys::ContinuousODE, params, settings)
+# Without noise the section is crossed only once per return, so a shorter `min_crossing_time` is enough to ignore the
+# crossing at the start.
+function _noise_free_step(sys::ContinuousODE, params, noisy_settings)
+    settings = _with_min_crossing_time(noisy_settings, 0.1 * noisy_settings.min_crossing_time)
     return function (state::SVector{D, Float64}) where {D}
         solution = _solve_return(sys, sys.f, _lift_section_state(sys.section, state, sys.dim), params, settings)
         isnothing(solution) && return fill(NaN, SVector{D, Float64})
@@ -97,17 +103,17 @@ function _noisy_settings(sys::ContinuousODE, params, noise_free, config, setting
     state = noise_free.final_state
     shortest, longest = Inf, 0.0
     for _ in 1:(noise_free.period > 0 ? noise_free.period : _RETURNS_TIMED)
-        solution = _solve_return(sys, sys.f, state, params, settings)
+        off_section = _warmup_from_section(sys, state, params; settings.solver, settings.reltol, settings.abstol,
+            settings.min_crossing_time)
+        solution = _solve_return(sys, sys.f, off_section.state, params,
+            _with_min_crossing_time(settings, off_section.min_crossing_time))
         isnothing(solution) && throw(ArgumentError("$(sys.name) could not be followed from one crossing of the " *
             "section to the next without noise; try another solver or a larger tspan_hint."))
         shortest, longest = min(shortest, last(solution.t)), max(longest, last(solution.t))
         state = last(solution.u)
     end
-    shortest > 2 * _warmup_time(sys, settings.min_crossing_time) || throw(ArgumentError(
-        "one return of $(sys.name) takes only $(round(shortest; sigdigits=2)) time units, too short for its " *
-        "period to be found reliably; write its equations in a shorter unit of time, such as microseconds."))
     return _ReturnSettings(settings.solver, settings.reltol, settings.abstol,
-        max(settings.min_crossing_time, _SHORTEST_NOISY_RETURN * shortest), longest)
+        _SHORTEST_NOISY_RETURN * shortest, longest)
 end
 
 _scaled(noise::CircuitNoise, factor) =

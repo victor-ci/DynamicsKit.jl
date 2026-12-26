@@ -41,25 +41,25 @@ function henon_atlas_payload(; run_config=Dict{String, Any}(), payload=Dict{Stri
     return base_payload
 end
 
-function radial_oscillator()
+function radial_oscillator(; speed=1.0, direction=:up, level=0.0)
     function f!(du, u, p, t)
         μ = p[1]
         r2 = u[1]^2 + u[2]^2
-        du[1] = u[2] + u[1] * (μ - r2)
-        du[2] = -u[1] + u[2] * (μ - r2)
+        du[1] = speed * (u[2] + u[1] * (μ - r2))
+        du[2] = speed * (-u[1] + u[2] * (μ - r2))
         nothing
     end
 
     section = PoincareSection(
-        (u, t, integrator) -> u[2];
-        direction=:up,
+        (u, t, integrator) -> u[2] - level;
+        direction,
         projection=[1],
-        template=[0.0, 0.0]
+        template=[0.0, level]
     )
 
     ContinuousODE(
         f!, 2, section, [:μ], "Radial Oscillator";
-        tspan_hint=8.0,
+        tspan_hint=8.0 / speed,
         default_initial_state=[1.0, 0.1],
         default_params=[0.25]
     )

@@ -297,6 +297,23 @@ using StaticArrays
         @test get(diag_cpu["status"]["statusCounts"], "diverged", 0) >= 1
     end
 
+    @testset "fast circuits match the CPU detector" begin
+        f_oop = BE.continuous_gpu_rhs(sys)
+        speed = 1e9
+        fast = ContinuousODE((du, u, p, t) -> (sys.f(du, u, p, t); du .*= speed; nothing), 3, sys.section,
+            sys.param_names, "Rössler in nanoseconds"; tspan_hint=6.5 / speed,
+            default_initial_state=[1.0, 1.0, 1.0], default_params=[0.2, 0.2, 5.0],
+            f_svector=(u, p, t) -> speed .* f_oop(u, p, t))
+        plist = [[0.2, 0.2, c] for c in (2.5, 3.5)]
+        u0list = [[1.0, 1.0, 1.0] for _ in plist]
+        gpu = BE._continuous_poincare_gpu_sweep(fast, u0list, plist, ka_cpu;
+            transient=60, max_period=8, precision=1e-3, reltol=1e-9, abstol=1e-9,
+            min_crossing_time=1e-6, divergence_cutoff=Inf)
+        periods = [BE._detect_continuous_poincare_period(fast, p; initial_point=[1.0, 1.0, 1.0], transient=60,
+            max_period=8, precision=1e-3, reltol=1e-9, abstol=1e-9).period for p in plist]
+        @test [result.period for result in gpu] == periods == [1, 2]
+    end
+
     @testset "callback direction is honored (:down section parity vs CPU)" begin
         # Same Rössler flow, but detect DOWN-crossings of y = 0. The down-crossing return map differs
         # from the up-crossing one, so matching the CPU :down detector proves the GPU affect_neg!

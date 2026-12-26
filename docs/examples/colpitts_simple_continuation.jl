@@ -103,8 +103,8 @@ skeleton = find_periodic_skeleton(
     max_iter=80,
     fd_step=1e-6,
     solver=Tsit5(),
-    reltol=1e-7,
-    abstol=1e-7,
+    reltol=1e-10,
+    abstol=1e-10,
     threaded=false
 )
 isempty(skeleton) && error("The period-1 skeleton did not converge at β=$BETA_SEED.")
@@ -135,8 +135,8 @@ branch = continuation_branch(
     max_iter=80,
     fd_step=1e-6,
     solver=Tsit5(),
-    reltol=1e-7,
-    abstol=1e-7
+    reltol=1e-10,
+    abstol=1e-10
 )
 β_lo, β_hi = branch_param_range(branch)
 println("   Branch points: $(length(branch.branch.branch))")
@@ -150,8 +150,8 @@ overlay_plot = plot_overlay(
     system=sys,
     params=copy(params),
     solver=Tsit5(),
-    reltol=1e-7,
-    abstol=1e-7,
+    reltol=1e-10,
+    abstol=1e-10,
     min_crossing_time=1e-6
 )
 
