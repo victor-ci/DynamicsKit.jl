@@ -149,6 +149,9 @@ using Setfield
         @test r_gpu.periodicity == r_cpu.periodicity
         @test r_gpu.compute_backend == :_ka_cpu_test
         @test diag_gpu["computeBackend"] == "_ka_cpu_test"
+        confidence = diag_cpu["status"]["closureConfidence"]
+        @test any(value -> 0 < value < 1, confidence)
+        @test diag_gpu["status"]["closureConfidence"] == confidence
         @test r_gpu.lyapunov.exponents ≈ r_cpu.lyapunov.exponents nans=true
         @test r_gpu.lyapunov.classification_status_codes == r_cpu.lyapunov.classification_status_codes
         @test r_gpu.lyapunov.estimation_status_codes == r_cpu.lyapunov.estimation_status_codes
@@ -427,7 +430,7 @@ using Setfield
         @test core.min_closure_error == legacy.min_closure_error
         @test core.closure_candidate_period == legacy.closure_candidate_period
         @test core.observed_points == legacy.observed_points
-        @test core.closure_confidence == legacy.closure_confidence
+        @test core.closure_threshold == legacy.closure_threshold
         @test core.final_point == legacy.final_point
 
         estimate_core = BE._estimate_discrete_map_largest_lyapunov_core(sys.f, p, x0, 50, 64, 1e-8, 1e6)

@@ -118,8 +118,8 @@ Selected keywords:
   the argument `period`.
 - `reseed`: `ReseedConfig` for resuming a direction that stops inside the range. `on_reseed` is called with the
   diagnostics of the backward and the forward direction.
-- `trim_to_minimal_period`: for a map, remove points whose orbit has a period smaller than `period`. An error is
-  thrown if none remain, and always for a flow. `on_trim` is called with a `Dict` of the removed parts.
+- `trim_to_minimal_period`: remove points whose orbit has a period smaller than `period`. An error is thrown if none
+  remain. `on_trim` is called with a `Dict` of the removed parts.
 """
 function continuation_branch(sys::DiscreteMap, config::ContinuationConfig;
                              initial_point::Union{Nothing, AbstractVector}=nothing,
@@ -331,6 +331,7 @@ function continuation_branch(sys::ContinuousODE, config::ContinuationConfig, per
         initial_point,
         base_params,
         config.param_index;
+        linked_param_indices=config.linked_param_indices,
         search_min=search_min,
         search_max=search_max,
         n_initial=n_initial,
@@ -449,8 +450,11 @@ Two branches of equal period count as one if the ends of their parameter ranges 
 to `on_error` as text; a failed search can leave out all branches of its period.
 
 `reuse_neighbor_seeds=true` also starts from the orbits found at the previous parameter values, which are then
-searched one after the other. Threads do not change the result as long as no search fails. `initial_point` is used
-only if several periods run on threads, so leave it out.
+searched one after the other. Threads do not change the result as long as no search fails.
+
+`initial_point`, a state or its section coordinates, starts the trajectory that gives the seeds. It also gives the
+search box unless both `search_min` and `search_max` are set. If the trajectory does not return to the section, the
+default box is used and `on_error` is called.
 """
 function continuation_branches(sys::ContinuousODE, config::ContinuationConfig, periods::AbstractVector{Int};
                                skeleton_params::AbstractVector{<:Real},
@@ -481,6 +485,7 @@ function continuation_branches(sys::ContinuousODE, config::ContinuationConfig, p
                                on_error::Union{Nothing, Function}=nothing)
     results = BranchResult[]
     base_params = _resolve_continuous_params(sys, params)
+    isnothing(initial_point) || (initial_point = _lift_section_state(sys.section, initial_point, sys.dim))
     skeleton_threaded = isnothing(threaded_skeleton) ? !threaded : threaded_skeleton
     # Off unless requested: a default tied to `threaded` would make the result depend on the thread count.
     reuse_seeds = isnothing(reuse_neighbor_seeds) ? false : reuse_neighbor_seeds
@@ -544,6 +549,7 @@ function continuation_branches(sys::ContinuousODE, config::ContinuationConfig, p
                 period,
                 skeleton_params,
                 base_params;
+                initial_point=initial_point,
                 record=record,
                 search_min=search_min,
                 search_max=search_max,

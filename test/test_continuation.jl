@@ -732,6 +732,69 @@
         @test map_diag["crossing"]["totalCrossingsFound"][1, 1] >= 2
     end
 
+    @testset "Flow branch search uses the initial point and the linked parameters" begin
+        radial(growth, names, state) = ContinuousODE(
+            (du, u, p, t) -> begin
+                rate = growth(hypot(u[1], u[2]), p)
+                du[1] = rate * u[1] - u[2]
+                du[2] = u[1] + rate * u[2]
+                nothing
+            end,
+            2, PoincareSection((u, t, integrator) -> u[2]; direction=:up, projection=[1]), names, "Radial flow";
+            tspan_hint=7.0, default_initial_state=state, default_params=ones(length(names)))
+        config = ContinuationConfig(p_min=0.5, p_max=1.5, ds=0.05, dsmax=0.1, max_steps=40, newton_tol=1e-8,
+                                    detect_bifurcation=0)
+        radius_at_one(branch) = abs(argmin(pt -> abs(pt.param - 1), branch.branch.branch).x1)
+        search = (; skeleton_params=[1.0], n_initial=1, max_branches_per_period=1)
+
+        # Stable cycles of radius 1 and 3; the default state leads to the smaller one.
+        bistable = radial((r, p) -> -p[1] * (r - 1) * (r - 2) * (r - 3), [:gain], [0.9, 0.0])
+        for threaded in (false, true), periods in ([1], [1, 2]), initial_point in ([3.2, 0.0], [3.2])
+            branch = first(continuation_branches(bistable, config, periods; search..., threaded, initial_point))
+            @test radius_at_one(branch) ≈ 3 atol=1e-6
+        end
+        # The point (0, 0) is an equilibrium and never crosses the section, so the default box is used.
+        for threaded in (false, true)
+            messages = String[]
+            branches = continuation_branches(bistable, config, [1]; search..., n_initial=8, threaded,
+                                             initial_point=[0.0, 0.0], on_error=message -> push!(messages, message))
+            @test radius_at_one(only(branches)) ≈ 1 atol=1e-6
+            @test occursin("default box", only(messages))
+        end
+        boxed = continuation_branches(bistable, config, [1]; search..., initial_point=[3.2, 0.0], search_min=[0.5],
+                                      search_max=[3.5])
+        @test radius_at_one(only(boxed)) ≈ 3 atol=1e-6
+
+        # The cycle of radius sqrt(q) exists only if the linked q follows the continued parameter.
+        linked = radial((r, p) -> p[2] - r^2, [:p, :q], [0.5, 0.0])
+        linked_config = ContinuationConfig(config; param_index=1, linked_param_indices=[2])
+        @test radius_at_one(continuation_branch(linked, linked_config, 1; params=[1.0, -1.0])) ≈ 1 atol=1e-6
+        branch = only(continuation_branches(linked, linked_config, [1]; search..., params=[1.0, -1.0],
+                                            search_min=[-0.2], search_max=[1.2]))
+        @test radius_at_one(branch) ≈ 1 atol=1e-6
+    end
+
+    @testset "Minimal-period trimming of a flow branch" begin
+        sys = rossler_oscillator()
+        params = [0.2, 0.2, 3.3]
+        config = ContinuationConfig(p_min=3.2, p_max=3.4, ds=0.02, dsmax=0.05, param_index=3, max_steps=10,
+                                    newton_tol=1e-7, detect_bifurcation=0)
+        point = first(collect_poincare_points(sys, params; crossings=2, transient=200))
+        trim_diag = Ref{Any}(nothing)
+        result = continuation_branch(sys, config, 2; params, initial_point=point, reltol=1e-10, abstol=1e-10,
+                                     trim_to_minimal_period=true, on_trim=diag -> (trim_diag[] = diag))
+        @test result.period == 2
+        @test trim_diag[]["reason"] == "all_kept"
+        @test trim_diag[]["droppedCount"] == 0
+
+        # A cycle of period 1 is rejected as period 2, even if one return takes several times the time limit.
+        for options in ((;), (tmax=7.0,), (tmax=2.0,))
+            @test_throws "lower-period" continuation_branch(radial_oscillator(),
+                ContinuationConfig(p_min=0.2, p_max=0.3, ds=0.02, dsmax=0.05, max_steps=5, detect_bifurcation=0), 2;
+                params=[0.25], initial_point=[-0.5], trim_to_minimal_period=true, options...)
+        end
+    end
+
     @testset "Continuous-time multi-skeleton branch helper" begin
         sys = radial_oscillator()
 

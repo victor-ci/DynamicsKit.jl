@@ -16,7 +16,7 @@
         closure_errors[i, j] = core.min_closure_error
         closure_candidate_periods[i, j] = core.closure_candidate_period
         observed_points[i, j] = core.observed_points
-        closure_confidence[i, j] = core.closure_confidence
+        closure_confidence[i, j] = _map_detection_confidence(core.min_closure_error, core.closure_threshold)
     end
 end
 
@@ -39,7 +39,7 @@ end
         closure_errors[i, j] = core.min_closure_error
         closure_candidate_periods[i, j] = core.closure_candidate_period
         observed_points[i, j] = core.observed_points
-        closure_confidence[i, j] = core.closure_confidence
+        closure_confidence[i, j] = _map_detection_confidence(core.min_closure_error, core.closure_threshold)
 
         estimate = _map_lyapunov_core(lyap_method, f, p, core.final_point, lyap_transient, lyap_iterations, lyap_perturbation, divergence_cutoff)
         exponent = Float64(estimate.exponent)

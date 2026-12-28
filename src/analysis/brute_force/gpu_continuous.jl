@@ -477,10 +477,11 @@ function _decode_variational_lyapunov_gpu_result(uend::AbstractVector, ::Val{D},
     samples = oc
     partial = at > 0.0 ? ls / at : NaN
 
-    status = if     st == 3 || !solver_success; :diverged
+    status = if     st == 3;                    :diverged
              elseif st == 6;                    :invalid_state
              elseif st == 7;                    :degenerate_section
              elseif st == 2;                    :collapsed
+             elseif !solver_success;            :integration_failed
              elseif cc < 2;                     :insufficient_crossings
              elseif samples < steps;             :insufficient_crossings
              elseif at <= 0.0;                  :insufficient_samples
@@ -488,7 +489,7 @@ function _decode_variational_lyapunov_gpu_result(uend::AbstractVector, ::Val{D},
              end
 
     exponent = if   status == :collapsed;                 -Inf
-               elseif status in (:diverged, :invalid_state,
+               elseif status in (:diverged, :invalid_state, :integration_failed,
                                  :degenerate_section,
                                  :insufficient_crossings, :insufficient_samples); NaN
                else; ls / at

@@ -129,6 +129,15 @@ end
                                                          initial_point=[0.5])
 end
 
+@testset "Extra initial points of a flow have the full state dimension" begin
+    coarse = BifurcationMapConfig(a_min=0.1, a_max=0.2, a_steps=2, b_min=0.1, b_max=0.2, b_steps=2, iterations=30,
+        max_period=4, base_params=[0.2, 0.2, 2.5], multistability_initial_points=[[1.0, 1.0, 0.0]])
+    refine(config) = adaptive_bifurcation_map(rossler_oscillator(), config, AdaptiveMapConfig(total_budget=12))
+    periods(result) = [sample.period for sample in result.samples]
+    single_start = BifurcationMapConfig(coarse; multistability_initial_points=Vector{Float64}[])
+    @test periods(refine(coarse)) == periods(refine(single_start))
+end
+
 # ─── Known classifications ───────────────────────────────────────────────────────
 
 @testset "Analytic classification at known points" begin

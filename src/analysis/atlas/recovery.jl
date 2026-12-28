@@ -237,7 +237,8 @@ function _recover_window_branches(sys::ContinuousODE,
     seed_reuse_diag = _atlas_seed_reuse_event(seed_lookup_diag, last_seed_store_diag)
     isnothing(seed_reuse_events) || push!(seed_reuse_events, seed_reuse_diag)
 
-    isempty(branches) && return BranchResult[], :continuation_failed, seed_data, Dict(
+    failure = total_seed_count == 0 ? :skeleton_failed : :continuation_failed
+    isempty(branches) && return BranchResult[], failure, seed_data, Dict(
         "seedCount" => total_seed_count,
         "sampleIndex" => isnothing(sample_idx) ? nothing : sample_idx,
         "searchMin" => copy(seed_data.search_min),

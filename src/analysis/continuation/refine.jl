@@ -232,14 +232,9 @@ function _finalize_minimal_period_trim(sys::DynamicalSystem,
         return _branch_with_recomputed_stability(sys, canonical, base_params, linked_param_indices; kwargs...)
     end
     diag_ref = Ref{Any}(nothing)
-    trimmed = _trim_branch_to_period(
-        sys,
-        branch,
-        base_params,
-        linked_param_indices;
-        trim_diagnostics=diag_ref,
-        kwargs...
-    )
+    trim_kwargs = filter(option -> first(option) ∉ (:fd_step, :ode_jacobian_method), kwargs)
+    trimmed = _trim_branch_to_period(sys, branch, base_params, linked_param_indices;
+                                     trim_diagnostics=diag_ref, trim_kwargs...)
     isnothing(on_trim) || on_trim(diag_ref[])
     if isnothing(trimmed)
         dropped = diag_ref[] isa AbstractDict ? get(diag_ref[], "droppedCount", length(_branch_points(branch))) : length(_branch_points(branch))
@@ -269,20 +264,19 @@ end
 function _orbit_minimal_period(sys::ContinuousODE, state::AbstractVector, params::AbstractVector,
                                period::Int; precision::Float64=_PERIOD_TRIM_PRECISION_CONTINUOUS, solver=Tsit5(),
                                reltol::Float64=1e-8, abstol::Float64=1e-8,
+                               tmax::Union{Nothing, Float64}=nothing,
                                min_crossing_time::Float64=1e-6)
     period <= 1 && return 1
-    lifted = _lift_section_state(sys.section, state, sys.dim)
-    pts = _collect_poincare_points(sys, collect(Float64, params);
-                                   initial_point=lifted, crossings=period, transient=0,
-                                   solver=solver, reltol=reltol, abstol=abstol,
-                                   projected=true, min_crossing_time=min_crossing_time)
-    length(pts) < period && return period
-    s0 = collect(Float64, state)
-    base = max(norm(s0), 1.0)
+    point = _lift_section_state(sys.section, state, sys.dim)
+    start = _project_section_state(sys.section, point)
+    base = max(norm(start), 1.0)
     for m in 1:period
-        pm = collect(Float64, pts[m])
-        length(pm) == length(s0) || continue
-        norm(pm .- s0) < precision * max(base, norm(pm)) && return m
+        # One return at a time, so that `tmax` limits each return, as it does during the continuation.
+        point, found = _poincare_return(sys, point, params; solver=solver, reltol=reltol, abstol=abstol, tmax=tmax,
+                                        min_crossing_time=min_crossing_time)
+        found || return period
+        image = _project_section_state(sys.section, point)
+        norm(image .- start) < precision * max(base, norm(image)) && return m
     end
     return period
 end
@@ -292,6 +286,7 @@ function _trim_branch_to_period(sys::DynamicalSystem, branch::BranchResult,
                                 base_params::AbstractVector, linked_param_indices::Vector{Int};
                                 precision::Union{Nothing, Float64}=nothing,
                                 solver=Tsit5(), reltol::Float64=1e-8, abstol::Float64=1e-8,
+                                tmax::Union{Nothing, Float64}=nothing,
                                 min_crossing_time::Float64=1e-6,
                                 trim_diagnostics::Union{Nothing, Base.RefValue}=nothing)
     N = branch.period
@@ -332,7 +327,7 @@ function _trim_branch_to_period(sys::DynamicalSystem, branch::BranchResult,
         state = _branch_point_state(pt)
         sys isa ContinuousODE ?
             _orbit_minimal_period(sys, state, p, N; precision=tol, solver=solver,
-                                  reltol=reltol, abstol=abstol, min_crossing_time=min_crossing_time) :
+                                  reltol=reltol, abstol=abstol, tmax=tmax, min_crossing_time=min_crossing_time) :
             _orbit_minimal_period(sys, state, p, N; precision=tol)
     end
 
@@ -879,19 +874,11 @@ function auto_refine_branch(sys::ContinuousODE, original::BranchResult, base_con
             ode_jacobian_method=current_config.ode_jacobian_method,
             min_crossing_time=min_crossing_time
         )
-        current_config = ContinuationConfig(
-            p_min=current_config.p_min,
-            p_max=current_config.p_max,
+        current_config = ContinuationConfig(current_config;
             ds=abs(current_config.ds) / refine_factor,
             dsmax=max(abs(current_config.ds) / refine_factor, current_config.dsmax / refine_factor),
             dsmin=min(current_config.dsmin, abs(current_config.ds) / refine_factor^3),
-            max_steps=max(current_config.max_steps, ceil(Int, current_config.max_steps * refine_factor)),
-            newton_tol=current_config.newton_tol,
-            newton_max_iter=current_config.newton_max_iter,
-            detect_bifurcation=current_config.detect_bifurcation,
-            param_index=current_config.param_index,
-            linked_param_indices=copy(current_config.linked_param_indices),
-            ode_jacobian_method=current_config.ode_jacobian_method
+            max_steps=max(current_config.max_steps, ceil(Int, current_config.max_steps * refine_factor))
         )
     end
 
@@ -977,22 +964,11 @@ function auto_refine_branch(sys::DiscreteMap, original::BranchResult, base_confi
             ode_jacobian_method=current_config.ode_jacobian_method,
             min_crossing_time=min_crossing_time
         )
-        current_config = ContinuationConfig(
-            p_min=current_config.p_min,
-            p_max=current_config.p_max,
+        current_config = ContinuationConfig(current_config;
             ds=abs(current_config.ds) / refine_factor,
             dsmax=max(abs(current_config.ds) / refine_factor, current_config.dsmax / refine_factor),
             dsmin=min(current_config.dsmin, abs(current_config.ds) / refine_factor^3),
-            max_steps=max(current_config.max_steps, ceil(Int, current_config.max_steps * refine_factor)),
-            newton_tol=current_config.newton_tol,
-            newton_max_iter=current_config.newton_max_iter,
-            detect_bifurcation=current_config.detect_bifurcation,
-            param_index=current_config.param_index,
-            linked_param_indices=copy(current_config.linked_param_indices),
-            a=current_config.a,
-            detect_fold=current_config.detect_fold,
-            save_sol_every_step=current_config.save_sol_every_step,
-            ode_jacobian_method=current_config.ode_jacobian_method
+            max_steps=max(current_config.max_steps, ceil(Int, current_config.max_steps * refine_factor))
         )
     end
 

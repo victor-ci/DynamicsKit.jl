@@ -775,9 +775,8 @@ function _run_adaptive_from_coarse(sys::DynamicalSystem,
         _resolve_initial_state(sys, initial_point)
 
     multistability_enabled = _map_multistability_enabled(coarse_config)
-    dim = sys isa DiscreteMap ? sys.dim : length(sys.section.projection)
     extra_seed_vectors = multistability_enabled ?
-        _map_extra_seed_vectors(coarse_config, dim) : Vector{Vector{Float64}}()
+        _map_extra_seed_vectors(coarse_config, sys.dim) : Vector{Vector{Float64}}()
     multistability_seeds = if sys isa DiscreteMap
         multistability_enabled ?
             [x0, (SVector{sys.dim, Float64}(seed) for seed in extra_seed_vectors)...] :

@@ -389,6 +389,15 @@ end
         @test all((0.0 .<= periodic_status["closureConfidence"]) .& (periodic_status["closureConfidence"] .<= 1.0))
         @test periodic_status["minClosureError"] == 0.0
 
+        # Slow convergence leaves a closure error between zero and the tolerance.
+        slow_map = DiscreteMap((x, p) -> SVector(p[1] + p[2] * x[1]), 1, [:a, :b], "Slowly converging map")
+        _, slow_diag = DynamicsKit._bifurcation_map(slow_map, BifurcationMapConfig(
+            a_min=0.1, a_max=0.2, a_steps=1, b_min=0.5, b_max=0.6, b_steps=1,
+            max_period=4, precision=1e-3, iterations=16, base_params=[0.1, 0.5]); initial_point=[1.0])
+        slow_status = slow_diag["status"]
+        @test all(0 .< slow_status["closureConfidence"] .< 1)
+        @test slow_status["closureConfidence"] ≈ 1 .- slow_status["closureErrors"] ./ 1e-3
+
         exploding_map = DiscreteMap(
             (x, p) -> SVector(10.0 * x[1] + 10.0 + p[1] + p[2]),
             1, [:a, :b], "Diagnostic diverging map"

@@ -41,7 +41,7 @@ Parameter interval in which `continuation_atlas` expects an orbit of one period.
 - `sample_indices`: positions in `AtlasResult.recon_samples`.
 - `priority_score`: windows with a higher score are searched first.
 - `status`: `:recovered` (branches cover at least `coverage_threshold` of the window), `:partial`, `:failed` (no
-  coverage) or `:unattempted` (a budget ended the run before).
+  coverage) or `:unattempted` (not searched, because a budget was spent or `max_total_windows` was reached).
 - `diagnostics`: search attempts and coverage.
 """
 struct AtlasWindow
@@ -85,9 +85,11 @@ Part of an `AtlasWindow` for which `continuation_atlas` found no sufficient bran
 # Fields
 - `id`, `period`, `param_min`, `param_max`: name, period and interval.
 - `confidence`: `mean_confidence` of the window in which the gap lies.
-- `reason`: `:insufficient_coverage` (branches found, but not for this part), `:continuation_failed` (no branch
-  found), `:no_seed` (no sample to start from), `:low_confidence` (a finer sweep did not show the period) or
-  `:budget_exhausted`.
+- `reason`: `:insufficient_coverage` (branches found, but not for this part), `:skeleton_failed` (no periodic orbit
+  found), `:continuation_failed` (no branch found from it), `:period_trimmed` (only orbits of a smaller period),
+  `:no_seed` (no sample to start from), `:low_confidence` (a finer sweep did not show the period) or
+  `:budget_exhausted` (not searched further, because a budget was spent or `max_total_windows` was reached). If the
+  attempts of one search failed at different steps, the reason is that of the attempt that progressed furthest.
 - `depth`: number of refinements that led to this gap.
 - `retryable`: whether the run could still refine the gap.
 - `diagnostics`: window and search attempts.
@@ -113,8 +115,9 @@ Result of `continuation_atlas`.
 without a sufficient branch. `coverage_summary` counts the windows by outcome. `diagnostics["reproducible"]` is
 `false` if the time budget cut the search.
 
-Windows beyond `max_total_windows` are dropped without a gap. If the calibration of the closure tolerance was refused,
-no window is searched; see `diagnostics["reconCalibration"]`.
+Windows beyond `max_total_windows` are kept as `:unattempted`, each with a gap.
+`diagnostics["workBudgetExceeded"]` is then `true`, as it is when `max_recovery_attempts` is spent. If the calibration
+of the closure tolerance was refused, no window is searched; see `diagnostics["reconCalibration"]`.
 """
 struct AtlasResult
     brute_force::BruteForceResult
@@ -259,7 +262,11 @@ function _atlas_budget_refusal!(config::AtlasConfig, budget::_AtlasBudget)
     return nothing
 end
 
-function _atlas_take_attempt!(config::AtlasConfig, budget::_AtlasBudget)
+function _atlas_take_attempt!(config::AtlasConfig, budget::_AtlasBudget, window_index::Int)
+    if window_index > config.max_total_windows
+        budget.work_refused = true
+        return :window_limit
+    end
     refusal = _atlas_budget_refusal!(config, budget)
     isnothing(refusal) && (budget.attempts += 1)
     return refusal

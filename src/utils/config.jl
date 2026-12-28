@@ -639,7 +639,8 @@ end
 
 Settings of `continuation_atlas`, which finds the periodic windows of an interval and continues their branches.
 
-A run stopped by `time_budget_s` or `max_recovery_attempts` is incomplete and cannot support a certificate.
+A run stopped by `time_budget_s`, `max_recovery_attempts` or `max_total_windows` is incomplete and cannot support a
+certificate.
 
 # Fields
 - `max_period`, `periods`: periods to search; an empty `periods` takes `1:max_period`.
@@ -663,7 +664,7 @@ A run stopped by `time_budget_s` or `max_recovery_attempts` is incomplete and ca
 - `skeleton_retry_budget`, `continuation_retry_budget`: sweep samples tried per window, and continuation attempts
   per seed, each with half the previous step.
 - `max_refinement_depth`: depth to which gaps between branches are searched again.
-- `max_total_windows`: largest number of windows.
+- `max_total_windows`: largest number of windows that are searched, for the atlas and for each refined gap.
 - `max_total_branches`: largest number of branches from one window search. Branch switching stops when the atlas
   has this many.
 - `coverage_threshold`: fraction of a window that its branches must cover for the status `:recovered`.

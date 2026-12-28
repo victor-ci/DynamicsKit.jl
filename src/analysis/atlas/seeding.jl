@@ -178,13 +178,11 @@ function _atlas_continuation_retry_configs(cont_config::ContinuationConfig,
                                            retry_budget::Int)
     budget = max(retry_budget, 1)
     span = _atlas_interval_span(param_min, param_max)
-    # The whole requested range is traced, so that the branch includes the unstable parts of the orbit outside the
-    # window.
-    local_p_min = cont_config.p_min
-    local_p_max = cont_config.p_max
     configs = ContinuationConfig[]
 
-    global_span = max(local_p_max - local_p_min, abs(cont_config.ds))
+    # The whole requested range is traced, so that the branch includes the unstable parts of the orbit outside the
+    # window.
+    global_span = max(cont_config.p_max - cont_config.p_min, abs(cont_config.ds))
     for retry_idx in 1:budget
         scale = 2.0 ^ (retry_idx - 1)
         # Halved on every retry and adapted to a narrow window, but at least 10 dsmin to avoid very many steps.
@@ -195,21 +193,12 @@ function _atlas_continuation_retry_configs(cont_config::ContinuationConfig,
         # 30 times the steps needed to cross the whole range, but at least 50 and at most the configured number.
         steps_to_cross = ceil(Int, 30 * global_span / dsmax_mag)
         local_max_steps = clamp(steps_to_cross, 50, cont_config.max_steps)
-        # Not raised together with `ds`: a larger dsmin loses unstable parts of high-period branches.
-        local_dsmin = cont_config.dsmin
-        push!(configs, ContinuationConfig(
-            p_min=local_p_min,
-            p_max=local_p_max,
+        # `dsmin` stays as configured: a larger value loses unstable parts of high-period branches.
+        push!(configs, ContinuationConfig(cont_config;
             ds=sign(cont_config.ds) == 0 ? ds_mag : sign(cont_config.ds) * ds_mag,
             dsmax=dsmax_mag,
-            dsmin=local_dsmin,
             max_steps=local_max_steps,
-            newton_tol=cont_config.newton_tol,
-            newton_max_iter=max(cont_config.newton_max_iter, 25 + 5 * (retry_idx - 1)),
-            detect_bifurcation=cont_config.detect_bifurcation,
-            param_index=cont_config.param_index,
-            linked_param_indices=copy(cont_config.linked_param_indices),
-            ode_jacobian_method=cont_config.ode_jacobian_method
+            newton_max_iter=max(cont_config.newton_max_iter, 25 + 5 * (retry_idx - 1))
         ))
     end
 

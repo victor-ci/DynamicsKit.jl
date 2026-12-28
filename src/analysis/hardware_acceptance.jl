@@ -47,7 +47,7 @@ Result of `hardware_acceptance_test`.
   - `:rejected`: the certificate is `:fragile`, a score is below its limit, or a mismatch cannot be explained by the
     margin.
   - `:inconclusive`: the certificate has another verdict that is not accepted, or a margin is missing.
-  - `:refused`: the parameter axes could not be calibrated.
+  - `:refused`: the axes could not be calibrated, or the certificate parameters differ from those of the route.
 - `alignment`: `ModeSequenceAlignment` used; `nothing` if refused.
 - `certificate_kind`: `:band` for `RobustChaosCertificate` or `:region_result` for `RobustChaosRegionResult`.
 - `certificate_verdict`, `accepted_certificate_verdicts`: verdict of the certificate and those that are accepted.
@@ -376,10 +376,11 @@ end
 
 function _acceptance_refused(certificate::_HARDWARE_CERTIFICATE,
                              config::HardwareAcceptanceConfig,
-                             reason::AbstractString)
+                             reason::AbstractString;
+                             layer::AbstractString="axis_calibration")
     ctx = _acceptance_certificate_context(certificate, config)
     items = Dict{String, Any}[
-        Dict("layer" => "axis_calibration", "verdict" => "refused", "reason" => String(reason)),
+        Dict("layer" => String(layer), "verdict" => "refused", "reason" => String(reason)),
         Dict("layer" => "overall", "verdict" => "refused"),
     ]
     return HardwareAcceptanceResult(
@@ -406,8 +407,11 @@ a robust-chaos certificate.
 
 Every measured point must show the computed mode and lie in the certified range. A point that does not can still be
 accepted if a parameter shift smaller than its distance to the nearest regime boundary explains the difference.
-The range is not checked if a region certificate has other parameters than the route. The second method first aligns
-the two sequences, with the axis calibration selected in `config`. The system is not simulated.
+If the parameters of a region certificate differ from those of the route, the verdict is `:refused`. The system
+names and the parameter of a one-parameter certificate are not checked against the route.
+
+The second method first aligns the two sequences, with the axis calibration selected in `config`. The system is not
+simulated.
 
 # Keyword arguments
 Selected keywords:
@@ -423,6 +427,12 @@ function hardware_acceptance_test(alignment::ModeSequenceAlignment,
                                   tolerance::Union{Nothing, ToleranceMapResult}=nothing,
                                   config::HardwareAcceptanceConfig=HardwareAcceptanceConfig())
     ctx = _acceptance_certificate_context(certificate, config)
+    route = alignment.predicted
+    if ctx.kind == :region_result && isnothing(_acceptance_point(route, ctx.param_names, 0.0))
+        return _acceptance_refused(certificate, config,
+            "the certificate parameters ($(join(ctx.param_names, ", "))) differ from the route parameters " *
+            "($(route.sequence.parameter_name), $(route.fixed_parameter_name))."; layer="certificate")
+    end
     mismatches = _acceptance_mismatches(alignment, ctx, boundary, tolerance, config)
     verdict = _acceptance_verdict(alignment, ctx, mismatches, config)
     return HardwareAcceptanceResult(
