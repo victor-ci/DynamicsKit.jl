@@ -1,19 +1,15 @@
-# Conservative robust-chaos region certificate.
-# Orchestrates lyapunov_diagram, continuation_atlas, and basins_of_attraction without
-# duplicating their analysis kernels.
-
 _rc_log!(log, msg) = isnothing(log) ? nothing : log(String(msg))
 
 """
     RobustChaosEvidence
 
-Complete evidence bundle produced by `robust_chaos_evidence`. The certificate
-summarizes the verdict while the remaining fields retain the exact analysis
-results that support each layer for audit, plotting, and reproducibility.
+Result of `robust_chaos_evidence`: the certificate and the results it is based on.
 
-`basin_classifications` records the final certificate classification for every
-basin seed (`:chaotic`, `:periodic`, `:non_chaotic`, or `:unresolved`) and has
-the same shape as `basins.periodicity`.
+# Fields
+- `certificate`: `RobustChaosCertificate` with the verdict.
+- `lyapunov`, `atlas`, `basins`: results of the three layers.
+- `basin_classifications`: `:chaotic`, `:periodic`, `:non_chaotic` or `:unresolved` for every initial condition of
+  `basins.periodicity`.
 """
 struct RobustChaosEvidence
     certificate::RobustChaosCertificate
@@ -23,14 +19,6 @@ struct RobustChaosEvidence
     basin_classifications::Matrix{Symbol}
 end
 
-"""
-    _rc_validate_lyapunov_reuse(lya_result, sys, config)
-
-Throw `ArgumentError` if `lya_result` is not a coherent, compatible pre-computed
-Lyapunov-diagram result for the given system and `RobustChaosConfig`. Checks system
-name, vector-length coherence, exact parameter interval (within floating-point
-representation tolerance), sample count, and neutral tolerance.
-"""
 function _rc_validate_lyapunov_reuse(
     lya_result::LyapunovDiagramResult,
     sys::Union{DiscreteMap, ContinuousODE},
@@ -77,15 +65,6 @@ function _rc_validate_lyapunov_reuse(
     return nothing
 end
 
-"""
-    _rc_validate_atlas_reuse(atlas_result, sys, config)
-
-Throw `ArgumentError` if `atlas_result` is not a coherent, compatible pre-computed
-atlas result for the given system and `RobustChaosConfig`. Checks system name, that
-the brute-force parameter interval exactly matches the certificate interval (within
-floating-point representation tolerance), and that every configured search period is
-present in the result's diagnostic metadata.
-"""
 function _rc_validate_atlas_reuse(
     atlas_result::AtlasResult,
     sys::Union{DiscreteMap, ContinuousODE},
@@ -136,10 +115,8 @@ function _rc_validate_atlas_reuse(
     return nothing
 end
 
-# Build a properly-sized base parameter vector from the atlas brute_force config.
-# Required for stability recomputation when branch points lack a stored :stable field.
 function _rc_atlas_base_params(atlas_config::AtlasConfig)
-    bf = atlas_config.brute_force  # non-nothing guaranteed by RobustChaosConfig assertion
+    bf = atlas_config.brute_force
     required = max(bf.param_index, maximum(bf.linked_param_indices; init=0))
     params = isempty(bf.fixed_params) ? zeros(Float64, required) : copy(bf.fixed_params)
     if length(params) < required
@@ -150,10 +127,6 @@ function _rc_atlas_base_params(atlas_config::AtlasConfig)
     return params
 end
 
-# Classify one basin grid seed via the largest-Lyapunov estimator.
-# Returns :chaotic, :non_chaotic, or :unresolved.
-# Uses the Lyapunov config's transient/iterations/perturbation/divergence_cutoff so
-# the estimator settings are consistent with the certificate's Lyapunov layer.
 function _rc_classify_basin_seed(
     sys::DiscreteMap,
     ic::AbstractVector,
@@ -231,11 +204,7 @@ function _rc_contiguous_stable_spans(samples, max_gap::Float64)
     return spans
 end
 
-# Scan atlas branch records for stable-orbit evidence and coalesce each contiguous
-# stable run into its own StableWindowEvidence record.
-# Uses the stored :stable field when present on a branch point (requires detect_bifurcation > 0
-# in the continuation config, which is the default). When absent, recomputes stability via
-# _map_stability with the atlas base params.
+# `continuation_branch` sets `stable`; it is computed here only for points without it.
 function _rc_stable_window_evidence(
     atlas_result::AtlasResult,
     sys::DynamicalSystem,
@@ -293,28 +262,14 @@ function _rc_stable_window_evidence(
     return evidence, unresolved_stability_count
 end
 
-"""
-    _rc_lyapunov_verdict(n_total, n_resolved, n_positive, min_positive_frac, min_resolved_frac) -> Symbol
-
-Compute the Lyapunov-layer verdict (:pass, :fail, or :inconclusive).
-
-- `n_positive / n_resolved` is the positive fraction (fraction of resolved that are chaotic).
-- If resolved coverage `n_resolved / n_total < min_resolved_frac`, the verdict is inconclusive
-  unless failure is already provable: if even the best case (all unresolved turn positive) still
-  yields a positive fraction below `min_positive_frac`, it is `:fail`.
-- Once resolved coverage is sufficient, the verdict is `:fail` if the positive fraction is below
-  `min_positive_frac`, otherwise `:pass`.
-"""
 function _rc_lyapunov_verdict(
     n_total::Int, n_resolved::Int, n_positive::Int,
     min_positive_frac::Float64, min_resolved_frac::Float64,
 )::Symbol
-    n_total == 0 && return :inconclusive  # no samples: cannot certify or refute
+    n_total == 0 && return :inconclusive
     resolved_frac = n_resolved / n_total
     if resolved_frac < min_resolved_frac
-        # Resolved coverage is insufficient. Check whether failure is already provable:
-        # best case has all unresolved samples become positive, so maximum achievable
-        # positive fraction over all samples is (n_positive + n_unresolved) / n_total.
+        # The layer still fails if the threshold is missed even with all unresolved samples counted as positive.
         best_case = (n_positive + (n_total - n_resolved)) / n_total
         return best_case < min_positive_frac ? :fail : :inconclusive
     end
@@ -322,11 +277,6 @@ function _rc_lyapunov_verdict(
     return n_positive / n_resolved < min_positive_frac ? :fail : :pass
 end
 
-"""
-    _rc_basin_verdict(n_total, n_resolved, n_chaotic, min_chaotic_frac, min_resolved_frac) -> Symbol
-
-Basin-layer verdict with symmetric semantics to `_rc_lyapunov_verdict`.
-"""
 function _rc_basin_verdict(
     n_total::Int, n_resolved::Int, n_chaotic::Int,
     min_chaotic_frac::Float64, min_resolved_frac::Float64,
@@ -337,53 +287,8 @@ end
 """
     robust_chaos_evidence(sys, config; kwargs...) -> RobustChaosEvidence
 
-Compute a conservative robust-chaos certificate by orchestrating three analysis layers:
-
-1. **Lyapunov sweep** (`lyapunov_diagram`): verifies that the swept parameter interval yields
-   predominantly positive Lyapunov exponents with sufficient resolved sample coverage.
-2. **Continuation-atlas search** (`continuation_atlas`): checks that no stable low-period
-   orbits exist within the searched region, that the atlas search was not cut short by its
-   wall-clock or recovery-attempt budget, and that all candidate windows were adequately covered.
-3. **Basin of attraction** (`basins_of_attraction` + per-seed Lyapunov re-estimation): verifies
-   that basin-of-attraction grid seeds are predominantly chaotic. Seeds with detected periodicity
-   (`BasinsResult.periodicity > 0`) are classified as periodic without re-estimation; seeds with
-   no detected period (`periodicity == 0`) or a diverged orbit (`-1`) are evaluated by the Lyapunov
-   estimator, which reports the diverged ones as unresolved.
-
-**Conservative semantics**: a `:certified` verdict means all three layers passed their configured
-thresholds with sufficient resolved coverage within the configured sampling and search. It does
-**not** mathematically prove the absence of stable periodic orbits or chaotic behaviour outside the
-configured search periods, grid resolution, or parameter range.
-
-# Arguments
-- `sys`: `DiscreteMap` or `ContinuousODE`
-- `config`: `RobustChaosConfig` (three nested layer configs plus threshold fractions)
-- `initial_point`: Optional starting point for Lyapunov and atlas orbit seeding
-- `solver`, `reltol`, `abstol`, `min_crossing_time`: ODE integration parameters (`ContinuousODE` only)
-- `log`: Optional callback `f(msg::String)` receiving progress messages
-- `cache_key`, `cache_file`, `cache_enabled`: Atlas result cache settings
-
-## Pre-computed layer results (optional, for source-result reuse)
-
-- `lyapunov_result`: Pre-computed `LyapunovDiagramResult`. When supplied and valid, layer 1
-  skips `lyapunov_diagram` entirely and uses this result directly as bounded evidence.
-  Valid means: same system name; vector-length coherence; exact parameter interval
-  (`param_steps + 1` samples, endpoints within floating-point representation tolerance);
-  matching `neutral_tolerance`. The result's own coverage drives the layer verdict; the
-  certificate makes no assumption about which Lyapunov settings produced it beyond what is
-  recorded in the result.
-- `atlas_result`: Pre-computed `AtlasResult`. When supplied and valid, layer 2 skips
-  `continuation_atlas` and uses this result's branch records, diagnostics, and coverage
-  as bounded evidence. Valid means: same system name; brute-force parameter interval exactly
-  matches `[config.lyapunov.param_min, config.lyapunov.param_max]` (exact endpoints, no
-  subset coverage); diagnostics include all configured search periods. **Bounded
-  responsibility**: zoomed subinterval certificates rerun the atlas because subset coverage
-  accounting is not yet implemented. The source atlas may have used different effort settings
-  (step sizes, time budget, seed counts); these differences are reflected in the reused
-  result's own diagnostics and coverage summary, which drive the atlas-layer verdict.
-# Returns
-`RobustChaosEvidence` containing the summary certificate and the exact Lyapunov,
-atlas, basin-periodicity, and per-seed basin-classification evidence.
+Run the analysis of `robust_chaos_certificate`, with the same keyword arguments, and also return the results of
+its three layers.
 """
 function robust_chaos_evidence(
     sys::Union{DiscreteMap, ContinuousODE},
@@ -452,8 +357,7 @@ function _robust_chaos_analysis(
         end
     end
 
-    # One exponent method for the whole certificate: the basin seeds use the one the diagram
-    # ran, including a supplied diagram's, so the certificate never mixes estimators.
+    # The initial conditions of the basin layer use the exponent method of the diagram, also of a supplied one.
     lyapunov_method = lya_result.lyapunov_method
     resolved_indices = findall(eachindex(lya_result.exponents)) do idx
         lya_result.estimation_statuses[idx] == :ok && isfinite(lya_result.exponents[idx])
@@ -507,7 +411,6 @@ function _robust_chaos_analysis(
         end
     end
 
-    # Either budget leaves the search incomplete; the work budget is the reproducible one.
     atlas_time_budget_hit = _as_bool(get(_atlas_result.diagnostics, "timeBudgetExceeded", false))
     atlas_work_budget_hit = _as_bool(get(_atlas_result.diagnostics, "workBudgetExceeded", false))
     budget_exceeded       = atlas_time_budget_hit || atlas_work_budget_hit
@@ -530,7 +433,6 @@ function _robust_chaos_analysis(
         config.lyapunov.param_max,
     )
 
-    # Coverage/effort: how much of the window search space was covered, penalised by budget exhaustion.
     atlas_coverage_effort = if n_atlas_windows == 0
         atlas_search_complete && n_atlas_gaps == 0 ? 1.0 : 0.0
     else
@@ -620,7 +522,6 @@ function _robust_chaos_analysis(
         elseif cls in (:periodic, :non_chaotic)
             n_basin_resolved += 1
         end
-        # :unresolved seeds are not counted as resolved
     end
 
     basin_resolved_frac = n_basin_total > 0 ? n_basin_resolved / n_basin_total : 0.0
@@ -652,8 +553,6 @@ function _robust_chaos_analysis(
         :inconclusive
     end
 
-    # Robustness score: conservative minimum of three layer scores.
-    # Stable atlas evidence drives the atlas score to zero regardless of coverage effort.
     lya_score    = lya_positive_frac * lya_resolved_frac
     atlas_score  = isempty(stable_evidence) ? atlas_coverage_effort : 0.0
     basin_score  = basin_chaotic_frac * basin_resolved_frac
@@ -717,9 +616,29 @@ end
 """
     robust_chaos_certificate(sys, config; kwargs...) -> RobustChaosCertificate
 
-Compute the conservative certificate summary without retaining the supporting
-analysis results. Use `robust_chaos_evidence` when the exact evidence layers are
-needed for audit, visualization, or persistence.
+Examine whether chaos persists over a parameter interval without periodic windows.
+
+Three layers of evidence are combined. A Lyapunov diagram must have positive exponents. A continuation atlas must
+find no stable orbit of the searched periods. At one parameter value, a grid of initial conditions must lead to
+chaos; those without a detected period are decided by their Lyapunov exponent. The verdict is `:certified` when
+all layers pass, `:fragile` when one fails and `:inconclusive` otherwise. It is limited to the sampled parameter
+values and initial conditions and the searched periods, and does not prove that stable orbits are absent.
+
+# Keyword arguments
+Selected keywords:
+- `lyapunov_result`, `atlas_result`: earlier results, used in place of the first and second layer. An
+  `ArgumentError` is thrown unless the system, the parameter and its range match `config`, for a Lyapunov result
+  also the sample count and neutral tolerance. An atlas must have searched all of `config.atlas.periods`; if that is
+  empty the periods are not checked, so compare `atlas_searched_periods`. Fixed parameters and other settings are not
+  checked.
+- `min_crossing_time`: used by the atlas and for the exponents of the initial conditions. The Lyapunov diagram and
+  the basin grid take the value in their own settings.
+- `cache_key`, `cache_file`, `cache_enabled`: see `continuation_atlas`.
+
+# References
+- V. C. Iheanacho, S. Tjukovs, D. Cirjulina, R. Babajans, S. Migla, D. Pikulins, "DynamicsKit.jl: A
+  Continuation-Based Framework for Bifurcation Analysis and Operational Robustness Assessment of Chaotic
+  Circuits", Preprints.org (2026), https://doi.org/10.20944/preprints202611.0713.v1
 """
 function robust_chaos_certificate(
     sys::Union{DiscreteMap, ContinuousODE},
@@ -729,7 +648,7 @@ function robust_chaos_certificate(
     return _robust_chaos_analysis(sys, config, false; kwargs...)::RobustChaosCertificate
 end
 
-# ─── Two-parameter region certificate ─────────────────────────────────────────
+# --- Two-parameter region certificate ---
 
 @inline _rc_region_cell_area(cell::AdaptiveMapLeafCell) =
     max(0.0, cell.a1 - cell.a0) * max(0.0, cell.b1 - cell.b0)
@@ -1207,7 +1126,6 @@ function _rc_region_layer_verdicts(
             reltol=reltol,
             abstol=abstol,
             min_crossing_time=min_crossing_time,
-            # Basin seeds use the exponent method the region's Lyapunov field ran.
             lyapunov_method=lyapunov_result.lyapunov_method,
         )
         basin_total += counts.n_total
@@ -1315,13 +1233,7 @@ function _rc_region_layer_verdicts(
     )
 end
 
-"""
-    _rc_region_config_with_min_crossing_time(config, min_crossing_time) -> RobustChaosRegionConfig
-
-`atlas.continuation` is deliberately not touched: `ContinuationConfig` has no
-crossing-time field, and the atlas continuation receives the value through the
-`continuation_atlas(...; min_crossing_time)` keyword instead.
-"""
+# `atlas.continuation` has no crossing time; the continuation gets it as a keyword of `continuation_atlas`.
 function _rc_region_config_with_min_crossing_time(
     config::RobustChaosRegionConfig,
     min_crossing_time::Float64,
@@ -1336,10 +1248,15 @@ end
 """
     robust_chaos_region_certificate(sys, config; kwargs...) -> RobustChaosRegionResult
 
-Certify robust-chaos regions in a two-parameter operating plane. The analysis is
-conservative: candidate regions come from adaptive map cells, unresolved
-refinement or failed evidence layers block certification, and every verdict is
-bounded to the recorded finite grid, slice, basin, and continuation budgets.
+Find the regions of a two-parameter map in which chaos persists without periodic windows.
+
+Connected cells of an adaptive bifurcation map form the candidate regions. Each one is examined with the three
+layers of `robust_chaos_certificate`: a Lyapunov field over its cells, continuation atlases along lines through
+it, and grids of initial conditions at a few of its points. The verdicts are read in the same way and are limited
+to these samples.
+
+A refinement stopped by its cell budget does not change a verdict. Check `adaptive_budget_exhausted` and
+`adaptive_uninspected_cell_count` of the result, because regions can then be missing or have coarse outlines.
 """
 function robust_chaos_region_certificate(
     sys::Union{DiscreteMap, ContinuousODE},

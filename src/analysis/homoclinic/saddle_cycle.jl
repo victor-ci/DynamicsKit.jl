@@ -1,24 +1,7 @@
-# Homoclinic connections to a saddle periodic orbit.
-#
-# The target is a hyperbolic ("saddle") cycle rather than an equilibrium. The
-# linear stable/unstable manifolds of the cycle are spanned by the Floquet
-# eigenvectors of the monodromy matrix, with one trivial multiplier `+1` along
-# the flow. The truncated connecting orbit leaves the cycle along the unstable
-# Floquet subspace and returns along the stable one; its endpoints are pinned to
-# those subspaces at a reference cross-section (phase-aware endpoint projection).
-#
-# This module owns the monodromy/Floquet numerics, strict geometry validation,
-# the phase-aware projection correctors, and the cycle-connection BVP where
-# source and target cycle phases are solved automatically.
+# Connections to saddle cycles: monodromy matrices, projection conditions on the Floquet subspaces, correctors, and
+# the search for a seed between two cycles.
 
-"""
-    _cycle_monodromy(field, cycle_states, Tc, p) -> Matrix
-
-Monodromy matrix of a periodic orbit sampled uniformly on `[0, Tc]`. The
-fundamental solution of the variational equation `Φ̇ = A(t) Φ`, `Φ(0) = I`, is
-transported with the same implicit-trapezoidal rule used by the orbit corrector,
-so the returned multipliers are consistent with the collocation discretization.
-"""
+# Same trapezoidal rule as the orbit corrector, so that the multipliers belong to the discretised cycle.
 function _cycle_monodromy(field, cycle_states::AbstractMatrix, Tc::Real, p::AbstractVector)
     n = size(cycle_states, 1)
     L = size(cycle_states, 2)
@@ -42,16 +25,7 @@ struct _FloquetSplit
     Wu_left::Matrix{Float64}   # forces end endpoint into the stable subspace
 end
 
-"""
-    _floquet_split(M; tol) -> _FloquetSplit
-
-Classify Floquet multipliers and build the real left-projector bases that pin
-the connecting-orbit endpoints to the unstable (start) and stable (end)
-subspaces of the cycle. Every unit-circle multiplier is excluded from both
-manifolds and annihilated by both projectors. Geometry validation separately
-requires exactly one such multiplier and verifies that it is the trivial
-flow multiplier near `+1`.
-"""
+# Multipliers on the unit circle belong to neither subspace; both projectors annihilate their directions.
 function _floquet_split(M::AbstractMatrix; tol::Float64=1e-6)
     Mf = Matrix{Float64}(M)
     E = eigen(Mf)
@@ -74,8 +48,7 @@ function _floquet_split(M::AbstractMatrix; tol::Float64=1e-6)
     return _FloquetSplit(vals, ns, nu, nc, Ws_left, Wu_left)
 end
 
-# Real orthonormal basis spanning the (possibly complex-conjugate) left
-# eigenvectors selected by `idx`.
+# Real orthonormal basis of the left eigenvectors `idx`, which may be complex pairs.
 function _real_left_basis(Winv::AbstractMatrix, idx::Vector{Int})
     isempty(idx) && return Matrix{Float64}(undef, size(Winv, 2), 0)
     cols = Vector{Vector{Float64}}()
@@ -116,24 +89,10 @@ function _floquet_right_unstable_basis(M::AbstractMatrix; tol::Float64=1e-4)
     return _real_right_basis(E.vectors, idx)
 end
 
-"""
-    _validate_saddle_cycle_geometry(split, n)
-
-Reject impossible cycle-homoclinic geometries: the cycle must be a genuine
-saddle (at least one unstable and one stable non-trivial Floquet multiplier) and
-must carry exactly one trivial multiplier along the flow.
-
-A trivial multiplier is one that is real and close to +1 (not merely close to
-the unit circle). Additional unit-circle multipliers — including −1 (period
-doubling) and complex unit-circle roots (Neimark-Sacker) — indicate a
-non-generic or non-hyperbolic cycle and are rejected.
-"""
 function _validate_saddle_cycle_geometry(split::_FloquetSplit, n::Int; tol_trivial::Float64=1e-6)
-    # Count multipliers that are genuinely trivial (real ≈ +1).
     trivial_count = count(
         μ -> abs(real(μ) - 1) <= tol_trivial && abs(imag(μ)) <= tol_trivial,
         split.multipliers)
-    # Count unit-circle multipliers that are NOT trivial (+1): e.g. −1 or e^{iθ}.
     nontrivial_unit_count = count(
         μ -> abs(abs(μ) - 1) <= tol_trivial && !(abs(real(μ) - 1) <= tol_trivial && abs(imag(μ)) <= tol_trivial),
         split.multipliers)
@@ -182,6 +141,7 @@ struct _CycleProblem
     split::_FloquetSplit
 end
 
+# Two equations more than unknowns, because both endpoint distances are prescribed at one fixed cycle point.
 function _cycle_residual(z::AbstractVector, prob::_CycleProblem)
     T = eltype(z)
     n = prob.n
@@ -219,13 +179,6 @@ function _cycle_residual(z::AbstractVector, prob::_CycleProblem)
     return res
 end
 
-"""
-    _correct_cycle_homoclinic(prob, z0; tol, maxiter, use_fallback, fallback_max_iter)
-
-Least-squares Gauss-Newton (with Levenberg-Marquardt fallback) correction of the
-truncated cycle-homoclinic projection problem with the cycle phase pinned to the
-reference cross-section `x0`.
-"""
 function _correct_cycle_homoclinic(prob::_CycleProblem, z0::AbstractVector;
                                    tol::Float64=1e-9, maxiter::Int=80,
                                    use_fallback::Bool=true, fallback_max_iter::Int=150)
@@ -277,7 +230,7 @@ function _correct_cycle_homoclinic(prob::_CycleProblem, z0::AbstractVector;
     return _CorrectorResult(z, rn <= tol, rn, path, 0)
 end
 
-# --- cycle-to-cycle connections ----------------------------------------------
+# --- cycle-to-cycle connections ---
 
 struct _CycleConnectionProblem
     field::Function

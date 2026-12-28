@@ -250,8 +250,8 @@ test. By default the exact periodic orbit is therefore computed and its multipli
 stable. A longer second run is made only when they do not. See `confirmation` in
 `OperatingPointConfig` for the alternatives.
 
-`initial_point` is required for a `DiscreteMap`. A `ContinuousODE` starts from its own default state when
-it is omitted.
+`initial_point` can be left out for a `ContinuousODE`, which then starts from its default state. Equations that
+leave their domain give the status `:integration_failed`.
 """
 function classify_operating_point(sys::DynamicalSystem, params::AbstractVector,
                                   config::OperatingPointConfig=OperatingPointConfig();

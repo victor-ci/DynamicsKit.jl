@@ -1,7 +1,4 @@
-"""
-Value coercion + JSON-plain helpers shared across the library (analysis caches, result
-serialization) and external consumers.
-"""
+# Conversion of values to plain JSON types and back, used by the caches and the serialisation.
 
 _plain(value::Nothing) = nothing
 _plain(value::AbstractDict) = Dict{String, Any}(String(k) => _plain(v) for (k, v) in pairs(value))

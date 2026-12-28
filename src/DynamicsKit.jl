@@ -1,14 +1,11 @@
 """
     DynamicsKit
 
-A Julia library for bifurcation analysis of dynamical systems using both brute-force
-parameter sweeps and continuation methods (via BifurcationKit.jl).
-
-Supports discrete maps and continuous-time ODE systems with Poincaré sections.
+Bifurcation analysis of maps and ordinary differential equations by parameter sweeps and by continuation with
+BifurcationKit.jl. Flows are studied through their Poincaré map.
 """
 module DynamicsKit
 
-# Core dependencies
 using StaticArrays
 using LinearAlgebra
 using Statistics
@@ -30,7 +27,7 @@ using DiffEqGPU
 using CSV
 using SpecialFunctions: beta_inc_inv, erf, erfinv, gamma_inc_inv
 
-# Type system
+# Types and built-in systems
 include("systems/types.jl")
 include("systems/henon.jl")
 include("systems/vilnius.jl")
@@ -41,19 +38,19 @@ include("systems/colpitts.jl")
 include("systems/ikeda.jl")
 include("systems/rossler.jl")
 include("systems/memristive_diode_bridge.jl")
-include("systems/switching_map.jl")            # switching map generator (AffineModeSpec, SwitchingCircuitDescription)
+include("systems/switching_map.jl")
 
-# Utilities (before analysis, as analysis uses config)
+# Utilities (the analysis files use the config types)
 include("utils/config.jl")
 include("utils/io.jl")
-include("utils/coercion.jl")               # value coercion + JSON-plain helpers (analysis caches use these)
-include("utils/dynamicalsystems_interop.jl") # `to_dynamicalsystem`; methods in the DynamicalSystemsBase extension
+include("utils/coercion.jl")
+include("utils/dynamicalsystems_interop.jl")
 
 # Analysis
-include("analysis/parameter_mapping.jl")   # shared param-vector mapping (before sweeps)
-include("analysis/solvers.jl")             # public ODE solver selection
-include("analysis/compute_backend.jl")     # optional GPU backend selection (before the sweeps that accept it)
-include("analysis/variational.jl")         # flow variational right-hand side (before its users)
+include("analysis/parameter_mapping.jl")  # before the sweeps
+include("analysis/solvers.jl")
+include("analysis/compute_backend.jl")  # before the sweeps
+include("analysis/variational.jl")  # before the Lyapunov and continuation files
 include("analysis/brute_force.jl")
 include("analysis/lyapunov.jl")
 include("analysis/lyapunov_spectrum.jl")
@@ -65,34 +62,34 @@ include("analysis/homoclinic.jl")
 include("analysis/codim2.jl")
 include("analysis/skeleton.jl")
 include("analysis/normal_forms.jl")
-include("analysis/map_special_points.jl")      # map-aware fold/flip/NS emission
-include("analysis/codim2_special_points.jl")   # test-function pass for codim-2 organising points
-include("analysis/border_collision.jl")        # continuous-map border-collision classification
-include("analysis/border_scenario.jl")         # BCNF robust-chaos + scalar period-adding predictions
-include("analysis/filippov.jl")                # flow-side grazing and sliding diagnostics
+include("analysis/map_special_points.jl")
+include("analysis/codim2_special_points.jl")
+include("analysis/border_collision.jl")
+include("analysis/border_scenario.jl")
+include("analysis/filippov.jl")
 include("analysis/atlas.jl")
-include("analysis/contract_kernels.jl")     # publish analysis kernels (after defs)
-include("analysis/contract_accessors.jl")   # publish result/diagnostics accessors (after defs)
-include("analysis/branch_families.jl")      # conservative orbit-geometry family inference
-include("analysis/branch_reachability.jl")  # multistability-aware continuation (basin reachability)
-include("analysis/tolerance_fields.jl")     # parameter-robustness: regime-boundary margins + tolerance maps
-include("analysis/operating_point.jl")      # confirmed regime of one operating point
-include("analysis/component_tolerance.jl")  # Monte Carlo over circuit parts
-include("analysis/widest_tolerance.jl")     # widest acceptable tolerance grades
-include("analysis/component_drift.jl")      # circuits followed over temperature or ageing
-include("analysis/noise_regime.jl")         # regime and escape rate under noise
-include("analysis/cycle_noise.jl")          # clock jitter and current-reference noise
-include("analysis/circuit_noise.jl")        # noise in the circuit equations
-include("analysis/mode_assimilation.jl")    # experimental mode-sequence assimilation against operating-map slices
-include("analysis/robust_chaos.jl")         # robust-chaos certificate (after atlas + kernels/accessors)
-include("analysis/hardware_acceptance.jl")  # hardware route acceptance against certificate + margin evidence
-include("analysis/chaos_design.jl")         # inverse chaos-source design
-include("utils/result_serialization.jl")    # serialize library result types (atlas cache; after Atlas* types)
+include("analysis/contract_kernels.jl")  # after the functions it names
+include("analysis/contract_accessors.jl")  # after the functions it names
+include("analysis/branch_families.jl")
+include("analysis/branch_reachability.jl")
+include("analysis/tolerance_fields.jl")
+include("analysis/operating_point.jl")
+include("analysis/component_tolerance.jl")
+include("analysis/widest_tolerance.jl")
+include("analysis/component_drift.jl")
+include("analysis/noise_regime.jl")
+include("analysis/cycle_noise.jl")
+include("analysis/circuit_noise.jl")
+include("analysis/mode_assimilation.jl")
+include("analysis/robust_chaos.jl")  # after the atlas
+include("analysis/hardware_acceptance.jl")
+include("analysis/chaos_design.jl")
+include("utils/result_serialization.jl")  # after all result types
 
 # Visualization
 include("visualization/plots.jl")
 
-# Exports — types
+# Exports: types
 export DynamicalSystem, DiscreteMap, ContinuousODE, PoincareSection, SwitchingEvent
 export BifurcationResult, BranchResult, BruteForceResult, LyapunovDiagramResult, BasinsResult, LyapunovFieldResult, LyapunovSpectrumResult, BifurcationMapResult, PhasePortraitResult, PowerSpectrumResult, Codim2CurveResult, OrbitBranchResult, HomoclinicOrbitRecord, HomoclinicSpecialPoint, HomoclinicBranchResult, CycleConnectionSeedResult, MapNormalForm, Codim2NormalForm, MapSpecialPoint, Codim2SpecialPoint
 export StableWindowEvidence, RobustChaosCertificate, RobustChaosEvidence
@@ -104,45 +101,39 @@ export FilippovGuardDiagnostic, FilippovGrazingPoint, FilippovGrazingResult, Fil
 export AffineModeSpec, SwitchingCircuitDescription
 export AdaptiveMapSample, AdaptiveMapLeafCell, AdaptiveMapSegment, AdaptiveMapResult
 
-# Exports — system accessors
+# Exports: system accessors
 export state_dim, switching_events
 
-# Exports — built-in systems
+# Exports: built-in systems
 export henon_map, vilnius_oscillator, buck_converter, buck_voltage_mode, boost_converter
 export cuk_converter, sepic_converter
 export colpitts_simple_oscillator, colpitts_exponential_oscillator, colpitts_dynamic_beta_oscillator
 export ikeda_map, rossler_oscillator, memristive_diode_bridge
 
-# Exports — switching map generator
+# Exports: switching map generator
 export switching_map, buck_converter_description, boost_converter_description
 export cuk_converter_description, sepic_converter_description
 
-# Exports — parameter mapping
+# Exports: parameter mapping
 export inject_param, build_sweep_params, build_basins_params, basins_ic_template
 export map_param_template, map_a_write_indices, map_b_write_indices
 export map_params_from_template, map_params_from_buffer!, build_map_params
 
-# Exports — sweep cache hook: in/out per-cell grids
+# Exports: cell grids for the `cells` keyword of the sweeps
 export MapCellGrid, LyapunovCellGrid, BasinsCellGrid
 
-# Exports — optional GPU compute backend selection (bifurcation_map / lyapunov_field / basins_of_attraction)
+# Exports: GPU backends
 export ComputeBackend, CPUBackend, AutoBackend, GPUBackend
 export cpu_backend, auto_backend, gpu_backend, gpu_vendor
 export gpu_backend_available, available_gpu_backends
 
-# Exports — analysis kernels. The orbit-sampling, period-detection and Lyapunov-estimation
-# kernels are public for scripted analysis. The 2D-map kernel (`bifurcation_map_kernel`) returns
-# `(result, diagnostics)` and takes a `cells=` hook, which external cache layers need and the
-# public `bifurcation_map` does not expose. The per-cell Lyapunov recorders / direct-field
-# validate-and-record stay private (driven via the `cells=` hook).
+# Exports: orbit sampling, period detection and Lyapunov estimates at one parameter point
 export resolve_initial_state, sample_discrete_orbit, sample_continuous_poincare_orbit, collect_poincare_points
 export detect_period, detect_discrete_map_period, detect_continuous_poincare_period
 export estimate_discrete_map_largest_lyapunov, estimate_continuous_poincare_largest_lyapunov
 export bifurcation_map_kernel, atlas_hidden_period_sample_indices
 
-# Exports — result & diagnostics accessors: continuation branch post-processing helpers plus the
-# 2D-map effective-settings, diagnostics producers and branch-point extraction. (Per-cell
-# storage/recorders stay private — assembled inside the public sweeps.)
+# Exports: branch processing, robustness analyses and diagnostics
 export trim_branch_to_period, collect_distinct_period_branches, branch_stability,
        branches_for_skeleton_param, is_duplicate_branch, poincare_projected
 export branch_points, splice_refined_continuous_branches
@@ -166,11 +157,11 @@ export map_effective_settings
 export map_status_code, map_status_label
 export map_lyapunov_diagnostics, map_neighbor_seed_diagnostics, poincare_crossing_diagnostics_summary, orbit_geometry_summary
 
-# Exports — scripted-analysis helpers (consumed by reproducibility scripts).
+# Exports: helpers for scripts
 export select_ode_solver, collect_trajectory_seed_points
 export to_dynamicalsystem
 
-# Exports — analysis
+# Exports: analysis
 export brute_force_diagram, continuation_branch, continuation_branches, continuation_branch_diagnostics, continuation_atlas, atlas_branches, find_periodic_skeleton
 export continuation_orbit_collocation
 export orbit_branch_parameters, orbit_branch_periods, orbit_branch_orbit, orbit_branch_amplitude, orbit_branch_multipliers, orbit_branch_stability
@@ -188,12 +179,12 @@ export switching_event_diagnostics
 export robust_chaos_certificate, robust_chaos_evidence, robust_chaos_region_certificate
 export design_chaos_source, chaos_design_summary, spectral_flatness
 
-# Exports — atlas + combined-branch results
+# Exports: atlas + combined-branch results
 export AtlasResult, AtlasWindow, AtlasGap, AtlasReconSample, AtlasBranchRecord
 export CombinedBranchResult
 export Codim2ContinuationResult
 
-# Exports — config
+# Exports: config
 export BruteForceConfig, LyapunovConfig, LyapunovSpectrumConfig, ContinuationConfig, CollocationConfig, ConnectingOrbitConfig, CycleConnectionSeedConfig, BasinsConfig, BifurcationMapConfig, AdaptiveMapConfig, PhasePortraitConfig, PowerSpectrumConfig, Codim2Config, RefinementConfig, AtlasConfig, ReseedConfig
 export RobustChaosConfig, RobustChaosRegionConfig
 export ChaosDesignSignalConfig, ChaosDesignConfig
@@ -201,11 +192,10 @@ export BranchReachabilityConfig
 export RegimeBoundaryConfig, ToleranceConfig
 export FilippovGrazingConfig, FilippovGrazingLocusConfig
 
-# Exports — I/O
+# Exports: I/O
 export save_result, load_result
 
-# Exports — JSON-plain result serialization (wire format for public result types).
-# Per-field sub-helpers stay private.
+# Exports: conversion of results to plain JSON values
 export serialize_bruteforce_result, deserialize_bruteforce_result
 export serialize_branch_result, deserialize_branch_result
 export serialize_atlas_result, deserialize_atlas_result
@@ -240,12 +230,12 @@ export serialize_bifurcation_map_result, deserialize_bifurcation_map_result
 export serialize_adaptive_map_result, deserialize_adaptive_map_result
 export adaptive_map_summary
 
-# Exports — visualization
+# Exports: visualization
 export plot_brute_force, plot_lyapunov_diagram, plot_lyapunov_spectrum, plot_branches, plot_overlay, plot_basins, plot_bifurcation_map, plot_lyapunov_field, plot_codim2, plot_phase_portrait, plot_power_spectrum
 export plot_overlay_heatmap, plot_panel_grid, plot_seed_pair_composite
 export plot_mode_sequence_alignment
 
-# Exports — trace-data helpers (data behind the Plots recipes; consumed by the workbench UI layer)
+# Exports: data behind the plots
 export branch_plot_traces, resolve_plot_params, branch_point_state, orbit_phase_alignment_shift
 export phase_jump_break_indices, trace_breaks, codim2_curve_label, codim2_valid_runs
 

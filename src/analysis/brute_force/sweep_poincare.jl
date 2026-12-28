@@ -1,13 +1,12 @@
 """
-Brute-force bifurcation diagram generation via parameter sweeps.
-"""
+    brute_force_diagram(sys, config::BruteForceConfig; initial_point=nothing, kwargs...) -> BruteForceResult
 
-"""
-    brute_force_diagram(sys::DiscreteMap, config::BruteForceConfig;
-                        initial_point=nothing, amplitude_cutoff=500.0) -> BruteForceResult
+Sweep one parameter and collect the orbit points after the transient: the iterates of a map, or the Poincaré
+section crossings of a flow in the coordinates kept by the section.
 
-Generate a bifurcation diagram for a discrete map by sweeping a parameter and
-collecting post-transient iterates.
+Every parameter value starts from the same `initial_point`. For a map, iterates with a component of magnitude
+`amplitude_cutoff` or more are left out. For a flow, fewer points are returned where the integration ended before
+the requested number of crossings.
 """
 function brute_force_diagram(sys::DiscreteMap, config::BruteForceConfig;
                              initial_point::Union{Nothing, AbstractVector}=nothing,
@@ -15,8 +14,6 @@ function brute_force_diagram(sys::DiscreteMap, config::BruteForceConfig;
     param_values = range(config.param_min, config.param_max, length=config.param_steps + 1)
     x0 = isnothing(initial_point) ? zeros(SVector{sys.dim, Float64}) : SVector{sys.dim}(initial_point)
 
-    # Collect per-thread results, then compact in a single pass directly into
-    # preallocated outputs.
     all_points = Vector{Vector{SVector{sys.dim, Float64}}}(undef, length(param_values))
 
     Threads.@threads for i in eachindex(param_values)
@@ -53,14 +50,6 @@ function brute_force_diagram(sys::DiscreteMap, config::BruteForceConfig;
                      sys.param_names[config.param_index], now())
 end
 
-"""
-    brute_force_diagram(sys::ContinuousODE, config::BruteForceConfig;
-                        initial_point=nothing, solver=Tsit5(),
-                        reltol=1e-8, abstol=1e-8) -> BruteForceResult
-
-Generate a bifurcation diagram for a continuous ODE system by sweeping a parameter and
-collecting post-transient Poincaré section crossings.
-"""
 function brute_force_diagram(sys::ContinuousODE, config::BruteForceConfig;
                              initial_point::Union{Nothing, AbstractVector}=nothing,
                              solver=Tsit5(),
@@ -72,7 +61,6 @@ function brute_force_diagram(sys::ContinuousODE, config::BruteForceConfig;
     map_dim = length(proj)
     n_keep = max(config.iterations - config.transient, 0)
 
-    # As in the discrete-map sibling above: single-pass fill into preallocated outputs.
     all_points = Vector{Vector{Vector{Float64}}}(undef, length(param_values))
 
     Threads.@threads for i in eachindex(param_values)
@@ -111,7 +99,6 @@ function brute_force_diagram(sys::ContinuousODE, config::BruteForceConfig;
                      sys.param_names[config.param_index], now())
 end
 
-"""Resolve the initial state for a continuous-time system, falling back to the system default."""
 function _resolve_initial_state(sys::ContinuousODE, initial_point::Union{Nothing, AbstractVector})
     if isnothing(initial_point)
         return isempty(sys.default_initial_state) ? zeros(Float64, sys.dim) : copy(sys.default_initial_state)
@@ -119,12 +106,12 @@ function _resolve_initial_state(sys::ContinuousODE, initial_point::Union{Nothing
     return collect(Float64, initial_point)
 end
 
-"""Limit the ignored time after a start and the first solver step for a circuit with fast returns."""
+# Both are limited by `tspan_hint`, so that a circuit with fast returns loses no crossing at the start.
 _start_times(sys::ContinuousODE, min_crossing_time::Float64) =
     (min_crossing_time=min(min_crossing_time, 1e-2 * sys.tspan_hint),
      initial_dt=min(max(min_crossing_time, 1e-6), 1e-5 * sys.tspan_hint))
 
-"""Evaluate the section condition at a state, returning `NaN` if the callback signature is incompatible."""
+# `NaN` if the condition cannot be evaluated without an integrator.
 function _section_value(sys::ContinuousODE, u::AbstractVector)
     try
         return Float64(sys.section.condition(u, 0.0, nothing))
@@ -183,15 +170,10 @@ function _leave_section(sys::ContinuousODE, rhs!, start::Vector{Float64}, params
     end
 end
 
-"""
-Advance a state slightly off the Poincaré section before enabling root finding. Also returns the
-`min_crossing_time` and `initial_dt` for the integration that follows. `min_crossing_time` is zero after a start
-on the section, because every later crossing is then a return.
-"""
+# `min_crossing_time` is zero after a start on the section, because every later crossing is then a return.
 _warmup_from_section(sys::ContinuousODE, u0::AbstractVector, params::AbstractVector; kwargs...) =
     _leave_section(sys, sys.f, _plain_float_vector(u0), params; kwargs...)
 
-"""Build a direction-aware Poincaré section callback."""
 function _make_poincare_callback(section::PoincareSection, on_crossing!::Function;
                                  min_crossing_time::Float64=1e-6)
     wrapped! = function(integrator)
@@ -242,7 +224,6 @@ end
 
 _plain_float_vector(values) = Float64[Float64(values[i]) for i in 1:length(values)]
 
-"""Collect successive Poincaré section crossings for a continuous-time system."""
 function _collect_poincare_points(sys::ContinuousODE, params::AbstractVector;
                                   initial_point::Union{Nothing, AbstractVector}=nothing,
                                   crossings::Int,
@@ -371,7 +352,6 @@ function _collect_poincare_points(sys::ContinuousODE, params::AbstractVector;
     return return_diagnostics ? (points=found_points, diagnostics=diagnostics) : found_points
 end
 
-"""Collect a grouped post-transient discrete orbit for one parameter value."""
 function _sample_discrete_orbit(sys::DiscreteMap, params::AbstractVector;
                                 initial_point::Union{Nothing, AbstractVector}=nothing,
                                 iterations::Int,
@@ -399,7 +379,6 @@ function _sample_discrete_orbit(sys::DiscreteMap, params::AbstractVector;
     )
 end
 
-"""Collect grouped post-transient Poincaré crossings for one parameter value."""
 function _sample_continuous_poincare_orbit(sys::ContinuousODE, params::AbstractVector;
                                            initial_point::Union{Nothing, AbstractVector}=nothing,
                                            crossings::Int,
@@ -438,7 +417,6 @@ function _sample_continuous_poincare_orbit(sys::ContinuousODE, params::AbstractV
     )
 end
 
-"""Mean closure error for candidate periods over a sampled orbit."""
 function _orbit_closure_errors(points::AbstractVector, max_period::Int)
     errors = fill(Inf, max(max_period, 0))
     isempty(points) && return errors
@@ -458,7 +436,6 @@ function _orbit_closure_errors(points::AbstractVector, max_period::Int)
     return errors
 end
 
-"""Basic geometry summary for a sampled orbit cloud."""
 function _orbit_geometry_summary(points::AbstractVector)
     isempty(points) && return (center=Float64[], span=Float64[], minima=Float64[], maxima=Float64[])
 
@@ -468,7 +445,3 @@ function _orbit_geometry_summary(points::AbstractVector)
     center = vec(sum(matrix; dims=1)) ./ size(matrix, 1)
     return (center=center, span=maxima .- minima, minima=minima, maxima=maxima)
 end
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# Basins of Attraction
-# ═══════════════════════════════════════════════════════════════════════════════

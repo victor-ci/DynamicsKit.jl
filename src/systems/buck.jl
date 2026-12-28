@@ -1,25 +1,13 @@
-"""
-Buck converter: a 2D discrete-time piecewise-smooth electronic system.
-
-Models a DC-DC buck converter with switching condition based on
-reference current crossing.
-
-Bifurcation parameters: [Iref, Ein]
-State variables: [Vn, In] (voltage, current)
-"""
-
 function _buck_rule(x, p; L=2.2e-6, T=1/0.5e6)
     Vn, In = x[1], x[2]
     Iref, Ein = p[1], p[2]
 
-    # Circuit constants
     R = 1.6
     C = 39.1e-6
 
-    # Switching condition
+    # Time to reach Iref with the switch closed, for a constant output voltage.
     tn = L * (Iref - In) / (Ein - Vn)
 
-    # Substitutions
     a = -1 / (2 * R * C)
     b = sqrt(1 / (L * C) - 1 / (4 * R^2 * C^2))
     c1 = In - Ein / R
@@ -53,9 +41,26 @@ end
 """
     buck_converter(; L=2.2e-6, T=1/0.5e6) -> DiscreteMap
 
-Create a Buck converter discrete map. Bifurcation parameters are `[Iref, Ein]`.
-The constructor fixes the inductor `L = 2.2 µH` and switching period `T = 2 µs`
-(500 kHz clock). Other circuit constants (`R = 1.6 Ω`, `C = 39.1 µF`) are internal.
+Create the stroboscopic map of a buck converter with peak-current control, sampled once per clock period `T`.
+
+The state is `[V, I]`: output voltage (V) and inductor current (A). The parameters are `[Iref, Ein]`: current
+reference (A) and input voltage (V). The load `R = 1.6 Ω` and the capacitor `C = 39.1 µF` are fixed.
+
+    on:   dV/dt = I/C - V/(RC),    dI/dt = (Ein - V)/L
+    off:  dV/dt = I/C - V/(RC),    dI/dt = -V/L
+    t_on = L (Iref - I)/(Ein - V)
+
+The formula for `t_on` treats the output voltage as constant while the switch is closed, and the current is
+then set to `Iref`. The switch stays closed for the whole period when `t_on >= T`. A state with `I > Iref`
+gives a negative `t_on`, which only `buck_converter_description` clamps at zero. The filter must be
+underdamped, `L < 4R²C`.
+
+At `Ein = 5` period 2 appears near `Iref = 2.1` and chaos near 2.7.
+
+# References
+- C.-Y. Chang, X. Zhao, F. Yang, C.-E. Wu, "Bifurcation and chaos in high-frequency peak current mode Buck
+  converter", Chinese Physics B 25 (2016), https://doi.org/10.1088/1674-1056/25/7/070504. The component
+  values used here are not from this paper.
 """
 function buck_converter(; L::Float64=2.2e-6, T::Float64=1/0.5e6)
     (L > 0 && T > 0) ||

@@ -1,5 +1,4 @@
-# Public connecting-orbit API: labels, orbit accessor, and the homoclinic /
-# heteroclinic / saddle-cycle entry points.
+# Public functions for connecting orbits.
 
 const _HOMOCLINIC_EVENT_LABELS = Dict{Symbol, String}(
     :nns => "Neutral saddle",
@@ -23,7 +22,22 @@ const _HOMOCLINIC_EVENT_LABELS = Dict{Symbol, String}(
 """
     homoclinic_special_point_label(kind) -> String
 
-Human-readable label for a standard connecting-orbit test-function event code.
+Return the text label of an event code of `HomoclinicSpecialPoint`, or the code in upper case if it is unknown.
+
+An event is a change of sign of a test function along the curve. With `μ1, μ2, ...` the stable and `λ1, λ2, ...`
+the unstable eigenvalues of the source equilibrium, nearest to the imaginary axis first, the functions are
+
+    :nns, :nsf, :nff   Re μ1 + Re λ1, where none, one or both of μ1 and λ1 are complex
+    :sh                Re μ1 + Re λ1, if μ1 is complex
+    :bt, :nch          Re μ1 * Re λ1, and Re μ1
+    :drs, :dru         μ1 - μ2, and λ1 - λ2 (real eigenvalues only)
+    :tls, :tlu         μ2 - μ3, and λ2 - λ3 (real eigenvalues only)
+    :ofs, :ofu         component of the last (first) orbit point along the strongest stable (unstable) eigenvector
+    :ifs               component along the μ1 eigenvector of the λ1 eigenvector after transport from start to end
+    :ifu               component along the λ1 eigenvector of the μ1 eigenvector after transport from end to start
+
+The functions from `:bt` to `:tlu` do not change sign, so they never give an event; check `test_functions` of the
+result for values close to zero. `:nds` and `:ndu` have a label and no test.
 """
 function homoclinic_special_point_label(kind::Symbol)
     normalized = Symbol(lowercase(String(kind)))
@@ -33,8 +47,10 @@ end
 """
     homoclinic_orbit(result, branch_index) -> HomoclinicOrbitRecord
 
-Return a stored normalized orbit for the requested full-locus branch index.
-Only the bounded orbit subset selected by the configuration is retained.
+Return the orbit stored for point `branch_index` of the curve.
+
+Only a selection of the orbits is stored (`orbit_save_stride`, `max_saved_orbits`). Any other index throws an error
+that lists the stored ones.
 """
 function homoclinic_orbit(result::HomoclinicBranchResult, branch_index::Int)
     index = findfirst(orbit -> orbit.branch_index == branch_index, result.orbits)
@@ -44,39 +60,18 @@ function homoclinic_orbit(result::HomoclinicBranchResult, branch_index::Int)
     return result.orbits[index]
 end
 
-# --- seed coercion ------------------------------------------------------------
+# --- seed coercion ---
 
 _coerce_orbit_guess(guess::AbstractMatrix, M::Int) =
     _resample_states(collect(1.0:size(guess, 2)), Matrix{Float64}(guess), M)
 
 function _coerce_orbit_guess(guess, M::Int)
-    # A callable τ ∈ [0, 1] -> state vector.
     τ = range(0.0, 1.0, length=M + 1)
     cols = [collect(Float64, guess(t)) for t in τ]
     return reduce(hcat, cols)
 end
 
-"""
-    _validate_orbit_guess_variation(U0, label)
-
-Reject a connecting-orbit guess whose mesh points all coincide (to within
-numerical tolerance) — e.g. a constant array repeated across the mesh. Such a
-seed cannot support a meaningful collocation residual or phase condition
-regardless of what the vector field happens to evaluate to at that single
-point: evaluating the field at a state does not certify that the *seed
-trajectory* spans anything, since a system's field can be nonzero even at a
-degenerate/repeated point (for example, near a coordinate-singularity guard
-like `max(r^2, eps)`) without the supplied orbit describing real dynamics.
-
-The degeneracy tolerance is relative to `eltype(U0)`'s working precision
-(`sqrt(eps)` of the real/underlying float type) rather than a fixed `Float64`
-constant, so this remains meaningful if a caller ever supplies a guess in a
-different real float type; orbit guesses are physical state samples, so no
-`Complex`/dual element type is expected here, but the check stays type-generic
-rather than assuming `Float64`. Allocation-free: computes the pairwise spread
-with explicit loops instead of broadcasting temporaries, since this runs on
-every connecting-orbit continuation call.
-"""
+# The points themselves are compared, because the field can be nonzero at a guess that never moves.
 function _validate_orbit_guess_variation(U0::AbstractMatrix, label::AbstractString)
     K = size(U0, 2)
     K >= 2 || throw(ArgumentError("$label must contain at least 2 mesh points; got $K."))
@@ -146,25 +141,36 @@ function _connecting_base_params(
     return collect(Float64, base_params)
 end
 
-# --- generalized entry point --------------------------------------------------
+# --- generalized entry point ---
 
 """
-    connecting_orbit_continuation(sys, config::ConnectingOrbitConfig; kwargs...) -> HomoclinicBranchResult
+    connecting_orbit_continuation(sys, config::ConnectingOrbitConfig; primary_param_index, orbit_guess,
+                                  truncation_time, kwargs...) -> HomoclinicBranchResult
 
-Continue an equilibrium connecting orbit (homoclinic or heteroclinic) with the
-projection boundary-condition method.
+Trace a homoclinic or heteroclinic connection between equilibria as a curve in two parameters.
+
+The orbit is cut to a finite duration `T` and discretised with the trapezoidal rule on a uniform mesh. It starts in
+the linear unstable subspace of the source and ends in the linear stable subspace of the target, at fixed distances
+from them. Orbit, equilibria, `T` and both parameters are solved together. The first point keeps the secondary
+parameter at its seed value and must converge; from there the curve is followed by pseudo-arclength continuation.
+
+The system must be autonomous and the equilibria hyperbolic. For a heteroclinic connection the number of stable
+eigenvalues of the source plus the number of unstable eigenvalues of the target must equal the state dimension,
+otherwise the solutions do not form a single curve. For the events along the curve see
+`homoclinic_special_point_label`.
 
 # Keyword arguments
-- `primary_param_index`: Index of the first free parameter (distinct from
-  `config.continuation.param_index`, the secondary parameter).
-- `orbit_guess`: Seed trajectory, either a `dim × K` matrix of state samples or a
-  callable `τ ∈ [0, 1] -> state`.
-- `saddle_guess`: Initial guess for the source saddle equilibrium. It may be
-  omitted for a homoclinic connection, in which case the slowest sampled orbit
-  state seeds the saddle solve.
-- `target_saddle_guess`: Initial guess for the target saddle (heteroclinic only).
-- `truncation_time`: Truncation time `T` of the seed orbit.
-- `base_params`: Base parameter vector (defaults to `sys.default_params`).
+Selected keywords:
+- `primary_param_index`: the first free parameter; the secondary one is `config.continuation.param_index`.
+- `orbit_guess`: `dim × K` matrix of states at equal time steps, or a function of `τ ∈ [0, 1]`.
+- `truncation_time`: duration of the guess, the start value of `T`.
+- `saddle_guess`, `target_saddle_guess`: guesses for the equilibria. Without `saddle_guess` a homoclinic connection
+  starts from the slowest point of the orbit guess.
+- `source_period`, `source_index`, `provenance`: origin of the seed, only recorded in the result.
+
+# References
+- W.-J. Beyn, "The Numerical Computation of Connecting Orbits in Dynamical Systems", IMA J. Numer. Anal. 10 (1990),
+  https://doi.org/10.1093/imanum/10.3.379
 """
 function connecting_orbit_continuation(sys::ContinuousODE, config::ConnectingOrbitConfig;
                                        primary_param_index::Int,
@@ -200,10 +206,6 @@ function connecting_orbit_continuation(sys::ContinuousODE, config::ConnectingOrb
                        config.n_mesh, orbit_guess, saddle_guess, target_saddle_guess,
                        T_seed)
 
-    # Validate seed endpoint displacements from the saddle and resolve epsilon values.
-    # NaN in the config means "derive from the seed's natural endpoint distance";
-    # an explicit positive value rescales the seed endpoint to that exact radius before
-    # Newton correction, so the BVP boundary condition pins it to the requested distance.
     d0 = seed.U[:, 1] .- seed.xs
     d1 = seed.U[:, end] .- seed.xt
     n0 = norm(d0)
@@ -237,15 +239,13 @@ function connecting_orbit_continuation(sys::ContinuousODE, config::ConnectingOrb
         provenance=provenance)
 end
 
-# --- homoclinic ---------------------------------------------------------------
+# --- homoclinic ---
 
 """
-    homoclinic_orbit_continuation(sys, config::ConnectingOrbitConfig; kwargs...) -> HomoclinicBranchResult
+    homoclinic_orbit_continuation(sys, config::ConnectingOrbitConfig; primary_param_index, orbit_guess,
+                                  truncation_time, kwargs...) -> HomoclinicBranchResult
 
-Continue a homoclinic connection to an equilibrium from an explicit seed. See
-[`connecting_orbit_continuation`](@ref) for the keyword arguments
-(`primary_param_index`, `orbit_guess`, `saddle_guess`, `truncation_time`,
-`base_params`).
+Trace a homoclinic connection to an equilibrium. See `connecting_orbit_continuation`.
 """
 function homoclinic_orbit_continuation(sys::ContinuousODE, config::ConnectingOrbitConfig;
                                        primary_param_index::Int, orbit_guess,
@@ -265,12 +265,15 @@ function homoclinic_orbit_continuation(sys::ContinuousODE, config::ConnectingOrb
 end
 
 """
-    homoclinic_orbit_continuation(sys, source::OrbitBranchResult, config::ConnectingOrbitConfig) -> HomoclinicBranchResult
+    homoclinic_orbit_continuation(sys, source::OrbitBranchResult, config::ConnectingOrbitConfig)
+        -> HomoclinicBranchResult
 
-Continue a homoclinic connection seeded from a long-period collocation orbit. The
-stored orbit selected by `config.source_index` (`0` selects the longest-period
-orbit) provides the seed trajectory; its slowest sample seeds the saddle, and the
-orbit's branch parameter becomes the primary continuation parameter.
+Take the seed from a periodic orbit of a collocation branch: number `config.source_index`, or the one with the
+longest period if that is 0.
+
+The slowest sample of the orbit is the guess for the equilibrium, the period is the start value of `T`, and the
+parameter of the branch becomes the primary one. The orbit is not shifted in phase, so its first stored sample
+should lie near the equilibrium.
 """
 function homoclinic_orbit_continuation(sys::ContinuousODE, source::OrbitBranchResult,
                                        config::ConnectingOrbitConfig)
@@ -317,13 +320,14 @@ function homoclinic_orbit_continuation(sys::ContinuousODE, source::OrbitBranchRe
         source_index=idx, provenance="orbit-branch-seed")
 end
 
-# --- heteroclinic -------------------------------------------------------------
+# --- heteroclinic ---
 
 """
-    heteroclinic_orbit_continuation(sys, config::ConnectingOrbitConfig; kwargs...) -> HomoclinicBranchResult
+    heteroclinic_orbit_continuation(sys, config::ConnectingOrbitConfig; primary_param_index, source_saddle,
+                                    target_saddle, orbit_guess, truncation_time, kwargs...) -> HomoclinicBranchResult
 
-Continue a heteroclinic connection between two saddle equilibria. Requires
-`source_saddle` and `target_saddle` guesses in addition to the seed orbit.
+Trace a heteroclinic connection between two equilibria, given by the guesses `source_saddle` and `target_saddle`.
+`config.kind` is set to `:heteroclinic`. See `connecting_orbit_continuation`.
 """
 function heteroclinic_orbit_continuation(sys::ContinuousODE, config::ConnectingOrbitConfig;
                                          primary_param_index::Int, source_saddle, target_saddle,
@@ -338,7 +342,7 @@ function heteroclinic_orbit_continuation(sys::ContinuousODE, config::ConnectingO
                                          provenance=provenance)
 end
 
-# --- cycle sample validation --------------------------------------------------
+# --- cycle sample validation ---
 
 function _validate_cycle_samples(label::AbstractString, states::AbstractMatrix,
                                  period::Real, n::Int; min_samples::Int=3)
@@ -373,7 +377,7 @@ function _connection_phase_tangents(field, U::AbstractMatrix, p::AbstractVector)
     return tangents
 end
 
-# --- saddle-cycle homoclinic --------------------------------------------------
+# --- saddle-cycle homoclinic ---
 
 function _assemble_cycle_result(sys::ContinuousODE, prob::_CycleProblem, corr::_CorrectorResult,
                                 config::ConnectingOrbitConfig, cycle_period::Float64,
@@ -393,8 +397,7 @@ function _assemble_cycle_result(sys::ContinuousODE, prob::_CycleProblem, corr::_
     saddles = reshape(copy(prob.x0), n, 1)
     t = collect(range(0.0, T, length=M + 1))
     orbit = HomoclinicOrbitRecord(1, t, U, copy(prob.x0), pval, pval, T, eps_start, eps_end)
-    # A single correction has no continuation direction; still expose two distinct
-    # parameter slots so the result satisfies the branch-result invariants.
+    # The result type needs two different parameter indices, although no parameter is continued here.
     nparams = length(prob.base_params)
     secondary_index = param_index == 1 ? (nparams >= 2 ? 2 : 1) : 1
     sname = 1 <= secondary_index <= length(sys.param_names) ? sys.param_names[secondary_index] :
@@ -427,24 +430,23 @@ function _assemble_cycle_result(sys::ContinuousODE, prob::_CycleProblem, corr::_
 end
 
 """
-    saddle_cycle_homoclinic_continuation(sys, config::ConnectingOrbitConfig; kwargs...) -> HomoclinicBranchResult
+    saddle_cycle_homoclinic_continuation(sys, config::ConnectingOrbitConfig; cycle_states, cycle_period,
+                                         orbit_guess, truncation_time, kwargs...) -> HomoclinicBranchResult
 
-Correct a homoclinic connection to a saddle periodic orbit. The monodromy matrix
-of the sampled cycle is built from the variational equation, its Floquet
-multipliers classify the stable/unstable manifolds, the geometry is validated
-(the cycle must be a genuine saddle with a single trivial multiplier), and the
-truncated orbit's endpoints are pinned to the unstable/stable Floquet subspaces
-at the reference cross-section (phase-aware endpoint projection). The Floquet
-data and convergence provenance are recorded in `diagnostics`.
+Solve for one homoclinic connection to a saddle cycle at fixed parameters.
+
+No curve is traced: the result holds a single point without event tests, and `config.continuation` supplies only the
+Newton settings and the parameter to report. The cycle is taken as given. Its monodromy matrix, computed from
+`cycle_states`, must have exactly one multiplier at +1 (within 1e-6), no other one on the unit circle, and at least
+one on each side. The orbit starts in the unstable and ends in the stable Floquet subspace at the first point of the
+cycle, at fixed distances. Keep `reference_index = 1` and rotate the cycle to use another phase. There are two
+equations more than unknowns, so the seed must already be close to a solution; otherwise an error is thrown.
+`config.kind` must be `:saddle_cycle`.
 
 # Keyword arguments
-- `cycle_states`: `dim × L` samples of one period of the saddle cycle, including
-  both endpoints at the same reference phase.
-- `cycle_period`: The cycle period.
-- `orbit_guess`: Seed connecting trajectory (`dim × K` matrix or callable).
-- `truncation_time`: Truncation time `T` of the seed connecting orbit.
-- `reference_index`: Cycle sample used as the reference cross-section.
-- `base_params`: Base parameter vector (defaults to `sys.default_params`).
+Selected keywords:
+- `cycle_states`: `dim × L` matrix of states at equal time steps over one period, with equal first and last column.
+- `orbit_guess`, `truncation_time`: as in `connecting_orbit_continuation`.
 """
 function saddle_cycle_homoclinic_continuation(sys::ContinuousODE, config::ConnectingOrbitConfig;
                                               cycle_states::AbstractMatrix, cycle_period::Real,
@@ -480,9 +482,6 @@ function saddle_cycle_homoclinic_continuation(sys::ContinuousODE, config::Connec
     U0 = _coerce_orbit_guess(orbit_guess, config.n_mesh)
     _validate_orbit_guess_variation(U0, "orbit_guess")
 
-    # Validate seed endpoint displacements from the reference phase point and resolve
-    # epsilon values. NaN in the config means "derive from the seed's natural distance";
-    # an explicit positive value rescales the seed endpoint to that exact radius.
     d0 = U0[:, 1] .- x0
     d1 = U0[:, end] .- x0
     n0 = norm(d0)
@@ -509,13 +508,11 @@ function saddle_cycle_homoclinic_continuation(sys::ContinuousODE, config::Connec
                                      use_fallback=config.use_fallback,
                                      fallback_max_iter=config.fallback_max_iter)
 
-    # Reject unconverged correction consistently with the equilibrium path.
     corr.converged || throw(ErrorException(
         "Saddle-cycle homoclinic corrector did not converge (residual = $(corr.residual)). " *
         "Improve the orbit guess, adjust epsilon_start/epsilon_end, or relax " *
         "newton_tol."))
 
-    # Post-check: validate the corrected T and enforce the cap.
     T_corrected = corr.z[n * (config.n_mesh + 1) + 1]
     (isfinite(T_corrected) && T_corrected > 0) ||
         throw(ErrorException(
@@ -534,18 +531,18 @@ function saddle_cycle_homoclinic_continuation(sys::ContinuousODE, config::Connec
     return _assemble_cycle_result(sys, prob, corr, config, Tc, provenance)
 end
 
-# --- cycle-to-cycle connection ------------------------------------------------
+# --- cycle-to-cycle connection ---
 
 """
-    cycle_connection_seed(sys; source_cycle_states, source_cycle_period,
-                          target_cycle_states, target_cycle_period, base_params,
-                          seed_config=CycleConnectionSeedConfig()) -> CycleConnectionSeedResult
+    cycle_connection_seed(sys; source_cycle_states, source_cycle_period, target_cycle_states, target_cycle_period,
+                          seed_config=CycleConnectionSeedConfig(), kwargs...) -> CycleConnectionSeedResult
 
-Automatically discover a seed trajectory for a saddle-cycle to saddle-cycle
-connection by sampling source-cycle phases and unstable Floquet launch
-directions, then integrating forward until a trajectory approaches the target
-cycle. Returned cycle samples are rotated so the selected source/target phases
-are the reference phases expected by [`cycle_connection_continuation`](@ref).
+Search for a seed trajectory of `cycle_connection_continuation`.
+
+From several phases of the source cycle, small displacements to both sides along the unstable Floquet directions are
+integrated forward. The trajectory that comes closest to a sample of the target cycle is returned, with status
+`:found` if the distance is within `distance_tolerance` and `:not_found` otherwise. The returned cycles are rotated so
+that they begin at the selected phases. For the format of the cycles see `saddle_cycle_homoclinic_continuation`.
 """
 function cycle_connection_seed(sys::ContinuousODE;
                                source_cycle_states::AbstractMatrix,
@@ -577,25 +574,30 @@ function cycle_connection_seed(sys::ContinuousODE;
 end
 
 """
-    cycle_connection_continuation(sys, config::ConnectingOrbitConfig; kwargs...) -> HomoclinicBranchResult
+    cycle_connection_continuation(sys, config::ConnectingOrbitConfig; primary_param_index, source_cycle_states,
+                                  source_cycle_period, target_cycle_states, target_cycle_period, kwargs...)
+        -> HomoclinicBranchResult
 
-Continue a saddle-cycle to saddle-cycle connecting orbit. The source and target
-periodic orbits are solved alongside the connecting mesh, so their phases are
-free and determined by the projection boundary conditions. A single integral
-phase condition on the connecting orbit removes the global time-shift
-degeneracy, and pseudo-arclength continuation traces the two-parameter locus.
+Trace a connection from one saddle cycle to another as a curve in two parameters.
+
+Both cycles, their periods, the connecting orbit, its duration and both parameters are solved together. The orbit
+starts in the unstable Floquet subspace at the first point of the source cycle and ends in the stable one at the first
+point of the target cycle. The phases of the cycles are free, and an integral condition fixes the time shift of the
+orbit. The Floquet subspaces come from the monodromy matrices, which the method of the reference avoids.
+
+The number of stable multipliers of the source plus the number of unstable multipliers of the target must be one less
+than the state dimension, otherwise the solutions do not form a single curve. No event tests are made. `config.kind`
+must be `:cycle_connection`.
 
 # Keyword arguments
-- `primary_param_index`: First free parameter; the secondary parameter is
-  `config.continuation.param_index`.
-- `source_cycle_states` / `target_cycle_states`: `dim × L` samples of one
-  period for each saddle cycle, including matching first/last samples.
-- `source_cycle_period` / `target_cycle_period`: Flow periods of those cycles.
-- `orbit_guess`: Seed connecting trajectory (`dim × K` matrix or callable).
-  Omit or pass `nothing` to run automatic seed discovery.
-- `truncation_time`: Seed connecting-orbit truncation time. Required with an
-  explicit `orbit_guess`; ignored for automatic discovery.
-- `base_params`: Base parameter vector (defaults to `sys.default_params`).
+Selected keywords:
+- `primary_param_index`, `orbit_guess`, `truncation_time`: as in `connecting_orbit_continuation`. Without
+  `orbit_guess`, `cycle_connection_seed` searches for one with `seed_config`, `solver`, `reltol` and `abstol`.
+- `source_cycle_states`, `target_cycle_states`: as `cycle_states` in `saddle_cycle_homoclinic_continuation`.
+
+# References
+- E. J. Doedel, B. W. Kooi, G. A. K. van Voorn, Yu. A. Kuznetsov, "Continuation of Connecting Orbits in 3D-ODEs (II):
+  Cycle-to-Cycle Connections", Int. J. Bifurcation Chaos 19 (2009), https://doi.org/10.1142/S0218127409022804
 """
 function cycle_connection_continuation(sys::ContinuousODE, config::ConnectingOrbitConfig;
                                        primary_param_index::Int,

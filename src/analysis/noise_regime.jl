@@ -30,7 +30,6 @@ return map.
   below about 4, and also close to a bifurcation.
 - `noise_free`: `OperatingPointResult` without noise.
 - `noise`, `parameters`, `initial_point`, `config`, `cycles`, `transient`, `seed`: inputs.
-- `system_name`, `library_version`, `timestamp`: provenance.
 """
 struct NoiseRegimeResult
     regime::Symbol
@@ -68,7 +67,6 @@ Result of `escape_rate`.
 - `confidence`: confidence of the limits.
 - `noise_free`: `OperatingPointResult` without noise.
 - `noise`, `parameters`, `initial_point`, `config`, `seed`: inputs.
-- `system_name`, `library_version`, `timestamp`: provenance.
 """
 struct EscapeRateResult
     levels::Vector{@NamedTuple{factor::Float64, escapes::Int, cycles::Int, rate::Float64,
@@ -439,7 +437,7 @@ end
 """
     acceptable_noise(result::EscapeRateResult, cycles; probability=0.05) -> NamedTuple
 
-Largest tested noise level at which the probability of an escape within `cycles` cycles is at most
+Find the largest tested noise level at which the probability of an escape within `cycles` cycles is at most
 `probability`.
 
 The upper confidence limit of the rate is used, and every lower level must pass as well. An

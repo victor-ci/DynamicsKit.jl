@@ -1,17 +1,4 @@
-# Projection boundary-value corrector for connecting orbits.
-#
-# The truncated orbit is discretized on a uniform trapezoidal mesh in rescaled
-# time. The unknown vector packs the mesh states, the source (and, for a
-# heteroclinic connection, target) saddle, the truncation time, and the two
-# continuation parameters:
-#
-#   z = [ vec(U) ; xs ; (xt) ; T ; α ; β ]
-#
-# with U ∈ ℝ^{n×(M+1)}. The stable/unstable projectors are frozen to Float64 and
-# refreshed from the current iterate between Newton steps, because `eigen`/`schur`
-# cannot differentiate through `ForwardDiff.Dual` matrices. The primary corrector
-# is a line-searched Gauss-Newton; a Levenberg-Marquardt / pseudo-inverse path is
-# the recorded fallback.
+# Corrector for connecting orbits: trapezoidal rule on a uniform mesh with projection conditions at both ends.
 
 struct _ConnectingProblem
     field::Function
@@ -48,8 +35,9 @@ struct _ConnectingSeed
     secondary::Float64
 end
 
-# --- unknown-vector accessors -------------------------------------------------
+# --- unknown-vector accessors ---
 
+# z = [vec(U); xs; (xt); T; α; β] with U of size n × (M + 1); xt exists only for a heteroclinic connection.
 function _unpack(z::AbstractVector, prob::_ConnectingProblem)
     n = prob.n
     M = prob.M
@@ -97,15 +85,9 @@ function _seed_vector(prob::_ConnectingProblem, seed::_ConnectingSeed)
     return z
 end
 
-# --- frozen projectors --------------------------------------------------------
+# --- frozen projectors ---
 
-"""
-    _refresh_bc(prob, z) -> _FrozenBC
-
-Recompute the Float64 stable/unstable left-projector bases from the current
-Float64 iterate `z`. Refreshing every Newton step keeps the frozen projectors
-consistent with the converging saddle.
-"""
+# The projectors are constants within a Newton step, because `eigen` and `schur` do not accept dual numbers.
 function _refresh_bc(prob::_ConnectingProblem, z::AbstractVector{<:Real})
     U, xs, xt, _, α, β = _unpack(z, prob)
     p = _param_vector(prob, Float64(α), Float64(β), Float64)
@@ -120,7 +102,7 @@ function _refresh_bc(prob::_ConnectingProblem, z::AbstractVector{<:Real})
     return _FrozenBC(Ws_src, Wu_tgt, ns_src, nu_tgt)
 end
 
-# --- residual -----------------------------------------------------------------
+# --- residual ---
 
 function _model_residual(z::AbstractVector, prob::_ConnectingProblem, bc::_FrozenBC)
     T = eltype(z)
@@ -177,14 +159,9 @@ function _augmented_residual(z::AbstractVector, prob::_ConnectingProblem, bc::_F
     return vcat(r, extra(z))
 end
 
-# --- geometry validation ------------------------------------------------------
+# --- geometry validation ---
 
-"""
-    _connection_deficiency(prob, bc) -> Int
-
-Free-direction count `k = Nz − Nm` of the model with both parameters free. A
-traceable codimension-one connecting curve needs `k == 1`.
-"""
+# Number of free directions with both parameters free. A curve needs exactly one.
 function _connection_deficiency(prob::_ConnectingProblem, bc::_FrozenBC)
     nsaddle = prob.n * (_has_target(prob) ? 2 : 1)
     Nm = prob.n * prob.M + nsaddle + bc.ns_src + bc.nu_tgt + 2
@@ -210,7 +187,7 @@ function _validate_geometry(prob::_ConnectingProblem, bc::_FrozenBC)
     return k
 end
 
-# --- linear solve helpers -----------------------------------------------------
+# --- linear solve helpers ---
 
 function _safe_solve(A::AbstractMatrix, b::AbstractVector)
     try
@@ -228,7 +205,7 @@ function _safe_solve(A::AbstractMatrix, B::AbstractMatrix)
     end
 end
 
-# --- Gauss-Newton with Levenberg-Marquardt fallback ---------------------------
+# --- Gauss-Newton with Levenberg-Marquardt fallback ---
 
 struct _CorrectorResult
     z::Vector{Float64}
@@ -238,22 +215,8 @@ struct _CorrectorResult
     iterations::Int
 end
 
-"""
-    _gauss_newton(prob, z0; extra, tol, maxiter, use_fallback, fallback_max_iter,
-                  projector_refresh)
-
-Correct a predictor `z0`. `extra(z)` supplies the closing equation(s) that make
-the augmented system square (or `nothing` for a pure least-squares point solve).
-The primary path is a line-searched Gauss-Newton; on stagnation it switches to a
-damped Levenberg-Marquardt / pseudo-inverse fallback.
-
-`projector_refresh` is the Newton-iteration cadence for recomputing the frozen
-stable/unstable projectors: `1` (default) refreshes every iteration, `k` refreshes
-on iterations 1, k+1, 2k+1, …. Projectors are frozen to `Float64` because
-`eigen`/`schur` cannot differentiate through `ForwardDiff.Dual` matrices; the
-cadence controls the trade-off between projector accuracy and compute cost.
-Frozen projectors are reused between scheduled refreshes.
-"""
+# `extra(z)` returns the closing equations. With `projector_refresh = k` the projectors are recomputed in iterations
+# 1, k + 1, 2k + 1, ..., and always before a point is accepted as converged.
 function _gauss_newton(prob::_ConnectingProblem, z0::AbstractVector;
                        extra=nothing, tol::Float64=1e-10, maxiter::Int=60,
                        use_fallback::Bool=true, fallback_max_iter::Int=150,
@@ -265,8 +228,6 @@ function _gauss_newton(prob::_ConnectingProblem, z0::AbstractVector;
     rn = norm(_augmented_residual(z, prob, bc, extra))
 
     for iter_num in 1:maxiter
-        # Refresh the frozen projectors on the scheduled cadence.
-        # iter_num == 1 always refreshes (initial point).
         if (iter_num - 1) % projector_refresh == 0
             bc = _refresh_bc(prob, z)
         end

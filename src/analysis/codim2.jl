@@ -1,16 +1,5 @@
-"""
-Codimension-2 bifurcation curves. Two engines:
-
-- `:slice_tracking` — assemble the curve from repeated 1D continuation slices
-  across the secondary parameter (original engine).
-- `:defining_system` — continue the bifurcation condition itself: augment the
-  fixed-point equation of the (iterated) map or Poincaré return map with a
-  bordered eigenvector condition and run pseudo-arclength continuation of the
-  augmented system in the secondary parameter. Supports `:pd` (multiplier -1,
-  `(DF^N + I)v = 0`), `:fold` (multiplier +1, `(DF^N - I)v = 0`), and `:ns`
-  (complex pair on the unit circle, real bordered two-vector system with the
-  multiplier angle as an extra unknown).
-"""
+# Fold, flip and Neimark-Sacker curves in two parameters, assembled from slices (`:slice_tracking`) or followed by
+# continuation of an extended system (`:defining_system`).
 
 _normalize_codim2_kind(kind::Symbol) = kind === :hopf ? :ns : kind
 
@@ -139,8 +128,7 @@ function _codim2_slice_candidates(sys::DynamicalSystem,
             max_points=config.diagnostics_max_points,
             include_residuals=false,
             include_switching_events=false,
-            # Stability-flip fallback needs multiplier-based stability flags, so do not
-            # disable spectra/multiplier work here.
+            # The stability flags are computed from the multipliers.
             include_spectra=true,
         )
         flips = _codim2_stability_flip_candidates(
@@ -207,26 +195,21 @@ function _extremal_codim2_curve(raw::Vector{Vector{Float64}}, mode::Symbol)
 end
 
 """
-    codim2_curve(sys, config::Codim2Config; kwargs...)
-    codim2_curve(sys, config::Codim2Config, period::Int; kwargs...)
+    codim2_curve(sys, config::Codim2Config, period=1; initial_point=nothing, params=Float64[], kwargs...)
+        -> Codim2CurveResult or Codim2ContinuationResult
 
-Compute a codimension-2 bifurcation curve with the engine selected by
-`config.engine`:
+Compute a curve of flip (period-doubling), fold or Neimark-Sacker points of a period-`period` orbit in two parameters.
 
-- `:slice_tracking` (default) sweeps the secondary parameter, runs a 1D
-  continuation slice along the primary parameter at each value, and stitches
-  per-slice candidate bifurcation locations. Returns a `Codim2CurveResult`
-  (with `raw_candidates` preserving every detected candidate per slice).
-- `:defining_system` locates one point of the locus on an anchor slice, then
-  continues the minimally augmented defining system (fixed point +
-  eigenvector condition for the `:pd`/`:fold` multiplier) in the secondary
-  parameter with pseudo-arclength continuation. Returns a
-  `Codim2ContinuationResult` whose samples follow the curve arc, including
-  folds of the locus itself.
+`config.engine` selects the method, see `Codim2Config`: `:slice_tracking` returns a `Codim2CurveResult`, and
+`:defining_system` a `Codim2ContinuationResult`. The defining system solves for the fixed point, the critical
+eigenvector and the primary parameter together; the reference uses a smaller, minimally extended system.
 
-Keyword arguments are forwarded to the underlying `continuation_branch` calls
-(anchor slice and, for `:slice_tracking`, every slice); for continuous systems
-this is where the ODE solver and skeleton-seeding settings go.
+For a flow the orbit is a fixed point of the Poincaré map. `params` takes precedence over `config.fixed_params`; other
+keywords, such as the ODE solver settings, go to `continuation_branch`.
+
+# References
+- W. Govaerts, R. Khoshsiar Ghaziani, Yu. A. Kuznetsov, H. G. E. Meijer, "Numerical Methods for Two-Parameter Local
+  Bifurcation Analysis of Maps", SIAM J. Sci. Comput. 29 (2007), https://doi.org/10.1137/060653858
 """
 function codim2_curve(sys::DynamicalSystem,
                       config::Codim2Config;
@@ -347,27 +330,17 @@ function codim2_curve(sys::DynamicalSystem,
     )
 end
 
-# ============================================================================
-# Defining-system engine
-#
-# Continues the codim-1 bifurcation condition of a fixed point of the
-# period-`N` map (discrete iterate or Poincaré return map) in the secondary
-# parameter. Augmented unknown z = [x; v; p1] with residual
-#
-#   R(z, p2) = [ F^N(x; p1, p2) - x
-#                (D_x F^N(x; p1, p2) + s I) v      s = +1 (:pd), -1 (:fold)
-#                c' v - 1 ]
-#
-# so R(z, p2) = 0 defines the locus (p1(p2), p2) together with the defining
-# eigenvector v (multiplier -1 for :pd, +1 for :fold). The bordered row keeps
-# v away from zero; c is frozen at the seed eigenvector. The augmented system
-# is continued with pseudo-arclength continuation, so the curve may fold back
-# in either parameter.
-# ============================================================================
+# --- defining-system engine ---
 
+# Unknowns z and equations at a given secondary parameter, with G the `period`-fold map and p1 the primary parameter:
+#
+#   :pd, :fold   z = [x; v; p1]           G(x) = x,  (DG + s I) v = 0,  c'v = 1,  s = +1 (:pd) or -1 (:fold)
+#   :ns          z = [x; w1; w2; θ; p1]   G(x) = x,  DG w = exp(iθ) w with w = w1 + i w2,  c'w1 = 1,  c'w2 = 0
+#
+# c is taken from the eigenvector at the seed and stays fixed; its equations exclude the zero vector.
 _codim2_defining_shift(kind::Symbol) = kind === :pd ? 1.0 : -1.0
 
-"Parameter injection that preserves dual-number types flowing through AD."
+# Unlike `inject_param`, this keeps dual numbers.
 function _codim2_inject_any(base::AbstractVector, index::Int, value, linked::Vector{Int})
     T = promote_type(eltype(base), typeof(value))
     out = Vector{T}(undef, length(base))
@@ -381,12 +354,8 @@ function _codim2_inject_any(base::AbstractVector, index::Int, value, linked::Vec
     return out
 end
 
-"""
-Map operators for the defining system: `apply(x, pv)` evaluates the period-`N`
-map (returns `nothing` when a Poincaré return cannot be found) and
-`jacobian(x, pv)` its state derivative. The third value reports whether the
-operators are automatic-differentiation capable end to end.
-"""
+# Returns the `period`-fold map, its state derivative, whether both accept dual numbers, and the finite-difference
+# step. Map and derivative return `nothing` if no Poincaré return is found.
 function _codim2_defining_operators(sys::DiscreteMap, config::Codim2Config, period::Int; kwargs...)
     dim = sys.dim
     apply = (x, pv) -> begin
@@ -438,7 +407,6 @@ function _codim2_defining_operators(sys::ContinuousODE, config::Codim2Config, pe
     return apply, jac, false, ode.fd_step
 end
 
-"Real, normalized eigenvector of `Jm` for the eigenvalue nearest the defining multiplier."
 function _codim2_null_vector(Jm::AbstractMatrix, kind::Symbol)
     target = kind === :pd ? -1.0 : 1.0
     decomposition = eigen(Matrix{ComplexF64}(Jm))
@@ -452,7 +420,6 @@ function _codim2_null_vector(Jm::AbstractMatrix, kind::Symbol)
     return v ./ nv, abs(decomposition.values[idx] - target)
 end
 
-"Branch-point state closest in parameter to `p_target`."
 function _codim2_state_near_param(branch::BranchResult, p_target::Float64, dim::Int)
     points = _branch_points(branch)
     isempty(points) && throw(ArgumentError("Anchor-slice branch carries no points to seed the defining system."))
@@ -460,7 +427,6 @@ function _codim2_state_near_param(branch::BranchResult, p_target::Float64, dim::
     return _branch_point_state(points[best], dim)
 end
 
-"Conservative curve-leg continuation settings derived from the secondary grid."
 function _codim2_default_curve_continuation(config::Codim2Config)
     span = config.second_max - config.second_min
     span > 0 || throw(ArgumentError(
@@ -518,13 +484,8 @@ function _codim2_curve_folds(res)
     return folds
 end
 
-"""
-Anchor-slice candidates for the defining-system engine. Casts a wide net —
-special points of the requested kind, `:bp`/`:fold` points (BifurcationKit's
-residual convention labels a map-multiplier +1 crossing `:bp`), and
-stability-flag flips — because every candidate is subsequently verified
-against the actual return-map multiplier gap before seeding.
-"""
+# Takes in more points than those of `kind`: BifurcationKit labels a multiplier at +1 as `:bp`, and a change of
+# stability can have any cause. The caller checks the multipliers of every candidate.
 function _codim2_defining_anchor_candidates(sys::DynamicalSystem,
                                             branch::BranchResult,
                                             slice_params::Vector{Float64},
@@ -563,14 +524,8 @@ function _codim2_defining_anchor_candidates(sys::DynamicalSystem,
     return deduped
 end
 
-"""
-Forward-difference Jacobian with columns evaluated across threads. Uses the
-same per-column stencil as `_fd_jacobian`; the win is wall-time when each
-column evaluation is expensive (ODE defining systems: every column costs
-Poincaré-return integrations). Each column is computed independently with the
-same arithmetic as the serial stencil, so the result is bitwise identical to
-`_fd_jacobian` at any thread count.
-"""
+# Same differences as `_fd_jacobian`, so the result is identical. For a flow every column needs several
+# Poincaré returns, which is worth the threads.
 function _codim2_fd_jacobian_threaded(F, x, delta::Float64)
     x0 = collect(Float64, x)
     Fx = F(x0)
@@ -584,13 +539,7 @@ function _codim2_fd_jacobian_threaded(F, x, delta::Float64)
     return J
 end
 
-"""
-Seed data for the Neimark-Sacker defining system: the complex eigenpair of `Jm`
-closest to the unit circle (excluding near-real eigenvalues), returned as
-rotated/scaled real and imaginary eigenvector parts (`c'w1 = 1`, `c'w2 = 0`),
-the multiplier angle, the bordering vector, and the gap `| |mu| - 1 |`.
-Returns `nothing` when no complex pair exists.
-"""
+# Eigenpair nearest to the unit circle, or `nothing` if all eigenvalues are real.
 function _codim2_ns_seed(Jm::AbstractMatrix)
     decomposition = eigen(Matrix{ComplexF64}(Jm))
     best_index = 0
@@ -647,7 +596,6 @@ function _codim2_defining_curve(sys::DynamicalSystem,
         "Codim2Config/base params require at least $max_required_index parameters, got $(length(base_params))."
     ))
 
-    # --- Anchor slice: locate one point on the locus with the slice machinery.
     p2_seed = _codim2_anchor_second(config)
     slice_params = inject_param(base_params, config.second_param_index, p2_seed, config.second_linked_param_indices)
     anchor_branch = continuation_branch(sys, primary, period;
@@ -656,10 +604,8 @@ function _codim2_defining_curve(sys::DynamicalSystem,
     isempty(candidates) && throw(ArgumentError(
         "Defining-system seeding found no candidate stability change on the anchor slice at secondary value $(p2_seed)."))
 
-    # Rank anchor candidates by how close a return-map multiplier actually is to
-    # the defining condition (-1 for :pd, +1 for :fold, the unit circle for :ns).
-    # Stability-flip candidates can come from any multiplier exit, so ranking by
-    # the gap keeps a mislabeled flip from seeding the wrong defining system.
+    # Candidates are ranked by the distance of a multiplier from its critical value, so that a change of stability
+    # of another kind does not become the seed.
     apply, map_jacobian, ad_capable, fd_step = _codim2_defining_operators(sys, config, period; kwargs...)
     scored = Tuple{Float64, Float64, Vector{Float64}, Any}[]
     for candidate in sort(candidates)
@@ -686,7 +632,6 @@ function _codim2_defining_curve(sys::DynamicalSystem,
         "$(defining_target) (closest gap $(seed_gap)); the detected stability change is " *
         "likely a different bifurcation kind. Adjust the anchor slice or bifurcation_kind."))
 
-    # --- Defining-system residual (augmented unknown layout per kind).
     if kind === :ns
         c_vec = seed_payload.c
         nz = 3 * dim + 2
@@ -734,19 +679,14 @@ function _codim2_defining_curve(sys::DynamicalSystem,
         (z, pt) -> _fd_jacobian(zz -> R(zz, pt), z, fd_step)
     end
 
-    # --- Polish the seed onto the locus at fixed p2.
-    # Only the step-size/bounds/Newton fields of curve_continuation are used;
-    # its param_index/linked_param_indices do not apply because the augmented
-    # problem is continued through a synthetic lens on the secondary parameter
-    # (injection uses second_param_index/second_linked_param_indices).
+    # The parameter indices of `curve_continuation` are ignored: the continuation always runs in the secondary
+    # parameter given by `second_param_index` and `second_linked_param_indices`.
     curve_cfg = isnothing(config.curve_continuation) ? _codim2_default_curve_continuation(config) : config.curve_continuation
     z0, converged = _codim2_newton_polish(R, Jaug, z0, (p = p2_seed,), curve_cfg.newton_tol, max(curve_cfg.newton_max_iter, 20))
     converged || throw(ArgumentError(
         "Defining-system seed failed to converge at (primary=$(p1_seed), secondary=$(p2_seed)); " *
         "eigenvalue gap to the $(kind) condition was $(seed_gap). Adjust the anchor slice or Newton settings."))
 
-    # --- Pseudo-arclength continuation of the augmented system in p2.
-    # A fresh problem per leg keeps the two directions independent.
     lens = (@optic _.p)
     build_prob = (z_start, p_start) -> if ad_capable
         BifurcationProblem(R, copy(z_start), (p = p_start,), lens; record_from_solution=_default_record)
@@ -762,12 +702,9 @@ function _codim2_defining_curve(sys::DynamicalSystem,
         max_steps=curve_cfg.max_steps, newton_options=newton_opts,
         detect_bifurcation=0, a=curve_cfg.a,
         detect_fold=curve_cfg.detect_fold, save_sol_every_step=1)
-    # PALC's initial tangent orientation on the augmented system does not
-    # reliably follow the sign of `ds` in the parameter (the tangent is
-    # normalized over the full augmented state), so tracing "backward" and
-    # "forward" legs manually can walk the same direction twice. BifurcationKit's
-    # `bothside` handles the two-sided trace correctly; retry with reduced steps
-    # on seed-local failures.
+    # The initial tangent does not reliably follow the sign of `ds`, because it is normalised over the whole extended
+    # state. Two runs with opposite `ds` can therefore trace the same side twice, so `bothside` is used. A failed run
+    # is repeated with a smaller step.
     run_curve() = begin
         step = abs(curve_cfg.ds)
         for _ in 1:3

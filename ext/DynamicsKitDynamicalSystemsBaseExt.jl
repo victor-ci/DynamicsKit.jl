@@ -1,7 +1,3 @@
-"""
-Package extension converting DynamicsKit systems into DynamicalSystems.jl systems
-(`to_dynamicalsystem`).
-"""
 module DynamicsKitDynamicalSystemsBaseExt
 
 using DynamicsKit

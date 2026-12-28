@@ -1,10 +1,15 @@
 """
-    continuation_branch_diagnostics(sys, branch, base_params; kwargs...) -> Dict
+    continuation_branch_diagnostics(sys, branch::BranchResult, base_params; kwargs...) -> Dict{String, Any}
 
-Compute scientific diagnostics for a continuation branch: residual norms of the
-period map and multiplier/Floquet spectra at recorded branch points. `max_points`
-limits expensive evaluations by uniformly sampling the branch; `max_points <= 0`
-evaluates every point.
+Residuals `norm(f^period(x) - x)` and multipliers at the recorded points of a branch, with summary values.
+
+`"status"` is `"ok"`, `"warning"` if the largest residual exceeds `residual_warning_threshold` or an evaluation
+failed, or `"unavailable"` if the system has no parameter of the name stored in the branch. Failed evaluations
+are `NaN`, are left out of maxima and medians, and count as unstable. A point is stable if all moduli are at most
+`1 + stability_tol`.
+
+`max_points` limits the evaluation to points spread evenly along the branch; `0` evaluates all. For a flow the
+solver keywords and `ode_jacobian_method` (`:finite_difference` or `:variational`) are accepted.
 """
 function continuation_branch_diagnostics(sys::DynamicalSystem,
                                          branch::BranchResult,
@@ -147,14 +152,7 @@ function continuation_branch_diagnostics(sys::DynamicalSystem,
     )
 end
 
-"""
-Compact signature used to compare candidate branches without repeatedly rescanning
-branch points. Samples the first state coordinate at quartile positions (25 %, 50 %,
-75 %) along the branch rather than the midpoint alone, so two morphologically
-distinct branches that happen to cross at the midpoint are not conflated.
-
-`sample_states` is empty for an empty branch.
-"""
+# Three samples along the branch, because different branches can cross at the midpoint.
 function _branch_signature(branch::BranchResult)
     points = _branch_points(branch)
     isempty(points) && return (period=branch.period, param_min=NaN, param_max=NaN, sample_states=Float64[])
@@ -174,7 +172,6 @@ function _branch_signature(branch::BranchResult)
     )
 end
 
-"""Check a candidate branch signature against previously accepted signatures."""
 function _is_duplicate_signature(candidate_signature,
                                  existing_signatures,
                                  param_tol::Float64,
@@ -192,7 +189,6 @@ function _is_duplicate_signature(candidate_signature,
     return false
 end
 
-"""Detect whether a newly generated branch duplicates one that was already found."""
 function _is_duplicate_branch(candidate::BranchResult, existing::Vector{BranchResult},
                               param_tol::Float64, state_tol::Float64)
     candidate_signature = _branch_signature(candidate)
@@ -200,7 +196,6 @@ function _is_duplicate_branch(candidate::BranchResult, existing::Vector{BranchRe
     return _is_duplicate_signature(candidate_signature, existing_signatures, param_tol, state_tol)
 end
 
-"""Run continuation in a single direction for a continuous-time Poincaré-map problem."""
 function _run_continuation_direction(prob, config::ContinuationConfig;
                                      p_min::Float64,
                                      p_max::Float64,
@@ -251,7 +246,6 @@ function _run_continuation_direction_safe(prob_builder::Function, config::Contin
     end
 end
 
-"""Merge backward and forward continuation runs into a complete branch ordered by parameter."""
 function _merge_continuation_branches(backward, forward)
     points = Any[]
     specials = Any[]
@@ -275,14 +269,12 @@ function _merge_continuation_branches(backward, forward)
     CombinedBranchResult(points, specials)
 end
 
-"""Summary of what a re-seeded continuation direction did (surfaced via the `on_reseed` callback)."""
 struct ReseedDiagnostics
     attempt_count::Int
     reseed_params::Vector{Float64}
     termination_reason::Symbol
 end
 
-"""Recorded points of a continuation segment (raw ContResult or CombinedBranchResult)."""
 _segment_points(result) = collect(result.branch)
 
 function _segment_specials(result)
@@ -293,7 +285,6 @@ function _segment_specials(result)
     end
 end
 
-"""Append a continuation segment, dropping a duplicate seam point shared with the accumulator."""
 function _append_segment!(points::Vector{Any}, specials::Vector{Any}, result;
                           param_tol::Float64=1e-9, state_tol::Float64=1e-8)
     seg_points = _segment_points(result)
@@ -310,7 +301,6 @@ function _append_segment!(points::Vector{Any}, specials::Vector{Any}, result;
     return points
 end
 
-"""Linear least-squares extrapolation of the trailing (param → coordinate) trend to `p_query`."""
 function _extrapolate_state(tail_params::Vector{Float64}, tail_states::Vector{Vector{Float64}},
                             p_query::Float64)
     n = length(tail_params)
@@ -328,7 +318,6 @@ function _extrapolate_state(tail_params::Vector{Float64}, tail_states::Vector{Ve
     return x_query
 end
 
-"""Per-coordinate sample standard deviation of the trailing states (search-box width proxy)."""
 function _coord_spread(tail_states::Vector{Vector{Float64}})
     n = length(tail_states)
     dim = length(tail_states[end])
@@ -341,12 +330,8 @@ function _coord_spread(tail_states::Vector{Vector{Float64}})
     return spread
 end
 
-"""
-Run continuation in one direction, automatically re-seeding when the branch dies in the
-interior. `prob_from_seed(x_seed, p_seed)` builds a fresh BifurcationProblem; `reseed_skeleton(
-p_query, x_extrap, lo, hi)` returns candidate states (already filtered to the correct period).
-Returns `(CombinedBranchResult, ReseedDiagnostics)`.
-"""
+# `prob_from_seed(x, p)` builds a new problem. `reseed_skeleton(p, x, lo, hi)` returns states of orbits with the
+# right period inside the box.
 function _run_continuation_direction_with_reseed(prob_from_seed::Function,
                                                  reseed_skeleton::Function,
                                                  config::ContinuationConfig,
@@ -442,7 +427,6 @@ function _run_continuation_direction_with_reseed(prob_from_seed::Function,
     return CombinedBranchResult(points, specials), ReseedDiagnostics(length(reseed_params), reseed_params, reason)
 end
 
-"""Trace a complete continuous-time branch by continuing from the seed in both directions."""
 function _complete_continuous_branch(prob_builder::Function, config::ContinuationConfig, p0::Float64;
                                      on_error::Union{Nothing, Function}=nothing,
                                      reseed_cfg::ReseedConfig=ReseedConfig(),
@@ -503,5 +487,4 @@ function _complete_continuous_branch(prob_builder::Function, config::Continuatio
     return _merge_continuation_branches(backward, forward)
 end
 
-"""Extract the recorded branch points as a concrete vector."""
 _branch_points(result::BranchResult) = collect(result.branch.branch)

@@ -1,22 +1,16 @@
 """
-Configuration types for analysis algorithms.
-"""
+    BruteForceConfig(; param_min, param_max, kwargs...)
 
-"""
-    BruteForceConfig
-
-Configuration for brute-force bifurcation diagram generation.
+Settings of a one-parameter sweep.
 
 # Fields
-- `param_min`: Minimum bifurcation parameter value
-- `param_max`: Maximum bifurcation parameter value
-- `param_steps`: Number of parameter steps
-- `iterations`: Total iterations per parameter value
-- `transient`: Number of initial iterations to discard
-- `param_index`: Which parameter to vary (index into params vector)
-- `fixed_params`: Values for non-varied parameters
- - `linked_param_indices`: Additional parameter slots that should be set to the same swept value
- - `min_crossing_time`: time after the start during which section crossings are ignored, if the start is not on the section; limited to 1 % of `tspan_hint` (continuous-time systems)
+- `param_min`, `param_max`, `param_steps`: sweep with `param_steps + 1` values, both ends included.
+- `iterations`, `transient`: map iterations or Poincaré returns per value, and how many of them are discarded.
+- `param_index`: position of the swept parameter in the parameter vector.
+- `linked_param_indices`: further positions that take the swept value.
+- `fixed_params`: full parameter vector; the swept positions are overwritten.
+- `min_crossing_time`: time during which section crossings are ignored after a start that is not on the
+  section, limited to 1 % of `tspan_hint`. Maps ignore it.
 """
 @with_kw struct BruteForceConfig
     param_min::Float64
@@ -32,26 +26,21 @@ Configuration for brute-force bifurcation diagram generation.
 end
 
 """
-    LyapunovConfig
+    LyapunovConfig(; param_min, param_max, kwargs...)
 
-Configuration for a 1D largest-Lyapunov-Exponent parameter sweep.
+Settings of `lyapunov_diagram`, a one-parameter sweep of the largest Lyapunov exponent.
 
 # Fields
-- `param_min`, `param_max`, `param_steps`: Bifurcation-parameter sweep range
-- `param_index`: Which parameter to vary
-- `linked_param_indices`: Additional parameter slots set to the same swept value
-- `fixed_params`: Base parameter vector for non-varied parameters
-- `transient`: Steps / Poincare returns discarded before estimation
-- `iterations`: Renormalized steps / returns used for the finite-time estimate
-- `perturbation`: Initial trajectory separation for the two-trajectory estimator
-- `neutral_tolerance`: Absolute exponent threshold used to classify near-neutral samples
-- `divergence_cutoff`: Optional state-amplitude cutoff; `Inf` disables bailout
-- `min_crossing_time`: time after the start during which section crossings are ignored, if the start is not on the section; limited to 1 % of `tspan_hint` (continuous-time systems)
-- `method`: `:auto` (default), `:variational`, or `:two_trajectory`. For a `DiscreteMap`, `:auto`
-  takes the tangent map through the forward-mode Jacobian when the map accepts dual numbers and the
-  two-trajectory estimator otherwise; `:variational` requires the tangent map. For a `ContinuousODE`
-  the diagram uses the two-trajectory Poincaré-return estimator, and only `:auto` and
-  `:two_trajectory` are accepted; use `lyapunov_field` for the variational flow estimator.
+- `param_min`, `param_max`, `param_steps`, `param_index`, `linked_param_indices`, `fixed_params`,
+  `min_crossing_time`: see `BruteForceConfig`.
+- `transient`, `iterations`: map iterations or Poincaré returns discarded, and used for the estimate.
+- `perturbation`: initial distance of the two trajectories (`:two_trajectory` only).
+- `neutral_tolerance`: exponents this close to zero are classified as neutral.
+- `divergence_cutoff`: state amplitude that counts as diverged; `Inf` disables the test.
+- `method`: `:variational` (one tangent vector), `:two_trajectory` (two nearby trajectories, renormalised) or
+  `:auto`. For a map, `:auto` takes `:variational` if the map accepts dual numbers and both methods agree in a
+  short check, otherwise `:two_trajectory`. For a flow only `:auto` and `:two_trajectory` are accepted;
+  `lyapunov_field` offers the variational estimate.
 """
 @with_kw struct LyapunovConfig
     param_min::Float64
@@ -81,25 +70,15 @@ Configuration for a 1D largest-Lyapunov-Exponent parameter sweep.
 end
 
 """
-    LyapunovSpectrumConfig
+    LyapunovSpectrumConfig(; kwargs...)
 
-Configuration for a full Lyapunov-spectrum estimate at a single operating point via
-the Benettin/QR (tangent-space) method. Distinct from `LyapunovConfig`, which sweeps
-one parameter and estimates only the largest exponent with the two-trajectory method.
-
-The same fields drive both the discrete-map and continuous-flow estimators, but a few
-carry a method-specific unit:
+Settings of `lyapunov_spectrum`, the Lyapunov exponents at one parameter point by repeated QR factorisation.
 
 # Fields
-- `k`: Number of exponents to track from the top of the spectrum. `0` selects the full
-  state dimension. Must satisfy `1 <= k <= dim`.
-- `transient`: Reorthonormalization intervals discarded before accumulation, letting the
-  tangent frame align with the leading covariant directions. For discrete maps one
-  interval is one map iteration; for flows it is one `renorm_dt` window.
-- `steps`: Reorthonormalization intervals accumulated into the estimate.
-- `renorm_dt`: Flow-only integration time between successive QR reorthonormalizations.
-  Ignored for discrete maps (one iteration per interval).
-- `divergence_cutoff`: Optional state-amplitude bailout; `Inf` disables it.
+- `k`: number of exponents, largest first; `0` takes all, one per state variable.
+- `transient`, `steps`: factorisation intervals discarded, and used for the estimate.
+- `renorm_dt`: length of one interval in flow time. For a map the interval is one iteration.
+- `divergence_cutoff`: see `LyapunovConfig`.
 """
 @with_kw struct LyapunovSpectrumConfig
     k::Int = 0
@@ -115,26 +94,24 @@ carry a method-specific unit:
 end
 
 """
-    ContinuationConfig
+    ContinuationConfig(; p_min, p_max, kwargs...)
 
-Configuration for branch continuation via BifurcationKit.
+Settings of pseudo-arclength continuation with BifurcationKit.
+
+`dsmin <= abs(ds) <= dsmax` must hold.
 
 # Fields
-- `p_min`: Minimum bifurcation parameter
-- `p_max`: Maximum bifurcation parameter
-- `ds`: Initial step size (sign determines direction)
-- `dsmax`: Maximum step size
-- `dsmin`: Minimum step size
-- `max_steps`: Maximum continuation steps
-- `newton_tol`: Newton solver tolerance
-- `newton_max_iter`: Maximum Newton iterations
-- `detect_bifurcation`: Bifurcation detection level (0–3)
-- `param_index`: Which parameter to vary
- - `linked_param_indices`: Additional parameter slots that should follow the same continuation value
-- `a`: PALC step-adaptation aggressiveness factor (BifurcationKit default 0.5; higher allows larger ds changes per step)
-- `detect_fold`: Record fold/limit points in `specialpoint` (BifurcationKit default true)
-- `save_sol_every_step`: Save the full solution every N steps; must be > 0 so `branch.sol` carries full state vectors (needed by re-seeding)
-- `ode_jacobian_method`: Continuous-ODE Poincaré-map derivative method (`:finite_difference` or `:variational`)
+- `p_min`, `p_max`: parameter interval of the branch.
+- `ds`, `dsmin`, `dsmax`: initial, smallest and largest arclength step. A branch is followed in both directions
+  from its seed, so the sign of `ds` has no effect; `CollocationConfig` with `bothside=false` is the exception.
+- `max_steps`: step limit per direction.
+- `newton_tol`, `newton_max_iter`: residual tolerance and iteration limit of the corrector.
+- `detect_bifurcation`: `0` off, `1` eigenvalues only, `2` bifurcations detected, `3` also located by bisection.
+- `param_index`, `linked_param_indices`: see `BruteForceConfig`.
+- `a`: strength of the step-size adaptation; a larger value changes the step faster.
+- `detect_fold`: record folds among the special points.
+- `save_sol_every_step`: the full state is stored at every n-th point. Re-seeding reads these states.
+- `ode_jacobian_method`: derivative of the Poincaré map of a flow, `:finite_difference` or `:variational`.
 """
 @with_kw struct ContinuationConfig
     p_min::Float64
@@ -169,32 +146,20 @@ Configuration for branch continuation via BifurcationKit.
 end
 
 """
-    CollocationConfig
+    CollocationConfig(; continuation, kwargs...)
 
-Configuration for full-orbit periodic-orbit continuation by orthogonal collocation, as
-an alternative to the default Poincaré return-map shooting. The whole time-parameterized
-orbit and its period are continued as a boundary-value problem (a mesh of `ntst`
-intervals with degree-`m` polynomials plus a phase condition), rather than a fixed point
-of the return map.
+Settings of `continuation_orbit_collocation`, which continues a periodic orbit together with its period.
 
 # Fields
-- `continuation`: Primary-axis continuation settings (`param_index`, `p_min`/`p_max`,
-  `ds`/`dsmax`/`dsmin`, `max_steps`, `newton_tol`, `a`, `linked_param_indices`). The
-  return-map-specific fields (`detect_bifurcation`, `ode_jacobian_method`,
-  `save_sol_every_step`, `detect_fold`) are not used by the collocation path.
-- `ntst`: Number of mesh intervals for the collocation discretization.
-- `m`: Polynomial degree per interval (Gauss collocation points).
-- `mesh_adapt`: Enable BifurcationKit mesh adaptation during continuation.
-- `newton_max_iter`: Newton budget for the orbit corrector. Collocation's first
-  correction is heavier than the return-map solve, so this defaults higher than
-  `ContinuationConfig.newton_max_iter`.
-- `settle_time`: Flow time integrated from the seed to settle onto the attractor before
-  the orbit seed is extracted.
-- `seed_span_factor`: The seed orbit is integrated over `seed_span_factor` periods to
-  give the collocation initial guess a full cycle with margin.
-- `optimal_period`: Let BifurcationKit refine the seed period around the estimate.
-- `bothside`: Continue in both parameter directions from the seed (as the shooting
-  branches do), so a mid-window seed covers the whole `[p_min, p_max]` range.
+- `continuation`: `ContinuationConfig` of the parameter. Its `newton_max_iter`, `detect_bifurcation`,
+  `detect_fold`, `save_sol_every_step` and `ode_jacobian_method` are ignored.
+- `ntst`, `m`: number of mesh intervals, and polynomial degree on each.
+- `mesh_adapt`: adapt the mesh along the branch.
+- `newton_max_iter`: iteration limit of the orbit corrector.
+- `settle_time`: flow time integrated before the seed orbit is taken.
+- `seed_span_factor`: length of the seed trajectory in periods.
+- `optimal_period`: let BifurcationKit refine the period of the seed.
+- `bothside`: continue in both directions; otherwise the sign of `continuation.ds` gives the direction.
 """
 @with_kw struct CollocationConfig
     continuation::ContinuationConfig
@@ -214,56 +179,33 @@ of the return map.
 end
 
 """
-    ConnectingOrbitConfig
+    ConnectingOrbitConfig(; continuation, kwargs...)
 
-Configuration for continuing a connecting orbit with the projection
-boundary-condition method. Covers homoclinic connections to an equilibrium,
-heteroclinic connections between two saddles, and homoclinic connections to a
-saddle periodic orbit.
-
-The orbit is discretized on a uniform trapezoidal mesh of `n_mesh` intervals in
-rescaled time; the saddle equilibria (or the saddle cycle's Floquet data) are
-solved alongside the orbit and the endpoints are pinned to the linear
-stable/unstable subspaces by projection boundary conditions. A damped
-pseudo-inverse fallback corrector (`use_fallback`) rescues predictor points
-where the primary Newton corrector stalls, and its use is recorded in the
-result provenance.
+Settings for homoclinic and heteroclinic orbits, computed on a finite time interval with projection boundary
+conditions.
 
 # Fields
-- `continuation`: Secondary-axis continuation settings (`param_index`,
-  `p_min`/`p_max`, `ds`/`dsmax`/`dsmin`, `max_steps`, `newton_tol`,
-  `newton_max_iter`). `param_index` selects the free secondary parameter.
-- `kind`: `:homoclinic`, `:heteroclinic`, `:saddle_cycle`, or
-  `:cycle_connection`.
-- `n_mesh`: Number of trapezoidal mesh intervals for the truncated orbit.
-- `max_return_time`: Cap on the truncation time `T`.
-- `detect_events`: Evaluate the standard HomCont eigenvalue test functions and
-  record sign-crossing special points along the locus.
-- `test_orbit_flip` / `test_inclination_flip`: Also evaluate the orbit-flip and
-  adjoint-transport inclination-flip test functions. Inclination-flip test
-  functions are only available when the relevant manifold has at least two
-  stable (or two unstable) eigenvalues; otherwise they are reported with an
-  `:unavailable` status rather than a fabricated value.
-- `use_fallback`: Enable the damped pseudo-inverse fallback corrector.
-- `fallback_max_iter`: Iteration budget for the fallback corrector.
-- `projector_refresh`: Recompute the frozen stable/unstable projectors every
-  `projector_refresh` Newton iterations during correction (`1` = every iteration,
-  default). Higher values freeze projectors for more iterations; this can speed
-  up costly corrections at the risk of slower convergence if the saddle moves
-  significantly between refreshes. Projectors are frozen to `Float64` because
-  `eigen`/`schur` cannot differentiate through `ForwardDiff.Dual` matrices.
-- `orbit_save_stride` / `max_saved_orbits`: Bounded retention of normalized
-  trajectories along the locus.
-- `bothside`: Continue in both secondary-parameter directions from the seed.
-- `source_index`: Which stored orbit of a source `OrbitBranchResult` seeds the
-  connection (`0` selects the long-period endpoint).
-- `provenance`: Free-form provenance string stored in the result diagnostics.
-- `epsilon_start` / `epsilon_end`: Endpoint distance from the source/target
-  saddle (equilibrium) or reference phase point (saddle-cycle). The BVP
-  boundary condition pins `|u(0) - xs|` to `epsilon_start` and
-  `|u(T) - xt|` to `epsilon_end`. `NaN` (the default) means derive the radius
-  from the seed orbit's natural endpoint distance; use an explicit positive
-  value to override it. Zero and negative values are rejected.
+- `continuation`: `ContinuationConfig` of the secondary parameter. Only `param_index`, the interval, the steps and
+  the Newton settings are used.
+- `kind`: `:homoclinic` or `:heteroclinic` (`connecting_orbit_continuation`), `:saddle_cycle`
+  (`saddle_cycle_homoclinic_continuation`) or `:cycle_connection` (`cycle_connection_continuation`).
+- `n_mesh`: intervals of the uniform trapezoidal mesh.
+- `epsilon_start`, `epsilon_end`: distance of the two orbit ends from the equilibrium, or from the reference point
+  of the cycle; `NaN` takes the distance of the seed orbit.
+- `max_return_time`: largest accepted length of the time interval; `Inf` sets no limit.
+- `detect_events`: evaluate the eigenvalue test functions and record their sign changes as special points
+  (`:homoclinic` and `:heteroclinic`).
+- `test_orbit_flip`, `test_inclination_flip`: include the flip test functions (`:homoclinic` with `detect_events`).
+  They need two eigenvalues on the tested side; otherwise the value is `NaN` with the status `:unavailable`.
+- `use_fallback`, `fallback_max_iter`: damped least-squares corrector for points where Newton's method stalls, and
+  its iteration limit.
+- `projector_refresh`: the projections onto the stable and unstable subspaces are recomputed every n-th Newton
+  iteration. `:saddle_cycle` ignores it.
+- `orbit_save_stride`, `max_saved_orbits`: every n-th orbit is stored, thinned to at most this number.
+- `bothside`: continue in both directions; otherwise only towards larger values of the secondary parameter.
+- `source_index`: stored orbit of an `OrbitBranchResult` used as the seed; `0` takes the one with the longest
+  period.
+- `provenance`: free text copied to the diagnostics of the result.
 """
 @with_kw struct ConnectingOrbitConfig
     continuation::ContinuationConfig
@@ -296,25 +238,18 @@ result provenance.
 end
 
 """
-    CycleConnectionSeedConfig
+    CycleConnectionSeedConfig(; kwargs...)
 
-Configuration for automatic saddle-cycle to saddle-cycle connecting-orbit seed
-discovery. The search samples source-cycle phases and unstable Floquet
-directions, integrates short initial offsets forward, and selects the trajectory
-segment that approaches the target cycle most closely.
+Settings of `cycle_connection_seed`, a search for a seed trajectory from one saddle cycle to another.
 
 # Fields
-- `source_phase_samples` / `target_phase_samples`: Number of cycle phases used
-  for source launches and target-distance checks.
-- `perturbation`: Distance from the source cycle along a normalized unstable
-  Floquet direction.
-- `max_time`: Maximum forward integration time from each source-phase launch.
-- `min_time`: Ignore candidate hits before this elapsed time.
-- `sample_count`: Saved time samples per candidate integration.
-- `distance_tolerance`: Required Euclidean approach distance to the target
-  cycle.
-- `max_directions`: Maximum number of right-unstable Floquet basis directions
-  sampled at each source phase.
+- `source_phase_samples`, `target_phase_samples`: points on the source cycle from which trajectories start, and
+  points on the target cycle to which the distance is measured.
+- `perturbation`: distance of the start from the source cycle, along an unstable Floquet direction.
+- `max_directions`: largest number of unstable directions tried at each source point, each with both signs.
+- `min_time`, `max_time`: time window in which the approach to the target cycle is searched.
+- `sample_count`: saved states per trajectory.
+- `distance_tolerance`: the search succeeds if the closest approach is within this distance.
 """
 @with_kw struct CycleConnectionSeedConfig
     source_phase_samples::Int = 24
@@ -337,11 +272,21 @@ segment that approaches the target cycle most closely.
 end
 
 """
-    FilippovGrazingConfig
+    FilippovGrazingConfig(; t_stop, kwargs...)
 
-Configuration for detecting orbit tangencies with a continuous-flow
-`SwitchingEvent` guard. A grazing point satisfies `h = 0`, `∇h⋅f = 0`, and a
-nonzero second normal derivative.
+Settings of `filippov_grazing_points`, which finds where a trajectory touches a switching boundary without crossing
+it.
+
+# Fields
+- `event_name`: switching event to test; `nothing` takes the first one of the system.
+- `t_start`, `t_stop`: time interval searched.
+- `sample_count`, `refine_iterations`: samples in this interval, and golden-section steps around each local
+  minimum.
+- `guard_tolerance`, `velocity_tolerance`: largest guard value and normal velocity at a grazing point.
+- `acceleration_tolerance`: a point with a smaller normal acceleration is reported as `:degenerate`.
+- `derivative_step`: finite-difference step of the normal acceleration.
+- `min_event_separation`: of two points closer in time than this, one is kept.
+- `maxiters`: step limit of the ODE solver.
 """
 @with_kw struct FilippovGrazingConfig
     event_name::Union{Nothing, String} = nothing
@@ -368,11 +313,22 @@ nonzero second normal derivative.
 end
 
 """
-    FilippovGrazingLocusConfig
+    FilippovGrazingLocusConfig(; grazing, primary_min, primary_max, secondary_min, secondary_max, kwargs...)
 
-Slice-based two-parameter grazing-locus configuration. On each secondary
-parameter value, the primary parameter is solved so the selected guard's
-minimum or maximum orbit margin reaches zero.
+Settings of `filippov_grazing_locus`, a grazing curve in the plane of two parameters.
+
+At each value of the secondary parameter, the primary parameter is found by bisection. This needs a sign change of
+the margin between `primary_min` and `primary_max`; without one the point is `:not_bracketed`.
+
+# Fields
+- `grazing`: `FilippovGrazingConfig` of the trajectory.
+- `primary_index`, `secondary_index`: positions of the two parameters in the parameter vector.
+- `primary_min`, `primary_max`: bisection interval.
+- `secondary_min`, `secondary_max`, `secondary_steps`: `secondary_steps + 1` values, both ends included.
+- `fixed_params`: full parameter vector; empty takes the default parameters of the system.
+- `margin`: which extreme value of the guard along the orbit is brought to zero, `:minimum` or `:maximum`.
+- `root_tolerance`: tolerance of the margin and of the width of the bisection interval.
+- `max_bisection_iterations`: limit of bisection steps.
 """
 @with_kw struct FilippovGrazingLocusConfig
     grazing::FilippovGrazingConfig
@@ -399,24 +355,24 @@ minimum or maximum orbit margin reaches zero.
 end
 
 """
-    ReseedConfig
+    ReseedConfig(; kwargs...)
 
-Controls automatic re-seeding when a continuation direction terminates prematurely in the
-parameter interior (not at a boundary, and not at a fold PALC already traversed). The branch's
-trailing trajectory is extrapolated, a targeted periodic-skeleton search is run there, and a
-seed of the same period is used to resume continuation. Disabled by default so existing
-continuation behavior is unchanged unless explicitly opted in (the atlas turns it on).
+Settings for resuming a continuation direction that ends inside the parameter interval without a fold.
+
+The last points are extrapolated by one step, an orbit of the same period is searched there, and the continuation
+starts again from it.
 
 # Fields
-- `enabled`: Master switch (default false)
-- `max_attempts`: Maximum re-seed attempts per continuation direction
-- `trailing_k`: Number of trailing branch points used to extrapolate the trajectory
-- `box_half_width_scale`: Skeleton search-box half-width = scale × trailing-state spread
-- `box_half_width_min`: Floor for the search-box half-width so the box never degenerates
-- `min_progress_dp`: A resumed segment must advance the parameter by at least this …
-- `min_progress_points`: … and add at least this many points, else the attempt is abandoned
-- `circulus_vitiosus_frac`: Abort if a re-seed query lands within this fraction of (p_max−p_min) of the original seed
-- `n_skeleton_initial`: Initial conditions handed to the targeted skeleton search
+- `enabled`: use re-seeding.
+- `max_attempts`: attempts per direction.
+- `trailing_k`: number of last points used for the extrapolation.
+- `box_half_width_scale`, `box_half_width_min`: half-width of the search box in each coordinate, as a multiple of
+  the standard deviation of the last points, and its lower limit.
+- `min_progress_dp`, `min_progress_points`: parameter distance and number of points that a resumed segment must
+  add; otherwise re-seeding stops.
+- `circulus_vitiosus_frac`: re-seeding also stops when the extrapolated parameter comes back to the first seed
+  within this fraction of the parameter interval.
+- `n_skeleton_initial`: initial conditions of the orbit search.
 """
 @with_kw struct ReseedConfig
     enabled::Bool = false
@@ -439,22 +395,23 @@ continuation behavior is unchanged unless explicitly opted in (the atlas turns i
 end
 
 """
-    BasinsConfig
+    BasinsConfig(; bif_param, x_min, x_max, y_min, y_max, kwargs...)
 
-Configuration for basins of attraction computation.
+Settings of `basins_of_attraction`, the period reached from each point of a grid of initial conditions.
 
 # Fields
-- `bif_param`: Fixed bifurcation parameter value
-- `max_period`: Maximum period to detect
-- `precision`: Tolerance for period detection
-- `iterations`: Total iterations per initial condition
-- `x_min`, `x_max`, `x_steps`: Grid for first state variable (initial condition)
-- `y_min`, `y_max`, `y_steps`: Grid for second state variable (initial condition)
-- `fixed_params`: Full parameter vector (bif_param overrides the relevant entry)
-- `param_index`: Which parameter slot holds the bifurcation parameter
-- `min_crossing_time`: time after the start during which section crossings are ignored, if the start is not on the section; limited to 1 % of `tspan_hint` (continuous-time systems)
-- `divergence_cutoff`: State amplitude beyond which a seed counts as diverged (`Inf`: only
-  non-finite states do); diverged seeds are labelled `-1`
+- `bif_param`, `param_index`, `fixed_params`: parameter value, its position in the parameter vector, and the full
+  vector in which it is replaced (empty if it is the only parameter).
+- `x_min`, `x_max`, `x_steps`, `y_min`, `y_max`, `y_steps`: grid of `x_steps + 1` by `y_steps + 1` initial
+  conditions.
+- `x_index`, `y_index`: positions of the two varied components in the state vector.
+- `ic_template`: full initial state for the other components; empty takes zeros.
+- `max_period`: longest period searched for.
+- `iterations`: map iterations or Poincaré returns per initial condition; the last `max_period + 1` are tested.
+- `precision`: largest distance between an orbit point and its return, relative to the norm of the state, and
+  absolute when that norm is below one.
+- `min_crossing_time`: see `BruteForceConfig`.
+- `divergence_cutoff`: state amplitude that counts as diverged; with `Inf` only a non-finite state does.
 """
 @with_kw struct BasinsConfig
     bif_param::Float64
@@ -470,11 +427,6 @@ Configuration for basins of attraction computation.
     fixed_params::Vector{Float64} = Float64[]
     param_index::Int = 1
     min_crossing_time::Float64 = 1e-6
-    # Which state dimensions the (x, y) grid axes vary, and the full-state fill
-    # for the non-gridded dimensions. Defaults reproduce the original behaviour
-    # (grid dims 1 and 2, all other dims start at 0). `ic_template`, when given,
-    # must have length `state dim`; its x_index / y_index entries are overwritten
-    # by the grid values.
     x_index::Int = 1
     y_index::Int = 2
     ic_template::Vector{Float64} = Float64[]
@@ -485,39 +437,34 @@ Configuration for basins of attraction computation.
 end
 
 """
-    BifurcationMapConfig
+    BifurcationMapConfig(; a_min, a_max, b_min, b_max, kwargs...)
 
-Configuration for 2D bifurcation map (two-parameter periodicity sweep).
+Settings of `bifurcation_map`, `lyapunov_field` and the coarse grid of `adaptive_bifurcation_map`.
+
+`reuse_neighbor_seeds` works only with `bifurcation_map` and without `multistability_initial_points`.
 
 # Fields
-- `a_min`, `a_max`, `a_steps`: Grid for first bifurcation parameter
-- `b_min`, `b_max`, `b_steps`: Grid for second bifurcation parameter
-- `a_index`, `b_index`: Parameter vector indices for the two swept parameters
-- `a_linked_param_indices`: Additional parameter slots set to the first axis value
-- `b_linked_param_indices`: Additional parameter slots set to the second axis value
-- `max_period`: Maximum period to detect
-- `precision`: Tolerance for period detection
-- `iterations`: Total iterations per grid point
-- `base_params`: Base parameter vector (both swept params override their entries)
-- `divergence_cutoff`: Optional state-amplitude cutoff; `Inf` disables bailout
-- `reuse_neighbor_seeds`: Reuse each grid point's final state as a neighbouring point's initial state
- - `neighbor_transient`: Optional reduced transient for neighbour-seeded cells after the first cell in a serpentine pass
- - `neighbor_tile_size_a`, `neighbor_tile_size_b`: Optional tile dimensions for deterministic neighbour traversal; `0` keeps the global (non-tiled) sweep
- - `multistability_initial_points`: Additional fixed initial conditions sampled per parameter cell for opt-in coexistence diagnostics
- - `lyapunov_enabled`: Compute optional largest-Lyapunov diagnostics for each map cell
- - `lyapunov_iterations`: Renormalized steps used for Lyapunov estimation; `0` selects an internal default
- - `lyapunov_transient`: Extra post-classification transient before Lyapunov estimation; `nothing` uses `20` steps, which turn
-   the separation (or tangent vector) towards the most expanding direction before the estimate starts
- - `lyapunov_perturbation`: Initial perturbation size for two-trajectory Lyapunov estimation (`:two_trajectory` method)
- - `lyapunov_neutral_tolerance`: Absolute exponent threshold for neutral/quasiperiodic candidates
- - `lyapunov_method`: Lyapunov estimation method — `:auto` (default), `:variational`, or `:two_trajectory`.
-   `:auto` resolves to `:variational` for `ContinuousODE` (tangent-space, normalized by flow time,
-   GPU-eligible when the system has a constant section normal). For `DiscreteMap` it resolves to
-   `:variational` (the tangent map through the forward-mode Jacobian, normalized per iteration) when
-   the map function accepts dual numbers, and to `:two_trajectory` otherwise; the method is resolved
-   once per analysis, so every cell uses the same one, and the result records it.
-   `:two_trajectory` keeps the coupled two-trajectory Poincaré estimator as an explicit cheap screen.
- - `min_crossing_time`: time after the start during which section crossings are ignored, if the start is not on the section; limited to 1 % of `tspan_hint` (continuous-time systems)
+- `a_min`, `a_max`, `a_steps`, `b_min`, `b_max`, `b_steps`: grid of `a_steps + 1` by `b_steps + 1` parameter
+  points.
+- `a_index`, `b_index`, `a_linked_param_indices`, `b_linked_param_indices`: positions of the two parameters in the
+  parameter vector, and further positions that take the same value.
+- `base_params`: values of the other parameters; missing entries are zero.
+- `max_period`, `precision`, `iterations`: see `BasinsConfig`, per grid point.
+- `divergence_cutoff`: see `BasinsConfig`.
+- `min_crossing_time`: see `BruteForceConfig`.
+- `reuse_neighbor_seeds`: start each grid point from the final state of the previous one. The result then depends
+  on the order in which the grid is traversed.
+- `neighbor_transient`: shorter transient for these starts; `nothing` keeps the full one.
+- `neighbor_tile_size_a`, `neighbor_tile_size_b`: size of the blocks that are traversed separately; `0` takes the
+  whole grid.
+- `multistability_initial_points`: further initial states per grid point. The most frequent period is stored.
+- `lyapunov_enabled`: also compute the largest Lyapunov exponent in `bifurcation_map`.
+- `lyapunov_transient`, `lyapunov_iterations`: steps discarded after the period test, and steps of the estimate.
+  `nothing` discards 20 steps; `0` iterations takes `8 * max_period`, at least 32.
+- `lyapunov_perturbation`, `lyapunov_neutral_tolerance`: see `LyapunovConfig`.
+- `lyapunov_method`: for a map as `method` in `LyapunovConfig`; the choice is made once for the whole grid. For a
+  flow in `lyapunov_field`, `:auto` is `:variational` with an exponent per unit time, and `:two_trajectory` gives
+  an exponent per Poincaré return on the CPU.
 """
 @with_kw struct BifurcationMapConfig
     a_min::Float64
@@ -561,17 +508,17 @@ Configuration for 2D bifurcation map (two-parameter periodicity sweep).
 end
 
 """
-    PhasePortraitConfig
+    PhasePortraitConfig(; kwargs...)
 
-Configuration for continuous-time phase portrait generation.
+Settings of `phase_portrait`.
 
 # Fields
-- `time_start`, `time_stop`: Integration interval
-- `tail_fraction`: Fraction of the trajectory retained for plotting after transient decay
-- `poincare_crossings`: Maximum number of Poincaré section crossings to retain
-- `min_crossing_time`: time after the start during which section crossings are ignored, if the start is not on the section; limited to 1 % of `tspan_hint` (continuous-time systems)
-- `max_saved_points`: Maximum number of trajectory samples retained from the solver (`0` keeps every saved step)
-- `maxiters`: Maximum ODE solver iterations
+- `time_start`, `time_stop`: integration interval.
+- `tail_fraction`: last fraction of the saved states that is kept.
+- `poincare_crossings`: number of section crossings, counted from `time_start`; `0` records none.
+- `min_crossing_time`: see `BruteForceConfig`.
+- `max_saved_points`: number of equally spaced samples; `0` saves every solver step.
+- `maxiters`: step limit of the ODE solver.
 """
 @with_kw struct PhasePortraitConfig
     time_start::Float64 = 0.0
@@ -584,17 +531,16 @@ Configuration for continuous-time phase portrait generation.
 end
 
 """
-    PowerSpectrumConfig
+    PowerSpectrumConfig(; kwargs...)
 
-Configuration for one-sided FFT spectrum estimation from a uniformly sampled time tail.
+Settings of `power_spectrum`.
 
 # Fields
-- `time_start`, `time_stop`: Integration interval
-- `dt`: Uniform sample interval
-- `tail_fraction`: Fraction of the saved signal retained for spectrum estimation
-- `window`: Spectral window (`:hann` or `:none`)
-- `state_index`: State coordinate to analyze
-- `maxiters`: Maximum ODE solver iterations
+- `time_start`, `time_stop`, `dt`: integration interval and sampling interval.
+- `tail_fraction`: last fraction of the samples that is transformed.
+- `window`: `:hann` or `:none`.
+- `state_index`: state variable that is transformed.
+- `maxiters`: step limit of the ODE solver.
 """
 @with_kw struct PowerSpectrumConfig
     time_start::Float64 = 0.0
@@ -613,36 +559,36 @@ Configuration for one-sided FFT spectrum estimation from a uniformly sampled tim
 end
 
 """
-    Codim2Config
+    Codim2Config(; continuation, second_min, second_max, kwargs...)
 
-Configuration for codimension-2 bifurcation-curve computation. Two engines are
-available: `:slice_tracking` assembles the curve from a family of independent
-1D continuation slices, while `:defining_system` continues the bifurcation
-condition itself in the secondary parameter via a minimally augmented defining
-system (period-doubling: `(DF^N + I)v = 0`; fold: `(DF^N - I)v = 0`) and
-returns a `Codim2ContinuationResult`.
+Settings of `codim2_curve`, a bifurcation curve in the plane of two parameters.
 
 # Fields
-- `continuation`: Primary-axis continuation settings (`param_index` chooses the
-  primary swept parameter)
-- `second_min`, `second_max`, `second_steps`: Secondary-parameter grid
-- `second_param_index`: Which parameter slot holds the secondary parameter
-- `second_linked_param_indices`: Additional slots tied to the secondary value
-- `fixed_params`: Full base parameter vector when the system has more than two parameters
-- `bifurcation_kind`: Target bifurcation kind (`:pd`, `:fold`, `:ns`; `:hopf` is accepted as an alias for `:ns`)
-- `endpoint_margin`: Reject detected candidates within this distance of the primary continuation endpoints
-- `tracking_tolerance`: Maximum primary-axis jump allowed when stitching neighbouring slice candidates (`nothing` picks a conservative default from the primary range)
-- `tracking_mode`: How per-slice candidates are promoted to the returned curve (`:nearest` stitches a continuous family, `:minimum`/`:maximum` choose an extremal candidate independently on each slice)
-- `anchor_second`: Secondary-parameter value used to seed the stitched curve (`nothing` uses the midpoint of the secondary range)
-- `anchor_candidate_index`: Which sorted candidate to pick on the anchor slice when multiple are present
-- `primary_seed_values`: Optional per-slice primary-parameter seed values used before each continuation slice; when omitted every slice reuses `fixed_params[continuation.param_index]`
-- `primary_min_values`, `primary_max_values`: Optional per-slice primary continuation bounds; when omitted every slice reuses `continuation.p_min` / `continuation.p_max`
-- `diagnostics_max_points`: Maximum branch points sampled when the period-doubling fallback uses branch diagnostics
-- `fallback_to_stability_flips`: When `true`, period-doubling curves fall back to stable/unstable flip detection if BifurcationKit does not emit explicit `:pd` special points
-- `threaded`: Opt-in multithreading (default `false`). Slice tracking runs independent continuation slices across threads; the defining-system engine threads the finite-difference augmented-Jacobian columns (ODE systems) and the per-sample curve diagnostics — the continuation walk itself is inherently sequential
-- `engine`: `:slice_tracking` (default) or `:defining_system`; the defining-system engine supports `bifurcation_kind` `:pd`, `:fold`, and `:ns` (`:hopf` alias included)
-- `curve_continuation`: Optional `ContinuationConfig` governing the defining-system curve leg; its `p_min`/`p_max`/`ds`/step/Newton fields apply to the **secondary** parameter (`nothing` derives conservative settings from `second_min`/`second_max`/`second_steps` and the primary Newton settings). Its `param_index`/`linked_param_indices`/`detect_bifurcation`/`ode_jacobian_method` fields are **ignored**: the leg always continues the secondary parameter (`second_param_index` + `second_linked_param_indices`) through a synthetic augmented problem
-- `curve_diagnostics`: When `true` (default), the defining-system engine records per-point fixed-point residual norms and return-map multipliers on the returned curve
+- `continuation`: `ContinuationConfig` of the primary parameter.
+- `second_min`, `second_max`, `second_steps`, `second_param_index`, `second_linked_param_indices`: values and
+  positions of the secondary parameter, as in `BruteForceConfig`.
+- `fixed_params`: full parameter vector. It may be empty if the system has only the two parameters.
+- `bifurcation_kind`: `:pd` (period doubling), `:fold`, or `:ns` (Neimark-Sacker; `:hopf` means the same).
+- `engine`: `:slice_tracking` continues a branch in the primary parameter at each secondary value and joins the
+  bifurcation points found. `:defining_system` solves for the orbit point, the critical eigenvector and the primary
+  parameter together and continues this solution in the secondary parameter.
+- `endpoint_margin`: bifurcation points this close to the ends of the primary interval are dropped.
+- `tracking_mode`: `:nearest` joins points of neighbouring slices; `:minimum` and `:maximum` take the outermost
+  point of each slice (slice tracking only).
+- `tracking_tolerance`: largest jump in the primary parameter between joined points; `nothing` takes a tenth of the
+  primary interval (slice tracking only).
+- `anchor_second`: secondary value at which the curve starts; `nothing` takes the middle.
+- `anchor_candidate_index`: which bifurcation point to start from if there are several. Slice tracking counts them
+  by increasing parameter, the defining system by how closely they meet the bifurcation condition.
+- `primary_seed_values`, `primary_min_values`, `primary_max_values`: start value and interval of the primary
+  parameter for each slice; empty takes `fixed_params` and `continuation` (slice tracking only).
+- `fallback_to_stability_flips`: also take changes of stability along the branch as bifurcation points. Slice
+  tracking does so for `:pd` when BifurcationKit reports none.
+- `diagnostics_max_points`: branch points examined for these changes; `0` examines all.
+- `curve_continuation`: `ContinuationConfig` of the secondary parameter for the defining system. Only the interval,
+  the steps, the Newton settings, `a` and `detect_fold` are used. `nothing` derives them from the secondary range.
+- `curve_diagnostics`: store residuals and multipliers along the curve (defining system only).
+- `threaded`: use Julia threads; the result is the same.
 """
 @with_kw struct Codim2Config
    continuation::ContinuationConfig
@@ -689,65 +635,54 @@ returns a `Codim2ContinuationResult`.
 end
 
 """
-    AtlasConfig
+    AtlasConfig(; brute_force, kwargs...)
 
-Configuration scaffold for the automatic continuation atlas workflow.
+Settings of `continuation_atlas`, which finds the periodic windows of an interval and continues their branches.
+
+A run stopped by `time_budget_s` or `max_recovery_attempts` is incomplete and cannot support a certificate.
 
 # Fields
-- `max_period`: Maximum period to classify when `periods` is not supplied explicitly
-- `periods`: Explicit set of periods to target; defaults to `1:max_period`
-- `brute_force`: Optional brute-force sweep settings override
-- `continuation`: Optional continuation settings override
-- `recon_steps`: Number of reconnaissance samples across the parameter window
-- `recon_precision`: Period-classification tolerance used during reconnaissance
-- `recon_calibration`: `:fixed` keeps `recon_precision`; `:auto` estimates a closure threshold from reconnaissance evidence
-- `recon_calibration_min_separation`: Required recurrence/noise scale separation for `:auto`
-- `recon_calibration_max_periodic_anchors`: Maximum Newton-verified periodic anchors used to estimate the noise floor
-- `recon_calibration_max_aperiodic_anchors`: Maximum confirmed aperiodic samples used to estimate the recurrence scale
-- `recon_calibration_transient_multiplier`: Extra-transient multiplier for aperiodic confirmation
-- `recon_calibration_newton_tol`: Newton tolerance used when verifying periodic anchors
-- `adaptive_recon`: Whether to insert extra reconnaissance samples before continuation
-- `adaptive_recon_max_samples`: Maximum number of extra reconnaissance samples
-- `adaptive_recon_max_depth`: Maximum midpoint-refinement passes
-- `adaptive_recon_confidence_threshold`: Periodic samples below this confidence trigger local refinement
-- `adaptive_recon_closure_gradient_factor`: Normalized closure-error jump that triggers refinement
-- `window_min_support`: Minimum number of reconnaissance samples required to keep a candidate window
-- `window_merge_gap`: Maximum number of uncertain samples allowed between compatible windows before merging
-- `seed_points_per_window`: Number of brute-force-derived seed points to keep per candidate window
-- `seed_box_padding`: Fractional padding added around local orbit clouds when building search boxes
-- `skeleton_retry_budget`: Number of targeted skeleton retries per candidate window
-- `continuation_retry_budget`: Number of continuation retries per recovered seed
-- `max_refinement_depth`: Maximum recursive gap-refinement depth
-- `max_total_windows`: Global cap on tracked candidate windows
-- `max_total_branches`: Global cap on recovered branches
-- `coverage_threshold`: Fraction of a window that must be covered before it is considered recovered
-- `branch_switching`: Request limited bifurcation-aware follow-up probes from recorded special points
-- `branch_switching_max_special_points`: Maximum special points to probe per branch
-- `branch_switching_max_branches`: Maximum switched branches to accept per atlas window
-- `branch_switching_window_fraction`: Local continuation half-window as a fraction of the continuation range
-- `branch_switching_perturbation_scale`: State-space search half-width scale around special-point seeds
-- `branch_switching_max_steps`: Maximum continuation steps for each local switched probe
-- `branch_switching_max_seed_candidates`: Maximum perturbed seed hints around each special point
-- `reuse_neighbor_seeds`: Request recycling successful skeleton seeds into nearby recovery attempts
-- `neighbor_seed_max_entries`: Maximum cached seeds per period
-- `neighbor_seed_max_distance_fraction`: Maximum reuse distance as a fraction of the continuation parameter span
-- `neighbor_seed_max_points`: Maximum cached seed hints injected into one recovery attempt
-- `threaded`: Whether atlas substeps may use Julia threads. A threaded run returns the same
-  records as a serial run with the same configuration.
-- `cache_enabled`: Whether atlas intermediate/final artifacts may be cached
-- `time_budget_s`: Optional wall-clock budget in seconds. When it binds, how far the search
-  got depends on machine speed and load, so the result is not reproducible between runs. The
-  result records `timeBudgetExceeded`, and `robust_chaos_certificate` treats such a search as
-  incomplete, so it cannot certify.
-- `max_recovery_attempts`: Optional cap on window-recovery searches. One attempt is one search for
-  a window's branches, whether the window comes from the reconnaissance or from a gap refinement;
-  the local reconnaissance of a refinement and branch-switching follow-ups are not counted. Attempts
-  are taken in the atlas's serial order, so a run stopped by this cap is reproducible; prefer it to
-  `time_budget_s` wherever a result will be cited. Windows and gaps the cap refuses stay in the
-  result, as `:unattempted` windows and `:budget_exhausted` gaps. The result records
-  `workBudgetExceeded` only when a search was refused, and a certificate then treats the search as
-  incomplete.
-- `reseed`: Targeted re-seed settings for continuation directions that die in the interior (enabled by default; a no-op when branches reach a boundary)
+- `max_period`, `periods`: periods to search; an empty `periods` takes `1:max_period`.
+- `brute_force`: `BruteForceConfig` of the interval. It must be given, although its default is `nothing`.
+- `continuation`: `ContinuationConfig` of the branches; `nothing` derives one from the interval of `brute_force`.
+- `recon_steps`, `recon_precision`: samples of the first sweep, and their closure tolerance (see `precision` in
+  `BasinsConfig`).
+- `recon_calibration`: `:fixed` uses `recon_precision`; `:auto` derives the tolerance from the closure errors of
+  confirmed periodic and aperiodic samples.
+- `recon_calibration_min_separation`: `:auto` is refused if the two error scales differ by a smaller factor.
+- `recon_calibration_max_periodic_anchors`, `recon_calibration_max_aperiodic_anchors`: samples used for each scale.
+- `recon_calibration_transient_multiplier`, `recon_calibration_newton_tol`: extra transient that confirms an
+  aperiodic sample, in lengths of the tested orbit, and Newton tolerance that confirms a periodic one.
+- `adaptive_recon`, `adaptive_recon_max_samples`, `adaptive_recon_max_depth`: add samples at midpoints, at most
+  this many, in at most this many passes.
+- `adaptive_recon_confidence_threshold`, `adaptive_recon_closure_gradient_factor`: a midpoint is added where the
+  confidence is lower, or the normalised closure error of two neighbours differs by more, than this.
+- `window_min_support`, `window_merge_gap`: samples needed for a window, and uncertain samples bridged inside one.
+- `seed_points_per_window`, `seed_box_padding`: seeds taken from the sweep, and margin of the search box as a
+  fraction of the orbit size.
+- `skeleton_retry_budget`, `continuation_retry_budget`: sweep samples tried per window, and continuation attempts
+  per seed, each with half the previous step.
+- `max_refinement_depth`: depth to which gaps between branches are searched again.
+- `max_total_windows`: largest number of windows.
+- `max_total_branches`: largest number of branches from one window search. Branch switching stops when the atlas
+  has this many.
+- `coverage_threshold`: fraction of a window that its branches must cover for the status `:recovered`.
+- `branch_switching`: also follow branches that start at special points.
+- `branch_switching_max_special_points`, `branch_switching_max_seed_candidates`, `branch_switching_max_branches`:
+  limits per branch, per special point and per window.
+- `branch_switching_window_fraction`, `branch_switching_perturbation_scale`, `branch_switching_max_steps`:
+  half-width of the parameter interval as a fraction of the full one, search distance relative to the state, and
+  step limit.
+- `auto_refine_sparse_branches`, `auto_refine_max_passes`: repeat sparse stretches of a branch with smaller steps,
+  in at most this many passes.
+- `reuse_neighbor_seeds`: try orbits found nearby as seeds.
+- `neighbor_seed_max_entries`, `neighbor_seed_max_distance_fraction`, `neighbor_seed_max_points`: stored orbits per
+  period, largest parameter distance as a fraction of the interval, and orbits tried per search.
+- `threaded`: use Julia threads; the result is the same.
+- `cache_enabled`: allow the `cache_file` keyword of `continuation_atlas`.
+- `time_budget_s`: time limit in seconds; `nothing` sets none. A run that reaches it cannot be reproduced exactly.
+- `max_recovery_attempts`: limit of window searches; `nothing` sets none. A run that reaches it is reproducible.
+- `reseed`: see `ReseedConfig`.
 """
 @with_kw struct AtlasConfig
     max_period::Int = 4
@@ -806,22 +741,14 @@ Configuration scaffold for the automatic continuation atlas workflow.
 end
 
 """
-    RefinementConfig
+    RefinementConfig(; from_param, to_param, kwargs...)
 
-Configuration for refining a specific interval of an existing continuation branch
-with finer step sizes to capture missed details.
+Settings of `refine_branch`, which repeats part of a branch with smaller steps.
 
 # Fields
-- `from_param`: Start of the parameter interval to refine
-- `to_param`: End of the parameter interval to refine
-- `ds`: Step size for the refined region (smaller than original)
-- `dsmax`: Maximum step size for the refined region
-- `dsmin`: Minimum step size
-- `max_steps`: Maximum continuation steps for the refined region
-- `newton_tol`: Newton solver tolerance
-- `newton_max_iter`: Maximum Newton iterations
-- `detect_bifurcation`: Bifurcation detection level (0–3)
-- `ode_jacobian_method`: Continuous-ODE Poincaré-map derivative method (`:finite_difference` or `:variational`)
+- `from_param`, `to_param`: ends of the parameter interval, in any order.
+- `ds`, `dsmin`, `dsmax`, `max_steps`, `newton_tol`, `newton_max_iter`, `detect_bifurcation`, `a`, `detect_fold`,
+  `save_sol_every_step`, `ode_jacobian_method`: see `ContinuationConfig`.
 """
 @with_kw struct RefinementConfig
     from_param::Float64
@@ -852,31 +779,6 @@ with finer step sizes to capture missed details.
     @assert ode_jacobian_method in (:finite_difference, :variational) "RefinementConfig.ode_jacobian_method must be :finite_difference or :variational"
 end
 
-"""
-    RobustChaosConfig
-
-Configuration for `robust_chaos_certificate`. Nests the three analysis-layer configs and adds
-per-layer threshold fractions for conservative pass/fail verdicts.
-
-All three nested configs must describe the same physical parameter slice: matching parameter
-indices, linked-parameter indices, non-varied base parameters, and Lyapunov/atlas intervals.
-`basins.bif_param` must lie within `[lyapunov.param_min, lyapunov.param_max]`. The atlas must
-carry non-`nothing` `brute_force` and `continuation` sub-configs.
-
-# Fields
-- `lyapunov`: `LyapunovConfig` for the parameter sweep; defines the certified interval
-- `atlas`: `AtlasConfig` for the continuation-atlas window search; must have a `brute_force`
-- `basins`: `BasinsConfig` for basin evaluation at `basins.bif_param`
-- `min_lyapunov_positive_fraction`: Required fraction of *resolved* Lyapunov samples that must
-  be `:chaotic_candidate`. Applied after the resolved-coverage threshold. Default `1.0`.
-- `min_lyapunov_resolved_fraction`: Minimum fraction of all Lyapunov samples that must yield a
-  finite estimate. If below this, the verdict is inconclusive unless failure is already
-  provable. Default `1.0`.
-- `min_chaotic_basin_fraction`: Required fraction of *resolved* basin seeds classified as
-  chaotic. Applied after the basin resolved-coverage threshold. Default `1.0`.
-- `min_basin_resolved_fraction`: Minimum fraction of all basin seeds that must be resolved
-  (Lyapunov estimation succeeded or periodicity was detected). Default `1.0`.
-"""
 function _robust_float_repr_equal(a, b)
     a == b && return true
     a isa Real && b isa Real || return false
@@ -890,8 +792,7 @@ function _robust_config_base_params_match(
    rhs::AbstractVector,
    varied_indices::AbstractVector{Int},
 )
-   # Parameter builders throughout the package define omitted trailing entries as zero;
-   # compare against that same canonical zero-padded representation.
+   # Omitted trailing entries mean zero, as in the functions that build parameter vectors.
    n = max(length(lhs), length(rhs))
    varied = Set(varied_indices)
    for idx in 1:n
@@ -903,6 +804,23 @@ function _robust_config_base_params_match(
    return true
 end
 
+"""
+    RobustChaosConfig(; lyapunov, atlas, basins, kwargs...)
+
+Settings of `robust_chaos_certificate`: three analyses of one parameter interval and their acceptance limits.
+
+The three configs must agree in the swept and linked parameters and in the values of all others. The atlas covers
+the interval of `lyapunov`, and `basins.bif_param` lies inside it.
+
+# Fields
+- `lyapunov`: `LyapunovConfig` of the interval. Its method also classifies the initial conditions of `basins`.
+- `atlas`: `AtlasConfig` of the search for stable windows, with `brute_force` and `continuation` set.
+- `basins`: `BasinsConfig` of the grid of initial conditions.
+- `min_lyapunov_resolved_fraction`, `min_basin_resolved_fraction`: fraction of samples or initial conditions that
+  must give an estimate. Below it the layer is inconclusive, unless it would fail in any case.
+- `min_lyapunov_positive_fraction`, `min_chaotic_basin_fraction`: fraction of the resolved ones that must be
+  chaotic.
+"""
 @with_kw struct RobustChaosConfig
     lyapunov::LyapunovConfig
     atlas::AtlasConfig
@@ -942,12 +860,18 @@ end
 end
 
 """
-    ChaosDesignSignalConfig
+    ChaosDesignSignalConfig(; kwargs...)
 
-Representative signal-measurement settings for `design_chaos_source`.
-Discrete maps use the transient, sample count, interval, and window fields.
-Continuous systems use `continuous`, or a documented default
-`PowerSpectrumConfig` when it is `nothing`.
+Settings of the signal that `design_chaos_source` measures for each candidate.
+
+# Fields
+- `state_index`: state variable that is measured.
+- `discrete_transient`, `discrete_samples`, `discrete_sample_interval`: iterations discarded, number of samples and
+  iterations per sample (maps only).
+- `discrete_window`: see `window` in `PowerSpectrumConfig` (maps only).
+- `continuous`: `PowerSpectrumConfig` for a flow; `nothing` takes the second half of 200 time units, sampled every
+  0.05. Its `state_index` is replaced by the one above.
+- `divergence_cutoff`: finite amplitude that counts as diverged.
 """
 @with_kw struct ChaosDesignSignalConfig
     state_index::Int = 1
@@ -966,11 +890,21 @@ Continuous systems use `continuous`, or a documented default
 end
 
 """
-    ChaosDesignConfig
+    ChaosDesignConfig(; operating_config, variables, target, signal, kwargs...)
 
-Configuration for a deterministic bounded coarse-to-fine search over one to
-three system parameter slots. `operating_config` defines the target robust-chaos
-band and its representative basin parameter.
+Settings of `design_chaos_source`, a grid search over one to three parameters.
+
+A design variable must not be a swept or linked parameter of `operating_config`.
+
+# Fields
+- `operating_config`: `RobustChaosConfig` evaluated for each candidate.
+- `variables`: `ChaosDesignVariable`s, each with its own parameter position.
+- `target`: `ChaosDesignTarget` with the limits a design must meet.
+- `signal`: see `ChaosDesignSignalConfig`.
+- `samples_per_axis`: grid points per variable.
+- `refinement_levels`, `survivors_per_level`: number of finer grids, and best candidates around which each is
+  placed.
+- `max_evaluations`: limit of evaluated candidates over all levels.
 """
 @with_kw struct ChaosDesignConfig
     operating_config::RobustChaosConfig
@@ -994,63 +928,29 @@ band and its representative basin parameter.
 end
 
 """
-    BranchReachabilityConfig
+    BranchReachabilityConfig(; param_samples, x_min, x_max, y_min, y_max, kwargs...)
 
-Configuration for `branch_reachability` (multistability-aware continuation). Pairs a
-set of continuation branches with a per-parameter basin initial-condition census so each coexisting
-branch is reported with the basin fraction that actually reaches it, not merely as stable/unstable.
-
-The analysis evaluates a basin census on the `(x, y)` initial-condition grid at each parameter knot
-in `param_samples`, assigns every seed's terminal periodic orbit to a stable branch identity using
-period-gated, phase-invariant state-space geometry, and accounts for every seed in exactly one
-category (`matched` / `unmatched` / `aperiodic` / `diverged` / `unresolved` / `stability_mismatch` /
-`outside_coverage`).
+Settings of `branch_reachability`, the fraction of initial conditions that reach each continuation branch.
 
 # Fields
-- `param_samples`: Explicit list of parameter knots to evaluate (non-empty). Branch states are
-  selected/solved at each knot; a branch is `covered` at a knot only when the knot lies within its
-  continued parameter range (± `param_tolerance`).
-- `param_index`: Parameter slot holding the varied continuation parameter
-- `linked_param_indices`: Additional parameter slots set to the same varied value
-- `base_params`: Base parameter vector (varied + linked slots are overwritten per knot). Empty ⇒ a
-  zero vector sized to the referenced parameter slots.
-- `x_min`, `x_max`, `x_steps`: Grid bounds and number of intervals for the first
-  initial-condition axis (`x_steps + 1` seed points)
-- `y_min`, `y_max`, `y_steps`: Grid bounds and number of intervals for the second
-  initial-condition axis (`y_steps + 1` seed points)
-- `x_index`, `y_index`: State dimensions the grid axes vary
-- `ic_template`: Full-state fill for the non-gridded dimensions (empty ⇒ zeros)
-- `max_period`: Maximum period to detect for a seed's terminal orbit
-- `precision`: Amplitude-relative tolerance for period detection (matches `BasinsConfig.precision`)
-- `iterations`: Total iterations per seed (must be at least `max_period + 1`)
-- `divergence_cutoff`: State-amplitude cutoff flagging a diverged seed; `Inf` disables bailout
-- `param_tolerance`: How far outside a branch's recorded parameter range a knot may lie and still be
-  treated as covered (guards against using a branch point far from the requested sample)
-- `match_tolerance`: Amplitude-relative phase-invariant distance below which a seed cycle matches a
-  branch cycle
-- `ambiguity_ratio`: A seed with two same-period stable branches within `match_tolerance` is
-  `matched` to the nearest only when the best distance is at most `ambiguity_ratio` times the
-  second-best; otherwise it is `unresolved`. Must lie in `(0, 1)`.
-- `stability_tol`: Unit-circle tolerance for branch multiplier stability at each knot
-- `newton_max_iter`, `newton_tol`: Newton settings for solving the exact branch fixed point at a knot
-- `branch_ids`: Optional stable IDs aligned to the input branches; empty ⇒ deterministic
-  `"branch-<k>"` fallback IDs by input order
-- `threaded`: Thread the per-cell census (assignment is deterministic and thread-parity safe)
-
-## Continuous-time (`ContinuousODE`) fields
-
-For a `ContinuousODE`, seeds are full-state initial conditions, terminal orbits are detected on the
-Poincaré section, and branch states are the section-*projected* coordinates. These configure the
-shared ODE/Poincaré kernels (they are ignored for `DiscreteMap`):
-
-- `ode_solver`: solver key resolved by `select_ode_solver` (`"auto"`, `"tsit5"`, `"rosenbrock23"`);
-  `"auto"` is the stiff/non-stiff auto-switcher. Resolution is strict — an unknown key throws.
-- `ode_reltol`, `ode_abstol`: integrator tolerances for section-return integration
-- `min_crossing_time`: time after the start during which section crossings are ignored, if the start is not on the section; limited to 1 % of `tspan_hint` (continuous-time systems)
-- `ode_fd_step`: finite-difference step for the return-map Newton/Jacobian (projected fixed-point
-  correction and multiplier stability)
-- `ode_tmax`: maximum integration horizon per Poincaré segment; `Inf` (the default) uses the
-  internal `tspan_hint`-scaled horizon, matching `basins_of_attraction`
+- `param_samples`: parameter values examined.
+- `param_index`, `linked_param_indices`: see `BruteForceConfig`.
+- `base_params`: full parameter vector; empty takes zeros.
+- `x_min`, `x_max`, `x_steps`, `y_min`, `y_max`, `y_steps`, `x_index`, `y_index`, `ic_template`, `max_period`,
+  `precision`, `iterations`, `divergence_cutoff`: see `BasinsConfig`.
+- `param_tolerance`: distance by which a parameter value may lie outside the range of a branch and still use it.
+- `match_tolerance`: largest distance between the orbit reached and the orbit of the branch, relative to the orbit
+  size, and absolute for orbits smaller than one.
+- `ambiguity_ratio`: if two stable branches lie within `match_tolerance`, the nearer one is taken only when its
+  distance is at most this fraction of the other. Otherwise the initial condition is `unresolved`.
+- `stability_tol`: tolerance of the unit circle in the stability test of the branches.
+- `newton_max_iter`, `newton_tol`: Newton solution of the branch orbit at each parameter value.
+- `branch_ids`: names of the branches; empty takes `"branch-1"`, `"branch-2"` and so on.
+- `threaded`: use Julia threads; the result is the same.
+- `ode_solver`, `ode_reltol`, `ode_abstol`: solver name for `select_ode_solver`, and tolerances (flows only).
+- `ode_fd_step`: finite-difference step for the derivative of the Poincaré map (flows only).
+- `ode_tmax`: time limit of one integration; `Inf` derives it from `tspan_hint` (flows only).
+- `min_crossing_time`: see `BruteForceConfig`.
 """
 @with_kw struct BranchReachabilityConfig
     param_samples::Vector{Float64}
@@ -1112,29 +1012,17 @@ shared ODE/Poincaré kernels (they are ignored for `DiscreteMap`):
 end
 
 """
-    RegimeBoundaryConfig
+    RegimeBoundaryConfig(; kwargs...)
 
-Configuration for `regime_boundary_distances` (deterministic regime-boundary margins over a
-classified 2D operating map).
-
-The margin field measures, for every *known-regime* cell, the physical Euclidean distance to the
-nearest regime boundary; a cell whose regime cannot be resolved is marked invalid rather than being
-silently assigned a physical regime.
+Settings of `regime_boundary_distances`.
 
 # Fields
-- `edge_policy`: how the sampled-domain edge is treated.
-    - `:censored` (default, "open"): the reported margin is capped at the physical distance to the
-      sampled edge and `edge_censored` is set, marking the value as a *lower bound* — a regime change
-      may lie just outside the sampled window.
-    - `:boundary`: the sampled edge is treated as a genuine regime boundary (leaving the domain is a
-      mode change); the margin is capped at the edge distance but *not* flagged as censored.
-    - `:ignore`: the edge is ignored; the margin is the raw distance to the nearest interior boundary
-      cell (`Inf` when the region has no boundary in the sampled window).
-- `aperiodic_is_regime`: when status-code evidence is supplied, treat detected-aperiodic
-  (`:aperiodic_or_high_period`) cells as a distinct known regime (chaos is a physical mode). Default
-  `true`.
-- `diverged_is_regime`: when status-code evidence is supplied, treat diverged (`:diverged`) cells as
-  a distinct known regime (escape/unbounded is a physical outcome). Default `true`.
+- `edge_policy`: treatment of the edge of the map.
+  - `:censored`: the distance to the edge limits the margin, and such margins are flagged as lower bounds.
+  - `:boundary`: the edge counts as a regime boundary.
+  - `:ignore`: the edge has no effect; the margin is `Inf` where the map has no boundary.
+- `aperiodic_is_regime`, `diverged_is_regime`: treat aperiodic or diverged cells as known regimes. This needs a map
+  with status codes; without them such cells are unknown.
 """
 @with_kw struct RegimeBoundaryConfig
     edge_policy::Symbol = :censored
@@ -1146,17 +1034,15 @@ end
 """
     AbstractTolerance
 
-Supertype for zero-inclusive component-tolerance distributions used by `tolerance_regime_map`.
-A tolerance with scale `0` is an exact Dirac delta (no perturbation, no RNG
-draw). See `UniformTolerance` and `GaussianTolerance`.
+Supertype of the parameter tolerances used by `tolerance_regime_map`: `UniformTolerance` and `GaussianTolerance`.
 """
 abstract type AbstractTolerance end
 
 """
     UniformTolerance(half_width)
 
-Symmetric uniform component tolerance: offsets are drawn from `U(-half_width, +half_width)`.
-`half_width` must be finite and `>= 0`; `UniformTolerance(0.0)` is an exact Dirac delta.
+Parameter deviation with a uniform distribution between `-half_width` and `half_width`, in the unit of the
+parameter; `0` means no deviation.
 """
 struct UniformTolerance <: AbstractTolerance
     half_width::Float64
@@ -1170,8 +1056,8 @@ end
 """
     GaussianTolerance(std)
 
-Gaussian component tolerance: offsets are drawn from `Normal(0, std)`. `std` must be finite and
-`>= 0`; `GaussianTolerance(0.0)` is an exact Dirac delta.
+Parameter deviation with a normal distribution of standard deviation `std`, in the unit of the parameter; `0` means
+no deviation.
 """
 struct GaussianTolerance <: AbstractTolerance
     std::Float64
@@ -1183,29 +1069,17 @@ struct GaussianTolerance <: AbstractTolerance
 end
 
 """
-    ToleranceConfig
+    ToleranceConfig(; kwargs...)
 
-Configuration for `tolerance_regime_map` (probabilistic component-tolerance propagation through the
-classified 2D operating map).
-
-At each nominal grid cell the two parameters are independently perturbed by `tolerance_a` /
-`tolerance_b`, and each perturbed operating point is classified by *nearest physical-grid-cell
-lookup* over the supplied classified map (integer regime labels are never interpolated). The result
-is a per-cell categorical distribution over regimes plus unknown and out-of-domain mass.
+Settings of `tolerance_regime_map`, the probability of each regime when the two map parameters vary.
 
 # Fields
-- `tolerance_a`, `tolerance_b`: the per-parameter tolerance distributions (`AbstractTolerance`). A
-  zero tolerance is an exact Dirac delta and draws no random offset on that axis. When *both* are
-  zero the analysis returns the deterministic exact classification (probability `1`, entropy `0`,
-  Wilson interval `[1, 1]`, `n_effective = 0`) with no sampling error.
-- `n_samples`: Monte-Carlo samples per cell (`>= 1`).
-- `seed`: global `UInt64` seed. Each cell mixes `(seed, i, j)` through a stable `UInt64` mixer into
-  an independent `Xoshiro` stream, so results are bitwise-identical regardless of thread count or
-  scheduling.
-- `threaded`: thread the per-cell sweep (bitwise thread-parity safe).
-- `aperiodic_is_regime`, `diverged_is_regime`: as in `RegimeBoundaryConfig` — whether
-  detected-aperiodic / diverged status cells count as distinct known regimes when status evidence is
-  supplied.
+- `tolerance_a`, `tolerance_b`: `UniformTolerance` or `GaussianTolerance` of each parameter. If both are zero, no
+  samples are drawn.
+- `n_samples`: random samples per cell.
+- `seed`: start value of the random numbers. The result does not depend on the number of threads.
+- `threaded`: use Julia threads.
+- `aperiodic_is_regime`, `diverged_is_regime`: see `RegimeBoundaryConfig`.
 """
 @with_kw struct ToleranceConfig
     tolerance_a::AbstractTolerance = UniformTolerance(0.0)
@@ -1219,32 +1093,26 @@ is a per-cell categorical distribution over regimes plus unknown and out-of-doma
 end
 
 """
-    OperatingPointConfig
+    OperatingPointConfig(; kwargs...)
 
-Settings for `classify_operating_point`.
+Settings of `classify_operating_point`.
 
 # Fields
-- `max_period`: longest period searched for.
-- `iterations`: map iterations or section returns per run; the last `max_period + 1` are tested.
-- `precision`: closure tolerance, i.e. how close the orbit must return to an earlier state to count as
-  periodic. It is relative to the norm of the state, and absolute when that norm is below one, so
-  rescale a system whose states are very small.
+- `max_period`, `iterations`: see `BasinsConfig`, per run.
+- `precision`: closure tolerance as in `BasinsConfig`. Rescale a system whose states are very small.
 - `confirmation`: how a closure is confirmed as a stable period.
-  - `:stability` (default): the exact periodic orbit is computed near the closure and must be stable.
-    Otherwise the system is run again from the start for `rerun_iterations` and tested once more. A
-    `DiscreteMap` must accept ForwardDiff dual numbers. A `ContinuousODE` must not depend on time, and
-    the `projection` and `template` of its section must determine the full state on the section. Use
-    `:rerun` for systems that do not meet these conditions.
+  - `:stability`: the exact periodic orbit is computed near the closure and must be stable. Otherwise the system is
+    run again from the start for `rerun_iterations` and tested once more. A `DiscreteMap` must accept ForwardDiff
+    dual numbers. A `ContinuousODE` must not depend on time, and the `projection` and `template` of its section
+    must determine the full state on the section. Use `:rerun` for systems that do not meet these conditions.
   - `:rerun`: an orbit that closes with a period above `rerun_above` must close again in the second run.
   - `:none`: the first closure is accepted.
-- `rerun_iterations`: length of the second run (`0` means twice `iterations`).
-- `rerun_tolerance`: relative and absolute ODE tolerance of the second run and of the periodic-orbit
-  computation.
-- `rerun_above`: with `:rerun`, periods up to this value are accepted without a second run (`0` checks
-  every period).
-- `divergence_cutoff`: the orbit counts as diverged when the magnitude of a state component exceeds
-  this value.
-- `min_crossing_time`: time after the start during which section crossings are ignored, if the start is not on the section; limited to 1 % of `tspan_hint` (continuous-time systems)
+- `rerun_iterations`: length of the second run; `0` means twice `iterations`.
+- `rerun_tolerance`: relative and absolute ODE tolerance of the second run and of the periodic-orbit computation.
+- `rerun_above`: with `:rerun`, periods up to this value are accepted without a second run; `0` checks every
+  period.
+- `divergence_cutoff`: see `BasinsConfig`.
+- `min_crossing_time`: see `BruteForceConfig`.
 """
 @with_kw struct OperatingPointConfig
     max_period::Int = 32
@@ -1402,35 +1270,22 @@ struct CircuitNoise
     end
 end
 
-"""
-    AdaptiveMapConfig
-
-Configuration for first-class adaptive 2D bifurcation-map refinement via
-`adaptive_bifurcation_map`. See `docs/analysis-methods.md` for scientific details.
-
-Adaptive refinement applies dyadic (quadtree) subdivision to the coarse
-bifurcation map produced by `BifurcationMapConfig`, spending evaluations where
-classification boundaries or low-confidence cells are detected and leaving
-uniform regions at coarse resolution.
-
-# Fields
-- `total_budget`: Strict upper bound on the **total** number of unique parameter-point
-  evaluations — coarse grid plus all refinement evaluations combined. Must be at least
-  `(a_steps+1)*(b_steps+1)` for the coarse grid to run; any surplus is available for
-  refinement. Default `1024`.
-- `max_depth`: Maximum quadtree subdivision depth. At depth `d`, each coarse cell
-  has been split into `4^d` sub-cells. Must be in `[0, 30]`. Default `4`.
-- `refine_on_period_disagreement`: Split a cell when its four corners carry at least
-  two distinct detected periods. Enabled by default.
-- `refine_on_status_disagreement`: Split a cell when its four corners carry at least
-  two distinct status codes (e.g. periodic vs. aperiodic). Enabled by default.
-- `min_confidence`: Split a cell when any corner's closure confidence is below this
-  threshold. `0.0` disables this trigger (default).
-- `confidence_delta`: Split a cell when the range of corner confidences exceeds this
-  value. `0.0` disables this trigger (default).
-"""
 const _ADAPTIVE_MAP_MAX_DEPTH = 30
 
+"""
+    AdaptiveMapConfig(; kwargs...)
+
+Settings of `adaptive_bifurcation_map`, which divides the cells of a coarse map into four where their corners
+differ.
+
+# Fields
+- `total_budget`: limit of evaluated parameter points, including the coarse grid, which must fit into it.
+- `max_depth`: how often a coarse cell may be divided.
+- `refine_on_period_disagreement`, `refine_on_status_disagreement`: divide a cell whose corners have different
+  periods, or different status codes.
+- `min_confidence`: divide a cell with a corner of lower closure confidence; `0` turns this off.
+- `confidence_delta`: divide a cell whose corner confidences differ by at least this much; `0` turns this off.
+"""
 @with_kw struct AdaptiveMapConfig
     total_budget::Int = 1024
     max_depth::Int = 4
@@ -1445,34 +1300,6 @@ const _ADAPTIVE_MAP_MAX_DEPTH = 30
     @assert refine_on_period_disagreement || refine_on_status_disagreement || min_confidence > 0.0 || confidence_delta > 0.0 "AdaptiveMapConfig: at least one refinement trigger must be active"
 end
 
-"""
-    RobustChaosRegionConfig
-
-Configuration for `robust_chaos_region_certificate`, a two-parameter extension of
-the robust-chaos certificate. The adaptive map proposes candidate high-period /
-aperiodic regions, the Lyapunov field scores their interiors, atlas slices search
-for stable low-period counter-evidence, basin knots test attractor dominance, and
-regime-boundary distances attach finite-grid margin evidence.
-
-# Fields
-- `map`: Coarse operating-map configuration used by `adaptive_bifurcation_map`.
-- `adaptive`: Quadtree refinement controls for candidate-region discovery.
-- `lyapunov_field`: Direct 2D Lyapunov-field configuration over the same parameter
-  plane as `map`.
-- `atlas`: Template atlas configuration. Its swept parameter must match the
-  configured `slice_axis`; slice intervals and fixed secondary parameter values
-  are filled in per region.
-- `basins`: Template basin configuration. Its `param_index` must match the
-  primary slice parameter; both parameter coordinates are filled in per knot.
-- `slice_axis`: `:a` (default) certifies slices along the map's a-axis at
-  deterministic b-values; `:b` swaps the roles.
-- `candidate_statuses`: Map statuses eligible for robust-chaos candidates.
-- `min_region_area`: Reject smaller connected candidate components.
-- `min_*_fraction`: Conservative pass thresholds for Lyapunov, atlas, and basin layers.
-- `max_atlas_slices_per_region`, `max_basin_knots_per_region`: Deterministic
-  per-region effort caps. Budget caps are reported in the result.
-- `boundary_edge_policy`: Edge policy passed to `regime_boundary_distances`.
-"""
 const _ROBUST_REGION_ALLOWED_MAP_STATUSES = (
     :unknown,
     :periodic,
@@ -1483,6 +1310,30 @@ const _ROBUST_REGION_ALLOWED_MAP_STATUSES = (
     :invalid_state,
 )
 
+"""
+    RobustChaosRegionConfig(; map, adaptive, lyapunov_field, atlas, basins, kwargs...)
+
+Settings of `robust_chaos_region_certificate`, the test of `robust_chaos_certificate` for regions of a parameter
+plane.
+
+`map` and `lyapunov_field` must cover the same rectangle with the same parameters. `atlas` and `basins` must use
+the parameter of `slice_axis`; `atlas` has `brute_force` and `continuation` set.
+
+# Fields
+- `map`, `adaptive`: `BifurcationMapConfig` and `AdaptiveMapConfig` of the map in which the regions are found.
+- `lyapunov_field`: `BifurcationMapConfig` of the Lyapunov exponents.
+- `atlas`, `basins`: `AtlasConfig` and `BasinsConfig` used as templates; intervals and parameter values are filled
+  in for each region.
+- `slice_axis`: axis along which the atlas searches for stable windows, `:a` or `:b`.
+- `candidate_statuses`: status symbols of the map cells that can form a region.
+- `min_region_area`: smaller regions are rejected.
+- `min_lyapunov_positive_fraction`, `min_lyapunov_resolved_fraction`, `min_chaotic_basin_fraction`,
+  `min_basin_resolved_fraction`: see `RobustChaosConfig`.
+- `min_atlas_slice_fraction`: fraction of slices that must be searched completely without a stable window. A stable
+  window in any slice fails the region.
+- `max_atlas_slices_per_region`, `max_basin_knots_per_region`: atlas slices and basin grids per region.
+- `boundary_edge_policy`: see `edge_policy` in `RegimeBoundaryConfig`.
+"""
 @with_kw struct RobustChaosRegionConfig
     map::BifurcationMapConfig
     adaptive::AdaptiveMapConfig
@@ -1524,25 +1375,18 @@ const _ROBUST_REGION_ALLOWED_MAP_STATUSES = (
 end
 
 """
-    HardwareAcceptanceConfig
+    HardwareAcceptanceConfig(; kwargs...)
 
-Configuration for `hardware_acceptance_test`, which checks a measured
-mode-sequence route against a robust-chaos certificate and optional local
-margin evidence.
+Settings of `hardware_acceptance_test`, which compares a measured mode sequence with a robust-chaos certificate.
 
 # Fields
-- `axis_calibration`: how raw measured coordinates are mapped onto the model axis.
-  `:provided` requires an explicit `ModeAssimilationConfig`, `:identity` uses
-  scale 1 and offset 0, and `:transition_affine` estimates an affine map from
-  at least two matching measured/model transition anchors.
-- `min_overall_score`: optional lower bound on the mode-assimilation overall
-  score. Per-observation margin checks remain the primary acceptance gate.
-- `min_transition_f1`: optional lower bound on transition F1; `nothing` disables
-  the aggregate transition gate.
-- `accepted_certificate_verdicts`: certificate verdicts that can support
-  acceptance. The default requires `:certified`.
-- `margin_slack`: nonnegative numerical slack added to local margins when
-  comparing a measured shift with the tolerance/boundary field.
+- `axis_calibration`: conversion of the measured to the model parameter. `:provided` uses the scale and offset of a
+  given `ModeAssimilationConfig`, `:identity` keeps the measured values, and `:transition_affine` fits both to at
+  least two transitions that occur in the measurement and in the model.
+- `min_overall_score`, `min_transition_f1`: lowest accepted scores of the alignment; `nothing` turns off the
+  second.
+- `accepted_certificate_verdicts`: certificate verdicts that allow acceptance.
+- `margin_slack`: amount by which a required parameter shift may exceed the local margin.
 """
 @with_kw struct HardwareAcceptanceConfig
     axis_calibration::Symbol = :provided

@@ -1,6 +1,4 @@
-"""
-Periodic skeleton generation: find all periodic orbits at a fixed parameter value.
-"""
+# Periodic orbits at one parameter value, found by Newton iteration from many start points.
 
 function _serialize_skeleton_result(item)
     Dict(
@@ -42,16 +40,25 @@ function _save_periodic_skeleton_cache(file_path::AbstractString, results;
 end
 
 """
-    find_periodic_skeleton(sys::DiscreteMap, periods::AbstractVector{Int},
-                           param_value::Float64;
-                           n_initial=15, search_bounds=(-3.0, 3.0),
-                           params=[1.0], param_index=1,
-                           tol=1e-10, max_iter=50) -> Vector{NamedTuple}
+    find_periodic_skeleton(sys, periods, param_value; kwargs...) -> Vector{NamedTuple}
 
-Find all distinct periodic orbits at a single parameter value by Newton iteration
-from a grid of initial conditions.
+Find periodic orbits of the given `periods` at one parameter value by Newton iteration from many start points.
 
-Returns a vector of named tuples `(period, point, multipliers, stable)`.
+An element `(period, point, multipliers, stable)` holds one point of the orbit, the eigenvalues of the Jacobian
+of the `period`-fold map at this point, and whether all of them lie inside the unit circle. For a flow the map
+is the Poincaré map in section coordinates, with a finite-difference Jacobian. An orbit is listed once and
+only under its minimal period. Orbits that no start point converges to are missing.
+
+# Keyword arguments
+Selected keywords:
+- `search_min`, `search_max`: search box; solutions farther outside than 25 % of its width are dropped. The default
+  is `[-3, 3]` in every coordinate for a map and the surroundings of a sampled trajectory for a flow, which needs
+  either both or none.
+- `seed_points`: start points used before those of the grid, moved into the box if they lie outside.
+- `n_initial`: grid points per coordinate, about half as many if `seed_points` are given.
+- `params`: full parameter vector; `param_index` and `linked_param_indices` take `param_value`.
+- `cache_file`: results are stored here. An existing file of the same library version is returned without a
+  comparison of the settings.
 """
 function find_periodic_skeleton(sys::DiscreteMap, periods::AbstractVector{Int},
                                 param_value::Float64;
@@ -79,7 +86,6 @@ function find_periodic_skeleton(sys::DiscreteMap, periods::AbstractVector{Int},
 
     pv = inject_param(params, param_index, param_value, linked_param_indices)
 
-    # Generate initial points from preferred seeds plus a fallback grid.
     initial_points = _discrete_skeleton_initial_points(lo, hi, n_initial; seed_points=seed_points)
 
     results = NamedTuple{(:period, :point, :multipliers, :stable), Tuple{Int, Vector{Float64}, Vector{ComplexF64}, Bool}}[]
@@ -88,7 +94,6 @@ function find_periodic_skeleton(sys::DiscreteMap, periods::AbstractVector{Int},
     map_step = x -> Array(sys.f(SVector{dim}(x), pv))
 
     for period in periods
-        # Define F^period(x) - x = 0
         F = (x) -> begin
             _iterate_map(map_step, x, period) .- x
         end
@@ -101,23 +106,19 @@ function find_periodic_skeleton(sys::DiscreteMap, periods::AbstractVector{Int},
 
         for point in candidates
 
-            # Reject Newton drift outside the user's declared search region.
             if !_within_search_box(point, lo, hi)
                 continue
             end
 
-            # Check uniqueness against already found points
             if !_is_different_regime(map_step, point, found_points, found_periods, tol * 100)
                 continue
             end
 
-            # Check true periodicity (not a sub-period fixed point)
             if !_is_true_period(map_step, point, period, tol)
                 continue
             end
 
-            # Compute multipliers (eigenvalues of Jacobian of F^period at fixed point)
-            # F(x) = f^p(x) - x, so dF/dx = df^p/dx - I, meaning df^p/dx = J + I
+            # F(x) = f^p(x) - x, so the Jacobian of f^p is J + I.
             J = ForwardDiff.jacobian(F, point)
             map_jacobian = J + Matrix{Float64}(I, length(point), length(point))
             multipliers = eigvals(map_jacobian)
@@ -136,7 +137,6 @@ function find_periodic_skeleton(sys::DiscreteMap, periods::AbstractVector{Int},
     return results
 end
 
-"""Build discrete-time skeleton start points from seed hints plus a fallback state grid."""
 function _discrete_skeleton_initial_points(lo::AbstractVector, hi::AbstractVector, n_initial::Int;
                                            seed_points::Union{Nothing, AbstractVector}=nothing)
     preferred = _prepare_seed_points(seed_points, lo, hi, n_initial)
@@ -152,12 +152,6 @@ function _discrete_skeleton_initial_points(lo::AbstractVector, hi::AbstractVecto
     return initial_points
 end
 
-"""
-    find_periodic_skeleton(sys::ContinuousODE, periods::AbstractVector{Int}, param_value::Float64; kwargs...)
-
-Find periodic orbits of a continuous-time system by applying Newton iteration to its projected
-Poincaré return map.
-"""
 function find_periodic_skeleton(sys::ContinuousODE, periods::AbstractVector{Int},
                                 param_value::Float64;
                                 n_initial::Int=12,
@@ -286,7 +280,6 @@ function find_periodic_skeleton(sys::ContinuousODE, periods::AbstractVector{Int}
     return results
 end
 
-"""Build continuous-time skeleton start points from sampled section points plus a fallback grid."""
 function _continuous_skeleton_initial_points(lo::AbstractVector, hi::AbstractVector, n_initial::Int;
                                              seed_points::Union{Nothing, AbstractVector}=nothing)
     preferred = _prepare_seed_points(seed_points, lo, hi, n_initial)
@@ -302,7 +295,8 @@ function _continuous_skeleton_initial_points(lo::AbstractVector, hi::AbstractVec
     return initial_points
 end
 
-"""Normalize externally supplied seed points, clamp them into the search box, and drop near-duplicates."""
+# Of points that lie close together the first is kept, and the list is cut at `max_points`, so callers put the best
+# points first.
 function _prepare_seed_points(seed_points::Union{Nothing, AbstractVector},
                               lo::AbstractVector,
                               hi::AbstractVector,
@@ -315,8 +309,7 @@ function _prepare_seed_points(seed_points::Union{Nothing, AbstractVector},
     for point in seed_points
         raw = collect(Float64, point)
         length(raw) == length(lo) || continue
-        # Broadcasting clamp over static-array bounds yields a SizedVector;
-        # materialize a plain Vector so _push_unique_seed_point! dispatches.
+        # clamp with static-array bounds gives a SizedVector, which _push_unique_seed_point! does not accept.
         clamped = Vector{Float64}(clamp.(raw, lo, hi))
         _push_unique_seed_point!(prepared, clamped, spacing) || continue
         length(prepared) >= max_points && break
@@ -325,13 +318,11 @@ function _prepare_seed_points(seed_points::Union{Nothing, AbstractVector},
     return prepared
 end
 
-"""Characteristic spacing used to merge nearby seed points."""
 function _seed_point_spacing(lo::AbstractVector, hi::AbstractVector, n_initial::Int)
     denom = max(n_initial - 1, 1)
     [max((hi[d] - lo[d]) / denom, sqrt(eps(Float64))) for d in eachindex(lo)]
 end
 
-"""Insert a seed point only when it is not already represented within the local spacing scale."""
 function _push_unique_seed_point!(points::Vector{Vector{Float64}}, point::Vector{Float64}, spacing::AbstractVector)
     for existing in points
         if all(abs.(existing .- point) .<= spacing)
@@ -343,7 +334,6 @@ function _push_unique_seed_point!(points::Vector{Vector{Float64}}, point::Vector
     return true
 end
 
-"""Run independent Newton solves for skeleton seeds, optionally across Julia threads."""
 function _collect_skeleton_candidates(initial_points, solver!::Function;
                                       threaded::Bool=Threads.nthreads() > 1)
     if !threaded || Threads.nthreads() == 1 || length(initial_points) <= 1
@@ -355,11 +345,8 @@ function _collect_skeleton_candidates(initial_points, solver!::Function;
         return candidates
     end
 
-    # Results are stored by seed index and read back in seed order, so the
-    # threaded path returns exactly the serial candidate list. Collecting into
-    # per-thread buckets made the order depend on scheduling, and the first
-    # candidate of each orbit is the one downstream deduplication keeps, so the
-    # seed a branch was continued from changed between runs.
+    # Slots by seed index give the serial order on any thread count. The order matters: of equal orbits the
+    # deduplication keeps the first, and continuation starts from that point.
     slots = Vector{Union{Nothing, Vector{Float64}}}(nothing, length(initial_points))
 
     Threads.@threads for idx in 1:length(initial_points)
@@ -370,17 +357,9 @@ function _collect_skeleton_candidates(initial_points, solver!::Function;
     return Vector{Float64}[point for point in slots if point !== nothing]
 end
 
-"""
-Scale-aware convergence threshold used by both Newton solvers. Returns
-`max(tol, tol * norm(x))` so the absolute floor `tol` is used near the origin
-and a relative `tol * norm(x)` is used for attractors far from the origin.
-A purely absolute tolerance fails on large-amplitude attractors (genuine
-convergence at `norm(F) = 1e-9` is reported as non-convergent when `tol = 1e-10`
-but the relevant scale is `norm(x) ≈ 1e6`).
-"""
+# Relative for states larger than 1: an absolute limit is not reached on attractors of large amplitude.
 _newton_convergence_threshold(x, tol) = max(tol, tol * norm(x))
 
-"""Newton-Raphson with ForwardDiff Jacobian."""
 function _newton_ad(F, x0, tol, max_iter)
     x = copy(x0)
     for _ in 1:max_iter
@@ -400,7 +379,6 @@ function _newton_ad(F, x0, tol, max_iter)
     return x, norm(F(x)) < _newton_convergence_threshold(x, tol)
 end
 
-"""Newton-Raphson with a finite-difference Jacobian."""
 function _newton_fd(F, x0, tol, max_iter, fd_step)
     x = copy(x0)
     for _ in 1:max_iter
@@ -420,7 +398,6 @@ function _newton_fd(F, x0, tol, max_iter, fd_step)
     return x, norm(F(x)) < _newton_convergence_threshold(x, tol)
 end
 
-"""Check that a point is a true period-N orbit, not period-M where M divides N."""
 function _is_true_period(map_step, point, period, tol)
     if period == 1
         return true
@@ -429,13 +406,12 @@ function _is_true_period(map_step, point, period, tol)
     for _ in 1:(period - 1)
         next_point = map_step(next_point)
         if norm(next_point .- point) < tol
-            return false  # Returns to start before period steps — lower period
+            return false
         end
     end
     return true
 end
 
-"""Iterate a map closure a fixed number of times."""
 function _iterate_map(map_step, point, period)
     next_point = copy(point)
     for _ in 1:period
@@ -444,14 +420,8 @@ function _iterate_map(map_step, point, period)
     return next_point
 end
 
-"""
-Return `true` if `point` lies within the user's search box (extended by `margin`
-times the box width on each axis). Newton drift can converge a seed onto a
-genuine but unrelated fixed point of the Poincaré map that lives far outside
-the region the user actually wanted to explore (e.g. an escape orbit at large
-positive z for Rössler). Such candidates are filtered out so the skeleton
-result stays inside the declared region of interest.
-"""
+# Newton can leave the search box and converge to an unrelated orbit far away, such as the escape orbit of the
+# Rössler system at large z.
 function _within_search_box(point::AbstractVector, lo::AbstractVector, hi::AbstractVector;
                             margin::Float64=0.25)
     length(point) == length(lo) == length(hi) || return false
@@ -465,7 +435,6 @@ function _within_search_box(point::AbstractVector, lo::AbstractVector, hi::Abstr
     return true
 end
 
-"""Check if a point belongs to a regime already represented by stored orbit seeds."""
 function _is_different_regime(map_step, point, found_points, found_periods, tol)
     for (stored_point, stored_period) in zip(found_points, found_periods)
         next_point = copy(stored_point)
@@ -479,7 +448,6 @@ function _is_different_regime(map_step, point, found_points, found_periods, tol)
     return true
 end
 
-"""Check if a point is distinct from all found points."""
 function _is_unique(point, found_points, tol)
     for fp in found_points
         if norm(point .- fp) < tol

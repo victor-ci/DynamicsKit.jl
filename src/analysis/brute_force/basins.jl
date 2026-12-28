@@ -1,13 +1,12 @@
 """
     BasinsCellGrid(nx, ny)
 
-In/out per-cell state for a basins sweep (sweep cache hook): a `periodicity` matrix over the
-(x, y) IC grid + a `known` mask. Pre-seed cached cells, pass via `basins_of_attraction(...; cells=grid)`;
-the sweep fills the not-`known` cells in place and you read the grid back.
+Grid that `basins_of_attraction` fills in place when it is passed as `cells`. Cells already marked in `known` are
+skipped and keep their value.
 """
 mutable struct BasinsCellGrid
     periodicity::Matrix{Int}
-    known::Matrix{Bool}   # Matrix{Bool}, not BitMatrix: threaded sweeps write distinct cells concurrently
+    known::Matrix{Bool}   # a BitMatrix would race: threads write different cells of one 64-bit word
 end
 BasinsCellGrid(nx::Int, ny::Int) = BasinsCellGrid(zeros(Int, nx, ny), fill(false, nx, ny))
 
@@ -23,16 +22,16 @@ end
 _basin_label(period::Int, status::Symbol) = _basin_label(period, _map_status_code(status))
 
 """
-    basins_of_attraction(sys::DiscreteMap, config::BasinsConfig; cells=nothing, backend=CPUBackend()) -> BasinsResult
+    basins_of_attraction(sys, config::BasinsConfig; cells=nothing, backend=CPUBackend(), kwargs...) -> BasinsResult
 
-Compute basins of attraction for a discrete map at a fixed parameter value.
-For each initial condition on an (x, y) grid, iterates the map and determines
-the periodicity of the resulting attractor.
+Detect the period of the attractor reached from every point of a grid of initial conditions, at one parameter
+value. For a flow the period is counted in Poincaré returns.
 
-The first two state variables are used as the initial condition grid axes.
+Label `0` means that no period up to `config.max_period` was found: chaos, quasiperiodicity or a longer period,
+and for a flow also a failed integration or too few section crossings. Label `-1` means that the orbit passed
+`config.divergence_cutoff` or became non-finite.
 
-`backend` optionally runs the (always cell-independent) sweep on a GPU; see [`ComputeBackend`](@ref).
-The result's `compute_backend` field records what actually ran (`:cpu` unless a GPU was used).
+`cells` takes a `BasinsCellGrid`. `backend` runs the sweep on a GPU, see `ComputeBackend`.
 """
 function basins_of_attraction(sys::DiscreteMap, config::BasinsConfig;
                               cells::Union{Nothing, BasinsCellGrid}=nothing,
@@ -42,8 +41,7 @@ function basins_of_attraction(sys::DiscreteMap, config::BasinsConfig;
     nx, ny = length(x_vals), length(y_vals)
 
     periodicity = _basins_periodicity(cells, nx, ny)
-    # Collect one extra iterate so `_detect_period` can compare orbit[1] vs orbit[max_period + 1]
-    # and detect period exactly equal to max_period.
+    # Period `max_period` needs `max_period + 1` points.
     orbit_len = config.max_period + 1
     config.iterations >= orbit_len || throw(ArgumentError(
         "BasinsConfig.iterations ($(config.iterations)) must be at least max_period + 1 ($(orbit_len)); " *
@@ -51,7 +49,6 @@ function basins_of_attraction(sys::DiscreteMap, config::BasinsConfig;
     ))
     points_to_drop = config.iterations - orbit_len
 
-    # Build parameter vector
     p = build_basins_params(config)
     base_ic = basins_ic_template(sys, config)
 
@@ -72,8 +69,7 @@ function basins_of_attraction(sys::DiscreteMap, config::BasinsConfig;
     else
         Threads.@threads for i in 1:nx
             for j in 1:ny
-                (cells !== nothing && cells.known[i, j]) && continue   # cache hook: skip pre-seeded cells
-                # Initial condition: place x,y on the chosen grid dims over the template.
+                (cells !== nothing && cells.known[i, j]) && continue
                 x0 = setindex(base_ic, x_vals[i], config.x_index)
                 x0 = setindex(x0, y_vals[j], config.y_index)
 
@@ -100,23 +96,6 @@ function basins_of_attraction(sys::DiscreteMap, config::BasinsConfig;
     )
 end
 
-"""
-    basins_of_attraction(sys::ContinuousODE, config::BasinsConfig; solver, reltol, abstol) -> BasinsResult
-
-Compute basins of attraction for a continuous ODE at a fixed parameter value.
-For each initial condition on the (x, y) grid (varying state dims `x_index` /
-`y_index` over `ic_template`), the trajectory is integrated and the periodicity
-of its Poincaré return-map orbit is detected — the continuous analogue of the
-discrete map version, sharing the same Poincaré-crossing collector and period
-detector as the 2D bifurcation map. Quasiperiodic / chaotic basins classify as
-period 0.
-
-`backend` optionally runs the (cell-independent) sweep on a GPU via DiffEqGPU's `EnsembleGPUKernel`,
-when the system carries a GPU out-of-place RHS and `precision` is no tighter than the section-crossing
-localization floor; see [`ComputeBackend`](@ref) and "Optional GPU acceleration" in `docs/julia-package.md`.
-The result's `compute_backend` field records what actually ran. `CPUBackend()`/`AutoBackend()` never
-error; an explicit `GPUBackend` on an ineligible system/config raises a clear `ArgumentError`.
-"""
 function basins_of_attraction(sys::ContinuousODE, config::BasinsConfig;
                               solver=Tsit5(), reltol::Float64=1e-8, abstol::Float64=1e-8,
                               cells::Union{Nothing, BasinsCellGrid}=nothing,
@@ -125,7 +104,6 @@ function basins_of_attraction(sys::ContinuousODE, config::BasinsConfig;
     y_vals = collect(range(config.y_min, config.y_max, length=config.y_steps + 1))
     nx, ny = length(x_vals), length(y_vals)
 
-    # Collect max_period + 1 crossings so period == max_period is detectable.
     crossings_needed = config.max_period + 1
     config.iterations >= crossings_needed || throw(ArgumentError(
         "BasinsConfig.iterations ($(config.iterations)) must be at least max_period + 1 ($(crossings_needed)); " *
@@ -171,7 +149,7 @@ function basins_of_attraction(sys::ContinuousODE, config::BasinsConfig;
     else
         Threads.@threads for i in 1:nx
             for j in 1:ny
-                (cells !== nothing && cells.known[i, j]) && continue   # cache hook: skip pre-seeded cells
+                (cells !== nothing && cells.known[i, j]) && continue
                 u0 = copy(base_ic)
                 u0[config.x_index] = x_vals[i]
                 u0[config.y_index] = y_vals[j]

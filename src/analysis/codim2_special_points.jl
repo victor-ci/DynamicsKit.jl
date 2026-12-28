@@ -1,25 +1,11 @@
-"""
-Test-function pass over a `Codim2ContinuationResult` produced by `engine=:defining_system`
-to detect and locate organising codim-2 bifurcation points along the continued locus.
-
-Supported detection kinds and the loci they apply to:
-- `:cusp`            — fold normal-form coefficient b = 1/2<p,B(q,q)> crossing/vanishing (`:fold` locus)
-- `:generalized_flip`— flip normal-form coefficient c crossing zero (`:pd` locus)
-- `:fold_flip`       — non-tracked second multiplier reaching the complementary ±1 value
-                       (`:pd` or `:fold` locus; requires `curve_diagnostics=true`)
-- `:resonance_1_1`   — tracked multiplier angle crossing 0 mod 2π (`:ns` locus)
-- `:resonance_1_2`   — tracked multiplier angle crossing π mod 2π (`:ns` locus)
-- `:bautin`          — NS first Lyapunov coefficient d crossing zero (`:ns` locus)
-"""
+# Codimension-two points on a `Codim2ContinuationResult`, found at the zeros of test functions along the curve.
 
 const _CODIM2_SPECIAL_POINT_KINDS =
     (:cusp, :generalized_flip, :fold_flip, :resonance_1_1, :resonance_1_2, :bautin)
 
-# ---- test-function helpers ------------------------------------------------
+# --- test-function helpers ---
 
-# On a PD locus (tracked μ ≈ −1) the complementary target is +1.
-# On a fold locus (tracked μ ≈ +1) the complementary target is −1.
-# These reuse the same determinant formulas as map_special_points.jl.
+# The tracked multiplier stays at -1 (:pd) or +1 (:fold), so the test looks for a second one at the other value.
 _c2sp_fold_det(mult) = real(prod(z -> z - 1, mult))  # zero when a multiplier crosses +1
 _c2sp_pd_det(mult)   = real(prod(z -> z + 1, mult))  # zero when a multiplier crosses −1
 
@@ -30,7 +16,7 @@ function _c2sp_fold_flip_phi(locus_kind::Symbol, mult::AbstractVector{<:Number})
     return NaN
 end
 
-# ---- data-availability guards --------------------------------------------
+# --- data-availability guards ---
 
 function _c2sp_have_multipliers(result::Codim2ContinuationResult)
     n = length(result.primary_values)
@@ -49,7 +35,7 @@ function _c2sp_have_phase_angles(result::Codim2ContinuationResult)
     any(isfinite, result.phase_angles)
 end
 
-# ---- parameter reconstruction --------------------------------------------
+# --- parameter reconstruction ---
 
 function _c2sp_sample_params(result::Codim2ContinuationResult, j::Int,
                               base::Vector{Float64},
@@ -85,10 +71,8 @@ function _c2sp_with_codim2_normal_form(point::Codim2SpecialPoint,
     )
 end
 
-# ---- interpolation helper ------------------------------------------------
+# --- interpolation helper ---
 
-# Linearly interpolate a Codim2SpecialPoint between locus samples lo and lo+1.
-# alpha=0 → sample lo, alpha=1 → sample lo+1.
 function _c2sp_interp(kind::Symbol,
                       result::Codim2ContinuationResult,
                       lo::Int,
@@ -134,29 +118,11 @@ function _c2sp_sample(kind::Symbol,
     )
 end
 
-# ---- per-kind detectors --------------------------------------------------
+# --- per-kind detectors ---
 
-# Cusp: the fold normal-form quadratic coefficient b = 1/2<p,B(q,q)> vanishes.
-#
-# A cusp is NOT a turning point of the fold locus in a chosen parameter — that is
-# coordinate-dependent and routinely occurs with b != 0 (e.g. the fold parabola of
-# x -> x+p1+p2 x+x^2 has b=1 everywhere yet its projection turns at p2=0).  A cusp is
-# the intrinsic fold degeneracy b -> 0, so it is detected by evaluating
-# map_normal_form(:fold) at each locus sample and locating where b crosses zero.
-#
-# Orientation invariant: b's sign is orientation-dependent (flipping the real critical
-# eigenvector q -> -q, with p rescaled to keep <p,q>=1, flips the sign of b), while |b|
-# is orientation-invariant.  `_oriented_eigenvectors` fixes a deterministic orientation
-# (the dominant eigenvector component made real and positive); that sign can only jump
-# where the dominant component switches index, never at a genuine cusp where |b|
-# collapses smoothly to zero.  Hence:
-#   * the sampled near-zero |b| detector is orientation-robust and carries the sample's
-#     actual (degenerate) MapNormalForm; and
-#   * an interpolated sign change is accepted only when |b| is locally minimised at the
-#     bracket (a strict |b| valley with finite samples on both outer sides).  This
-#     conservative continuity guard rejects flat-magnitude orientation flips and skips
-#     edge/unavailable brackets that cannot establish coefficient collapse.  Interpolated
-#     points carry normal_form=nothing (the nonzero bracketing form is not the b=0 form).
+# A cusp is a zero of the fold coefficient b; a turning point of the curve in one parameter is no cusp. The sign of b
+# depends on the orientation of the eigenvector, which can jump where its largest component changes. A change of sign
+# therefore counts only if |b| falls towards it from both sides.
 function _c2sp_detect_cusp(sys::DynamicalSystem,
                             result::Codim2ContinuationResult,
                             base::Vector{Float64},
@@ -187,8 +153,7 @@ function _c2sp_detect_cusp(sys::DynamicalSystem,
             nothing
         end
         nfs[j] = nf
-        # Accept :ok and :degenerate: a sample sitting on the cusp reports b≈0 with
-        # status :degenerate, and that finite coefficient must still anchor a point.
+        # A sample on the cusp has b ≈ 0 and status :degenerate.
         bs[j] = (nf !== nothing && nf.coefficient !== nothing &&
                   nf.status in (:ok, :degenerate)) ? nf.coefficient : nothing
     end
@@ -206,17 +171,12 @@ function _c2sp_detect_cusp(sys::DynamicalSystem,
         b_lo * b_hi < 0 || continue
         _c2sp_cusp_valley(bs, j) || continue
         alpha = b_lo / (b_lo - b_hi)
-        # Leave normal_form=nothing: the interpolated point sits at the b=0 location,
-        # so a bracketing sample's nonzero-coefficient form would be misleading.
         push!(points, _c2sp_interp(:cusp, result, j, alpha, 0.0, have_mult, nothing))
     end
     return points
 end
 
-# |b| valley test for the interpolated cusp detector: a sign change between samples j
-# and j+1 is accepted only when finite outer neighbours establish a strict decrease
-# in |b| into both sides of the bracket. Missing/boundary neighbours cannot distinguish
-# a coefficient collapse from an orientation jump, so those brackets are skipped.
+# Needs samples outside the bracket on both sides, so the first and the last sample pair never pass.
 function _c2sp_cusp_valley(bs::Vector{Union{Float64, Nothing}}, j::Int)
     (j > 1 && j + 2 <= length(bs)) || return false
     (bs[j - 1] !== nothing && bs[j + 2] !== nothing) || return false
@@ -224,14 +184,12 @@ function _c2sp_cusp_valley(bs::Vector{Union{Float64, Nothing}}, j::Int)
            abs(bs[j + 1]::Float64) < abs(bs[j + 2]::Float64)
 end
 
-# Fold-flip: sign change of the complementary multiplier determinant.
 function _c2sp_detect_fold_flip(result::Codim2ContinuationResult, test_tolerance::Float64)
     result.bifurcation_kind in (:pd, :fold) || return Codim2SpecialPoint[]
     _c2sp_have_multipliers(result) || return Codim2SpecialPoint[]
     n = length(result.primary_values)
     n >= 2 || return Codim2SpecialPoint[]
 
-    # Require at least 2 multipliers (1D maps can have no complementary multiplier).
     all(m -> length(m) >= 2, result.multipliers) || return Codim2SpecialPoint[]
 
     lk = result.bifurcation_kind
@@ -252,15 +210,7 @@ function _c2sp_detect_fold_flip(result::Codim2ContinuationResult, test_tolerance
     return points
 end
 
-# Resonance 1:1 and 1:2 along an NS locus.
-#
-# Test functions that respect unwrapped angle periodicity:
-#   1:1 (θ = 2πk):      φ(θ) = sin(θ/2)  — zero exactly at θ = 2πk, nonzero at π+2πk.
-#   1:2 (θ = π+2πk):    φ(θ) = cos(θ/2)  — zero exactly at θ = π+2πk, nonzero at 2πk.
-#
-# Using raw θ or θ−π as test functions would give the same zeros at 0 and π but would
-# also detect spurious crossings at ±2π, ±3π, etc. when the continuation produces
-# unwrapped angles outside (−π, π].  The root-of-unity forms are exact for any winding.
+# sin(θ/2) and cos(θ/2) vanish exactly at θ = 2πk and θ = π + 2πk, also when the continued angle leaves (-π, π].
 function _c2sp_detect_resonances(result::Codim2ContinuationResult,
                                   want_11::Bool, want_12::Bool,
                                   test_tolerance::Float64)
@@ -275,7 +225,6 @@ function _c2sp_detect_resonances(result::Codim2ContinuationResult,
     theta = result.phase_angles
     points = Codim2SpecialPoint[]
 
-    # 1:1 resonance: θ = 2πk.  Test function: sin(θ/2).
     if want_11
         phi = sin.(theta ./ 2)
         for j in 1:n
@@ -293,7 +242,6 @@ function _c2sp_detect_resonances(result::Codim2ContinuationResult,
         end
     end
 
-    # 1:2 resonance: θ = π+2πk.  Test function: cos(θ/2).
     if want_12
         phi = cos.(theta ./ 2)
         for j in 1:n
@@ -313,12 +261,6 @@ function _c2sp_detect_resonances(result::Codim2ContinuationResult,
     return points
 end
 
-# Generalised flip: sign change of the flip normal-form coefficient c along the PD locus.
-#
-# Normal-form coefficient c is evaluated at each locus sample; only strict sign
-# changes between adjacent samples produce a point.  The interpolated point carries
-# `normal_form=nothing` because it represents the coefficient-zero location — attaching
-# a bracketing sample's nonzero-coefficient form would be scientifically misleading.
 function _c2sp_detect_generalized_flip(sys::DynamicalSystem,
                                         result::Codim2ContinuationResult,
                                         base::Vector{Float64},
@@ -366,19 +308,12 @@ function _c2sp_detect_generalized_flip(sys::DynamicalSystem,
         (abs(c_lo) > test_tolerance && abs(c_hi) > test_tolerance) || continue
         c_lo * c_hi < 0 || continue
         alpha = c_lo / (c_lo - c_hi)
-        # Leave normal_form=nothing: the interpolated point is at the coefficient-zero
-        # location; the nearest bracketing sample's nonzero form is not appropriate here.
         push!(points, _c2sp_interp(:generalized_flip, result, j, alpha, 0.0,
                                    have_mult, nothing))
     end
     return points
 end
 
-# Bautin: sign change of the NS normal-form coefficient d along the NS locus.
-#
-# Same conservative policy as generalized flip: interpolated points carry
-# `normal_form=nothing` to avoid attaching a nonzero-coefficient form to the
-# coefficient-zero location.
 function _c2sp_detect_bautin(sys::DynamicalSystem,
                               result::Codim2ContinuationResult,
                               base::Vector{Float64},
@@ -430,7 +365,7 @@ function _c2sp_detect_bautin(sys::DynamicalSystem,
     return points
 end
 
-# ---- deduplication -------------------------------------------------------
+# --- deduplication ---
 
 function _c2sp_deduplicate(points::Vector{Codim2SpecialPoint},
                             dup_p1::Float64, dup_p2::Float64)
@@ -495,70 +430,37 @@ function _c2sp_attach_codim2_normal_forms(sys::DynamicalSystem,
     return out
 end
 
-# ---- public API ----------------------------------------------------------
+# --- public API ---
 
 """
-    codim2_special_points(sys, result::Codim2ContinuationResult; kwargs...)
-        -> Vector{Codim2SpecialPoint}
+    codim2_special_points(sys, result::Codim2ContinuationResult; kwargs...) -> Vector{Codim2SpecialPoint}
 
-Test-function pass over a codimension-2 locus from `codim2_curve` with
-`engine=:defining_system` to detect and locate the organising codim-2 points.
+Find the codimension-two points on a curve computed by `codim2_curve` with `engine=:defining_system`.
+
+| Kind | Curve | Test function | Needs |
+|---|---|---|---|
+| `:cusp` | `:fold` | fold coefficient `b` | parameters |
+| `:generalized_flip` | `:pd` | flip coefficient `c` | parameters |
+| `:bautin` | `:ns` | Neimark-Sacker coefficient `d` | parameters |
+| `:fold_flip` | `:pd`, `:fold` | `∏(μ - 1)`, `∏(μ + 1)` | `curve_diagnostics=true` |
+| `:resonance_1_1`, `:resonance_1_2` | `:ns` | `sin(θ/2)`, `cos(θ/2)`, `θ` the multiplier angle | |
+
+A sample of the curve whose test value is within `test_tolerance` of zero is returned with status `:sampled`. A change
+of sign between two samples is interpolated linearly (`:interpolated`); such a point has `normal_form = nothing`,
+because the coefficients of its neighbours are not zero. No point is corrected further, so `converged` is `false`.
+For `:generalized_flip` and `:bautin`, a sample whose coefficient is within 1e-8 of zero is skipped.
+
+Between the first two and the last two samples a cusp is found only as a sampled point, so extend the curve if one
+is suspected at its end. `codim2_normal_form` is applied to every point for which the needed data are given.
 
 # Keyword arguments
-- `detect`: tuple/vector of kinds to look for, or `nothing` for all six.
-  Valid: `:cusp`, `:generalized_flip`, `:fold_flip`, `:resonance_1_1`, `:resonance_1_2`, `:bautin`.
-  When a specific applicable kind is requested explicitly and `base_params` / parameter
-  indices are missing, an `ArgumentError` is thrown (see below).
-- `base_params`: full base parameter vector. Required for `:cusp`, `:generalized_flip`, and
-  `:bautin` when those kinds are explicitly listed in `detect`.
-- `param_index`: primary parameter index in `base_params`. Required when `base_params` is non-empty.
-- `second_param_index`: secondary parameter index. Required when `base_params` is non-empty.
-- `linked_param_indices`, `second_linked_param_indices`: parameter slots tied to the primary /
-  secondary axes (as in `Codim2Config`).
-- `duplicate_primary_tol`, `duplicate_secondary_tol`: proximity thresholds for deduplication.
-- `test_tolerance`: absolute scalar-test tolerance for accepting a sampled endpoint/root.
-- `normal_form_fd_step`: finite-difference step for continuous normal-form evaluation.
-- `solver`, `reltol`, `abstol`, `tmax`, `min_crossing_time`: ODE controls for continuous systems.
-
-# Result
-Points are sorted by `(kind, secondary_param, primary_param)` and deduplicated. Each
-`Codim2SpecialPoint` carries a `status` of `:interpolated` (sign-change bracketing), `:sampled`
-(direct sample), or `:unavailable`. `codim2_normal_form` records the local
-codimension-two reduction when it is available; unavailable reductions keep
-an explicit status rather than fabricating a class.
-
-# Conservative interpolation policy
-`:cusp`, `:generalized_flip`, and `:bautin` evaluate a normal-form coefficient at discrete
-locus samples and interpolate to locate the zero.  The resulting point carries
-`normal_form=nothing`: attaching the nearest bracketing sample's nonzero-coefficient form to
-the coefficient-zero location would be scientifically misleading.  All interpolated points
-remain `converged=false`.  For `:cusp`, the fold coefficient `b = 1/2<p,B(q,q)>` is
-orientation-dependent while `|b|` is not; the sampled near-zero `|b|` detector is therefore
-orientation-robust (and carries the sample's actual degenerate form), and interpolated `b`
-sign changes are accepted only when `|b|` is locally minimised at the bracket, guarding against
-spurious eigenvector-orientation flips. The first and last sample pairs are not interpolated
-because they lack two outer neighbours; a cusp there is detected only by a sampled
-`|b| <= test_tolerance` value. Extend the continuation range when a cusp is suspected near a
-locus endpoint.
-
-# ArgumentError policy
-If an applicable coefficient detector is **explicitly** listed in `detect` but `base_params`,
-`param_index`, and `second_param_index` are not provided, an `ArgumentError` is raised:
-- `:cusp` on a `:fold` locus without `base_params` → `ArgumentError`
-- `:generalized_flip` on a `:pd` locus without `base_params` → `ArgumentError`
-- `:bautin` on a `:ns` locus without `base_params` → `ArgumentError`
-Inapplicable kinds (wrong locus type) return an empty result without error so that the
-default all-kinds pass (`detect=nothing`) works on any locus without requiring `base_params`.
-
-# Applicability
-| Kind               | Locus      | Needs `curve_diagnostics` | Needs `base_params` |
-|--------------------|------------|---------------------------|---------------------|
-| `:cusp`            | `:fold`    | no                        | yes (see above)     |
-| `:generalized_flip`| `:pd`      | no                        | yes (see above)     |
-| `:fold_flip`       | `:pd`/`:fold`| yes (multipliers)       | no                  |
-| `:resonance_1_1`   | `:ns`      | no (phase angles)         | no                  |
-| `:resonance_1_2`   | `:ns`      | no (phase angles)         | no                  |
-| `:bautin`          | `:ns`      | no                        | yes (see above)     |
+Selected keywords:
+- `detect`: the kinds to look for. With `nothing`, kinds without the needed data are skipped. An error is thrown if a
+  requested kind needs parameters that are not given; a kind that does not belong to the curve is ignored.
+- `base_params`, `param_index`, `second_param_index`: full parameter vector and the two indices of the curve.
+- `linked_param_indices`, `second_linked_param_indices`: as in `Codim2Config`.
+- `normal_form_fd_step`: difference step for flows; for maps the radius of the `:bautin` fit.
+- `solver`, `reltol`, `abstol`, `tmax`, `min_crossing_time`: used for flows only.
 """
 function codim2_special_points(
         sys::DynamicalSystem,
@@ -579,7 +481,6 @@ function codim2_special_points(
         tmax::Union{Nothing, Float64} = nothing,
         min_crossing_time::Float64   = 1e-6,
 )
-    # --- Validation -------------------------------------------------------
     result.engine === :defining_system || throw(ArgumentError(
         "codim2_special_points requires a result from engine=:defining_system; " *
         "got $(repr(result.engine))."))
@@ -592,7 +493,6 @@ function codim2_special_points(
     size(result.states, 2) == n || throw(ArgumentError(
         "codim2_special_points: states matrix must have $(n) columns."))
 
-    # Normalise detect: nothing → all six kinds (default, no explicit request).
     explicit_detect = detect !== nothing
     local detect_syms::Vector{Symbol}
     if !explicit_detect
@@ -620,9 +520,6 @@ function codim2_special_points(
 
     params_ready = !isempty(base) && pidx > 0 && sidx > 0
 
-    # ArgumentError when an applicable coefficient detector is explicitly requested
-    # without the required parameter information.  Default (detect=nothing) skips
-    # silently so it works on any locus.
     if explicit_detect && !params_ready
         :cusp in detect_syms && result.bifurcation_kind === :fold &&
             throw(ArgumentError(
@@ -662,7 +559,6 @@ function codim2_special_points(
     nf_kw = (normal_form_fd_step=normal_form_fd_step, solver=solver,
              reltol=reltol, abstol=abstol, tmax=tmax, min_crossing_time=min_crossing_time)
 
-    # --- Detection passes -------------------------------------------------
     all_points = Codim2SpecialPoint[]
 
     if :cusp in detect_syms && params_ready

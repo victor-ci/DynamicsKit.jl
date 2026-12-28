@@ -1,15 +1,7 @@
-# Pseudo-arclength continuation of connecting orbits.
-#
-# The first locus point is obtained by holding the primary parameter at the seed
-# value and correcting the projection boundary-value problem. Subsequent points
-# are traced by pseudo-arclength continuation with both parameters free. At every
-# accepted point the saddle spectrum yields the HomCont eigenvalue test functions
-# and, for homoclinic connections with a rich enough spectrum, real adjoint /
-# variational transport yields the orbit-flip and inclination-flip test
-# functions. Sign crossings of these smooth functions become typed special
-# points.
+# Pseudo-arclength continuation of connecting orbits. The first point is corrected with the secondary parameter
+# fixed at its seed value; from there both parameters are free.
 
-# --- unknown-vector slot indices ---------------------------------------------
+# --- unknown-vector slot indices ---
 
 _slot_T(prob::_ConnectingProblem) = _state_count(prob) + prob.n * (_has_target(prob) ? 2 : 1) + 1
 _slot_primary(prob::_ConnectingProblem) = _slot_T(prob) + 1
@@ -17,13 +9,8 @@ _slot_secondary(prob::_ConnectingProblem) = _slot_T(prob) + 2
 _valid_return_time(T::Real, max_return_time::Real=Inf) =
     isfinite(T) && T > 0 && T <= max_return_time
 
-# --- seed construction --------------------------------------------------------
+# --- seed construction ---
 
-"""
-    _resample_states(t, states, M) -> Matrix
-
-Linearly resample a `dim × L` trajectory onto `M + 1` uniform nodes.
-"""
 function _resample_states(t::AbstractVector, states::AbstractMatrix, M::Int)
     n = size(states, 1)
     tmin, tmax = first(t), last(t)
@@ -46,17 +33,11 @@ function _resample_states(t::AbstractVector, states::AbstractMatrix, M::Int)
     return out
 end
 
-# --- per-point diagnostics ----------------------------------------------------
+# --- per-point diagnostics ---
 
 _realness_status(vals) = any(v -> abs(imag(v)) > 1e-8, vals) ? :degenerate : :available
 
-"""
-    _transport_variational(prob, U, T, p, v0) -> Vector
-
-Forward transport of a tangent vector by the discretized variational equation
-`v̇ = A(t) v` (trapezoidal, implicit), renormalizing each step. Used for the
-stable-side inclination-flip test.
-"""
+# Carries a tangent vector along the orbit with v̇ = A(t) v (trapezoidal rule), normalised in every step.
 function _transport_variational(prob::_ConnectingProblem, U::AbstractMatrix, T::Real,
                                 p::AbstractVector, v0::AbstractVector)
     M = prob.M
@@ -95,14 +76,8 @@ function _transport_variational_backward(prob::_ConnectingProblem, U::AbstractMa
     return v
 end
 
-"""
-    _flip_tests(prob, U, xs, T, p; test_orbit_flip, test_inclination_flip)
-
-Orbit-flip and inclination-flip test functions for a homoclinic connection.
-Returns `code => (value, status)`. Inclination-flip functions require at least
-two eigenvalues on the relevant side (to separate the weak and strong
-directions); otherwise they are reported `:unavailable` rather than fabricated.
-"""
+# The functions are listed at `homoclinic_special_point_label`. Too few eigenvalues on one side give NaN with
+# `:unavailable`, complex eigenvalues give `:degenerate`.
 function _flip_tests(prob::_ConnectingProblem, U::AbstractMatrix, xs::AbstractVector,
                      T::Real, p::AbstractVector; test_orbit_flip::Bool,
                      test_inclination_flip::Bool)
@@ -114,7 +89,7 @@ function _flip_tests(prob::_ConnectingProblem, U::AbstractMatrix, xs::AbstractVe
     Winv = inv(vecs)
     stable = findall(<(0), real.(vals))
     unstable = findall(>(0), real.(vals))
-    sort!(stable; by=i -> abs(real(vals[i])))    # weak (closest to axis) first
+    sort!(stable; by=i -> abs(real(vals[i])))    # nearest to the imaginary axis first
     sort!(unstable; by=i -> abs(real(vals[i])))
     u1 = collect(Float64, U[:, 1])
     uend = collect(Float64, U[:, end])
@@ -243,7 +218,7 @@ function _describe_cycle_connection_point(prob::_CycleConnectionProblem,
         corr.residual, corr.path, Umat)
 end
 
-# --- continuation sweeps ------------------------------------------------------
+# --- continuation sweeps ---
 
 function _sweep!(points::Vector{_LocusPoint}, prob::_ConnectingProblem,
                  z1::Vector{Float64}, cfg::ConnectingOrbitConfig, ds_sign::Int;
@@ -264,7 +239,7 @@ function _sweep!(points::Vector{_LocusPoint}, prob::_ConnectingProblem,
                          fallback_max_iter=cfg.fallback_max_iter,
                          projector_refresh=projector_refresh)
     boot.converged || return
-    # A point with T beyond the cap must not be accepted; stop this direction.
+    # `max_return_time` is a limit, so a longer orbit ends this direction and is not stored.
     !_valid_return_time(boot.z[tslot], max_return_time) && return
     push!(points, _describe_point(prob, boot, cfg))
 
@@ -287,7 +262,6 @@ function _sweep!(points::Vector{_LocusPoint}, prob::_ConnectingProblem,
             (abs(ds) < cont.dsmin || failures > 40) && break
             continue
         end
-        # Honest termination: T beyond the cap means this direction has run its course.
         !_valid_return_time(r.z[tslot], max_return_time) && break
         failures = 0
         τnew = r.z .- z_prev
@@ -377,7 +351,7 @@ function _cycle_connection_sweep!(points::Vector{_CycleConnectionPoint},
     return
 end
 
-# --- special-point detection --------------------------------------------------
+# --- special-point detection ---
 
 function _detect_special_points(ordered::Vector{_LocusPoint})
     specials = HomoclinicSpecialPoint[]
@@ -415,7 +389,7 @@ function _detect_special_points(ordered::Vector{_LocusPoint})
     return specials
 end
 
-# --- orbit retention ----------------------------------------------------------
+# --- orbit retention ---
 
 function _retain_orbits(ordered::Vector{_LocusPoint}, cfg::ConnectingOrbitConfig)
     records = HomoclinicOrbitRecord[]
@@ -454,22 +428,8 @@ function _retain_cycle_connection_orbits(ordered::Vector{_CycleConnectionPoint},
     return records
 end
 
-# --- top-level continuation ---------------------------------------------------
+# --- top-level continuation ---
 
-"""
-    _run_connecting_orbit_continuation(sys, prob, seed, cfg; source_period,
-                                       source_index, provenance) -> HomoclinicBranchResult
-
-Validate the connection geometry, solve the first locus point with the primary
-parameter fixed, trace the curve by pseudo-arclength continuation, then assemble
-the normalized result with explicit residual/fallback provenance.
-
-`max_return_time` (from `cfg`) is enforced throughout: the seed T is pre-checked,
-the corrected first-point T is post-checked (an over-time first point is a hard
-error), and the continuation sweep terminates honestly when a corrected point
-crosses the cap. No clamping occurs; `T` is a free BVP unknown and a sample
-beyond the cap is never accepted into the locus.
-"""
 function _run_connecting_orbit_continuation(
         sys::ContinuousODE, prob::_ConnectingProblem,
         seed::_ConnectingSeed, cfg::ConnectingOrbitConfig;
@@ -477,7 +437,6 @@ function _run_connecting_orbit_continuation(
     max_return_time = cfg.max_return_time
     projector_refresh = cfg.projector_refresh
 
-    # Pre-check: reject a seed whose T already exceeds the cap.
     if !_valid_return_time(seed.T, max_return_time)
         throw(ArgumentError(
             "Seed truncation_time must be finite, positive, and no greater than " *
@@ -503,7 +462,6 @@ function _run_connecting_orbit_continuation(
             "guess, refine the mesh (n_mesh), or adjust epsilon_start/epsilon_end."))
     end
 
-    # Post-check: reject a corrected seed whose T is non-positive, non-finite, or exceeds the cap.
     T_first = first_corr.z[tslot]
     _valid_return_time(T_first) ||
         throw(ErrorException(

@@ -1,9 +1,5 @@
-"""
-Serialization of library result types to/from portable JSON-plain dicts (columnar branch points
-avoid serializing fragile BifurcationKit internals). Used by the atlas library cache
-(`continuation_atlas(...; cache_file=...)`) and by external persistence layers such as the
-workbench's session store.
-"""
+# Conversion of result types to dictionaries of plain JSON values and back, used by the atlas cache and by programs
+# that store results. BifurcationKit objects are not stored.
 
 _serialize_timestamp(dt::DateTime) = Dates.format(dt, dateformat"yyyy-mm-ddTHH:MM:SS.s")
 _deserialize_timestamp(value) = DateTime(String(value))
@@ -865,12 +861,8 @@ function _serialize_bruteforce_result(result::BruteForceResult)
     )
 end
 
-# Reconstruct an (n × dim) point matrix from a serialized payload. The serializer
-# stores `Array(result.points)` (a Matrix, possibly 0×dim), so the matrix branch
-# preserves the true dimension even for an empty cloud (0×1, 0×2, …; reachable via
-# `transient >= iterations`, which records zero points). The vector branch handles
-# JSON-style rows; when those are empty the dimension is genuinely unknown, so we
-# return a 0×0 matrix rather than fabricating a 2-D shape.
+# Without rows, data read from JSON do not show the state dimension, so the result is then 0×0. A matrix
+# keeps its size, for example 0×2.
 function _deserialize_point_matrix(raw)
     raw isa AbstractMatrix && return Float64.(raw)
     rows = [Float64[_as_float(v) for v in row] for row in raw]
@@ -1277,8 +1269,7 @@ function _deserialize_robust_chaos_lyapunov(data::AbstractDict)
         _as_string(get(data, "systemName", ""), ""),
         Symbol(_as_string(get(data, "paramName", "p"), "p")),
         _deserialize_timestamp(get(data, "timestamp", _serialize_timestamp(now()))),
-        # Only the two known estimators are accepted, so an arbitrary string is never interned
-        # as a Symbol; older payloads carry no method and ran the two-trajectory estimator.
+        # A missing key means the two-trajectory method.
         get(data, "lyapunovMethod", "two_trajectory") == "variational" ? :variational : :two_trajectory,
     )
 end
@@ -1707,9 +1698,8 @@ const _TOLERANCE_MAP_FORMAT = "tolerance-map-v1"
 const _MODE_SEQUENCE_ALIGNMENT_FORMAT = "mode-sequence-alignment-v1"
 const _HARDWARE_ACCEPTANCE_FORMAT = "hardware-acceptance-v1"
 
-# Special-float aware matrix (de)serialization: unlike the reachability helpers, margin fields
-# distinguish Inf (no boundary on this line) from NaN (invalid cell), so non-finite values are
-# encoded as explicit tokens rather than collapsed to `nothing`.
+# JSON has no NaN or Inf. They are stored as strings because they differ in meaning: `Inf` is a margin without a
+# boundary, `NaN` an invalid cell.
 _encode_special_float(x::Real) =
     isfinite(x) ? Float64(x) : (isnan(x) ? "nan" : (x > 0 ? "inf" : "-inf"))
 
@@ -2849,125 +2839,184 @@ function _deserialize_chaos_design_result(data::AbstractDict)::ChaosDesignResult
     )
 end
 
-# --- Public serialization API ---
-# The JSON-plain wire format for the library's public result types; external persistence layers
-# build on these. The per-field sub-helpers above stay private — only these entry points are public.
-"""    serialize_bruteforce_result(result::BruteForceResult) -> Dict — JSON-plain form."""
+# --- public names ---
+
+"Convert a `BruteForceResult` to a dictionary of plain JSON values."
 const serialize_bruteforce_result = _serialize_bruteforce_result
-"""    deserialize_bruteforce_result(data::AbstractDict) -> BruteForceResult"""
+
+"Rebuild the `BruteForceResult` written by `serialize_bruteforce_result`."
 const deserialize_bruteforce_result = _deserialize_bruteforce_result
-"""    serialize_branch_result(result::BranchResult) -> Dict — columnar JSON-plain form (no BifurcationKit internals)."""
+
+"""
+    serialize_branch_result(result::BranchResult) -> Dict
+
+Convert the branch points to a dictionary of plain JSON values.
+"""
 const serialize_branch_result = _serialize_branch_result
-"""    deserialize_branch_result(data::AbstractDict) -> BranchResult"""
+
+"Rebuild the `BranchResult` written by `serialize_branch_result`."
 const deserialize_branch_result = _deserialize_branch_result
-"""    serialize_atlas_result(result::AtlasResult) -> Dict — JSON-plain form."""
+
+"Convert an `AtlasResult` to a dictionary of plain JSON values."
 const serialize_atlas_result = _serialize_atlas_result
+
 """
     deserialize_atlas_result(data::AbstractDict;
                              brute_force::BruteForceResult) -> AtlasResult
 
-Restore an atlas from its JSON-plain form. The atlas wire payload does not duplicate its
-reconnaissance sweep, so the corresponding `brute_force` result is a required keyword.
+Rebuild the result written by `serialize_atlas_result`, which omits the `brute_force` sweep of the atlas.
 """
 const deserialize_atlas_result = _deserialize_atlas_result
-"""    serialize_codim2_continuation_result(result::Codim2ContinuationResult) -> Dict — JSON-plain form (multipliers stored as [re, im] pairs)."""
+
+"""
+    serialize_codim2_continuation_result(result::Codim2ContinuationResult) -> Dict
+
+Convert the result to a dictionary of plain JSON values; a multiplier becomes `[re, im]`.
+"""
 const serialize_codim2_continuation_result = _serialize_codim2_continuation_result
-"""    deserialize_codim2_continuation_result(data::AbstractDict) -> Codim2ContinuationResult"""
+
+"Rebuild the `Codim2ContinuationResult` written by `serialize_codim2_continuation_result`."
 const deserialize_codim2_continuation_result = _deserialize_codim2_continuation_result
-"""    serialize_robust_chaos_certificate(cert::RobustChaosCertificate) -> Dict — JSON-plain form (format version "robust-chaos-certificate-v1")."""
+
+"Convert a `RobustChaosCertificate` to a dictionary of plain JSON values."
 const serialize_robust_chaos_certificate = _serialize_robust_chaos_certificate
-"""    deserialize_robust_chaos_certificate(data::AbstractDict) -> RobustChaosCertificate"""
+
+"Rebuild the `RobustChaosCertificate` written by `serialize_robust_chaos_certificate`."
 const deserialize_robust_chaos_certificate = _deserialize_robust_chaos_certificate
-"""    serialize_robust_chaos_evidence(evidence::RobustChaosEvidence) -> Dict — versioned JSON-plain exact evidence bundle."""
+
+"Convert a `RobustChaosEvidence` to a dictionary of plain JSON values."
 const serialize_robust_chaos_evidence = _serialize_robust_chaos_evidence
-"""    deserialize_robust_chaos_evidence(data::AbstractDict) -> RobustChaosEvidence"""
+
+"Rebuild the `RobustChaosEvidence` written by `serialize_robust_chaos_evidence`."
 const deserialize_robust_chaos_evidence = _deserialize_robust_chaos_evidence
-"""    serialize_robust_chaos_region_result(result::RobustChaosRegionResult) -> Dict — versioned JSON-plain two-parameter certificate summary."""
+
+"Convert a `RobustChaosRegionResult` to a dictionary of plain JSON values."
 const serialize_robust_chaos_region_result = _serialize_robust_chaos_region_result
-"""    deserialize_robust_chaos_region_result(data::AbstractDict) -> RobustChaosRegionResult"""
+
+"Rebuild the `RobustChaosRegionResult` written by `serialize_robust_chaos_region_result`."
 const deserialize_robust_chaos_region_result = _deserialize_robust_chaos_region_result
-"""    serialize_chaos_design_result(result::ChaosDesignResult) -> Dict — versioned JSON-plain form."""
+
+"Convert a `ChaosDesignResult` to a dictionary of plain JSON values."
 const serialize_chaos_design_result = _serialize_chaos_design_result
-"""    deserialize_chaos_design_result(data::AbstractDict) -> ChaosDesignResult"""
+
+"Rebuild the `ChaosDesignResult` written by `serialize_chaos_design_result`."
 const deserialize_chaos_design_result = _deserialize_chaos_design_result
-"""    serialize_branch_reachability_result(result::BranchReachabilityResult) -> Dict — versioned JSON-plain form (format "branch-reachability-v1")."""
+
+"Convert a `BranchReachabilityResult` to a dictionary of plain JSON values."
 const serialize_branch_reachability_result = _serialize_branch_reachability_result
-"""    deserialize_branch_reachability_result(data::AbstractDict) -> BranchReachabilityResult"""
+
+"Rebuild the `BranchReachabilityResult` written by `serialize_branch_reachability_result`."
 const deserialize_branch_reachability_result = _deserialize_branch_reachability_result
-"""    serialize_regime_boundary_result(result::RegimeBoundaryResult) -> Dict — versioned JSON-plain form (format "regime-boundary-v1"; Inf/NaN margins preserved distinctly)."""
+
+"Convert a `RegimeBoundaryResult` to a dictionary of plain JSON values."
 const serialize_regime_boundary_result = _serialize_regime_boundary_result
-"""    deserialize_regime_boundary_result(data::AbstractDict) -> RegimeBoundaryResult"""
+
+"Rebuild the `RegimeBoundaryResult` written by `serialize_regime_boundary_result`."
 const deserialize_regime_boundary_result = _deserialize_regime_boundary_result
-"""    serialize_tolerance_map_result(result::ToleranceMapResult) -> Dict — versioned JSON-plain form (format "tolerance-map-v1"; per-regime probability matrices keyed by label)."""
+
+"Convert a `ToleranceMapResult` to a dictionary of plain JSON values."
 const serialize_tolerance_map_result = _serialize_tolerance_map_result
-"""    deserialize_tolerance_map_result(data::AbstractDict) -> ToleranceMapResult"""
+
+"Rebuild the `ToleranceMapResult` written by `serialize_tolerance_map_result`."
 const deserialize_tolerance_map_result = _deserialize_tolerance_map_result
-"""    serialize_component_monte_carlo_result(result::ComponentMonteCarloResult) -> Dict — versioned JSON-plain form (format "component-monte-carlo-v1")."""
+
+"Convert a `ComponentMonteCarloResult` to a dictionary of plain JSON values."
 const serialize_component_monte_carlo_result = _serialize_component_monte_carlo_result
-"""    deserialize_component_monte_carlo_result(data::AbstractDict) -> ComponentMonteCarloResult"""
+
+"Rebuild the `ComponentMonteCarloResult` written by `serialize_component_monte_carlo_result`."
 const deserialize_component_monte_carlo_result = _deserialize_component_monte_carlo_result
-"""    serialize_widest_tolerance_result(result::WidestToleranceResult) -> Dict — versioned JSON-plain form (format "widest-tolerance-v1")."""
+
+"Convert a `WidestToleranceResult` to a dictionary of plain JSON values."
 const serialize_widest_tolerance_result = _serialize_widest_tolerance_result
-"""    deserialize_widest_tolerance_result(data::AbstractDict) -> WidestToleranceResult"""
+
+"Rebuild the `WidestToleranceResult` written by `serialize_widest_tolerance_result`."
 const deserialize_widest_tolerance_result = _deserialize_widest_tolerance_result
-"""    serialize_component_drift_result(result::ComponentDriftResult) -> Dict — versioned JSON-plain form (format "component-drift-v1")."""
+
+"Convert a `ComponentDriftResult` to a dictionary of plain JSON values."
 const serialize_component_drift_result = _serialize_component_drift_result
-"""    deserialize_component_drift_result(data::AbstractDict) -> ComponentDriftResult"""
+
+"Rebuild the `ComponentDriftResult` written by `serialize_component_drift_result`."
 const deserialize_component_drift_result = _deserialize_component_drift_result
-"""    serialize_noise_regime_result(result::NoiseRegimeResult) -> Dict — versioned JSON-plain form (format "noise-regime-v1")."""
+
+"Convert a `NoiseRegimeResult` to a dictionary of plain JSON values."
 const serialize_noise_regime_result = _serialize_noise_regime_result
-"""    deserialize_noise_regime_result(data::AbstractDict) -> NoiseRegimeResult"""
+
+"Rebuild the `NoiseRegimeResult` written by `serialize_noise_regime_result`."
 const deserialize_noise_regime_result = _deserialize_noise_regime_result
-"""    serialize_escape_rate_result(result::EscapeRateResult) -> Dict — versioned JSON-plain form (format "escape-rate-v1")."""
+
+"Convert an `EscapeRateResult` to a dictionary of plain JSON values."
 const serialize_escape_rate_result = _serialize_escape_rate_result
-"""    deserialize_escape_rate_result(data::AbstractDict) -> EscapeRateResult"""
+
+"Rebuild the `EscapeRateResult` written by `serialize_escape_rate_result`."
 const deserialize_escape_rate_result = _deserialize_escape_rate_result
-"""    serialize_mode_sequence_alignment(result::ModeSequenceAlignment) -> Dict — versioned JSON-plain mode-assimilation result."""
+
+"Convert a `ModeSequenceAlignment` to a dictionary of plain JSON values."
 const serialize_mode_sequence_alignment = _serialize_mode_sequence_alignment
-"""    deserialize_mode_sequence_alignment(data::AbstractDict) -> ModeSequenceAlignment"""
+
+"Rebuild the `ModeSequenceAlignment` written by `serialize_mode_sequence_alignment`."
 const deserialize_mode_sequence_alignment = _deserialize_mode_sequence_alignment
-"""    serialize_hardware_acceptance_result(result::HardwareAcceptanceResult) -> Dict — versioned JSON-plain hardware-acceptance verdict."""
+
+"Convert a `HardwareAcceptanceResult` to a dictionary of plain JSON values."
 const serialize_hardware_acceptance_result = _serialize_hardware_acceptance_result
-"""    deserialize_hardware_acceptance_result(data::AbstractDict) -> HardwareAcceptanceResult"""
+
+"Rebuild the `HardwareAcceptanceResult` written by `serialize_hardware_acceptance_result`."
 const deserialize_hardware_acceptance_result = _deserialize_hardware_acceptance_result
-"""    serialize_map_normal_form(normal_form::MapNormalForm) -> Dict — versioned JSON-plain form."""
+
+"Convert a `MapNormalForm` to a dictionary of plain JSON values."
 const serialize_map_normal_form = _serialize_map_normal_form
-"""    deserialize_map_normal_form(data::AbstractDict) -> MapNormalForm"""
+
+"Rebuild the `MapNormalForm` written by `serialize_map_normal_form`."
 const deserialize_map_normal_form = _deserialize_map_normal_form
-"""    serialize_map_special_point(point::MapSpecialPoint) -> Dict — versioned JSON-plain form."""
+
+"Convert a `MapSpecialPoint` to a dictionary of plain JSON values."
 const serialize_map_special_point = _serialize_map_special_point
-"""    deserialize_map_special_point(data::AbstractDict) -> MapSpecialPoint"""
+
+"Rebuild the `MapSpecialPoint` written by `serialize_map_special_point`."
 const deserialize_map_special_point = _deserialize_map_special_point
-"""    serialize_border_collision_classification(c::BorderCollisionClassification) -> Dict — versioned JSON-plain form (format "border-collision-classification-v1")."""
+
+"Convert a `BorderCollisionClassification` to a dictionary of plain JSON values."
 const serialize_border_collision_classification = _serialize_border_collision_classification
-"""    deserialize_border_collision_classification(data::AbstractDict) -> BorderCollisionClassification"""
+
+"Rebuild the `BorderCollisionClassification` written by `serialize_border_collision_classification`."
 const deserialize_border_collision_classification = _deserialize_border_collision_classification
-"""    serialize_border_collision_point(point::BorderCollisionPoint) -> Dict — versioned JSON-plain form (format "border-collision-point-v1")."""
+
+"Convert a `BorderCollisionPoint` to a dictionary of plain JSON values."
 const serialize_border_collision_point = _serialize_border_collision_point
-"""    deserialize_border_collision_point(data::AbstractDict) -> BorderCollisionPoint"""
+
+"Rebuild the `BorderCollisionPoint` written by `serialize_border_collision_point`."
 const deserialize_border_collision_point = _deserialize_border_collision_point
-"""    serialize_border_scenario_prediction(prediction::BorderScenarioPrediction) -> Dict — versioned JSON-plain form (format "border-scenario-prediction-v1")."""
+
+"Convert a `BorderScenarioPrediction` to a dictionary of plain JSON values."
 const serialize_border_scenario_prediction = _serialize_border_scenario_prediction
-"""    deserialize_border_scenario_prediction(data::AbstractDict) -> BorderScenarioPrediction"""
+
+"Rebuild the `BorderScenarioPrediction` written by `serialize_border_scenario_prediction`."
 const deserialize_border_scenario_prediction = _deserialize_border_scenario_prediction
-"""    serialize_border_scenario_verification(result::BorderScenarioVerification) -> Dict — versioned JSON-plain form (format "border-scenario-verification-v1")."""
+
+"Convert a `BorderScenarioVerification` to a dictionary of plain JSON values."
 const serialize_border_scenario_verification = _serialize_border_scenario_verification
-"""    deserialize_border_scenario_verification(data::AbstractDict) -> BorderScenarioVerification"""
+
+"Rebuild the `BorderScenarioVerification` written by `serialize_border_scenario_verification`."
 const deserialize_border_scenario_verification = _deserialize_border_scenario_verification
-"""    serialize_filippov_grazing_result(result::FilippovGrazingResult) -> Dict — versioned JSON-plain form (format "filippov-grazing-result-v1")."""
+
+"Convert a `FilippovGrazingResult` to a dictionary of plain JSON values."
 const serialize_filippov_grazing_result = _serialize_filippov_grazing_result
-"""    deserialize_filippov_grazing_result(data::AbstractDict) -> FilippovGrazingResult"""
+
+"Rebuild the `FilippovGrazingResult` written by `serialize_filippov_grazing_result`."
 const deserialize_filippov_grazing_result = _deserialize_filippov_grazing_result
-"""    serialize_filippov_grazing_locus_result(result::FilippovGrazingLocusResult) -> Dict — versioned JSON-plain form (format "filippov-grazing-locus-result-v1")."""
+
+"Convert a `FilippovGrazingLocusResult` to a dictionary of plain JSON values."
 const serialize_filippov_grazing_locus_result = _serialize_filippov_grazing_locus_result
-"""    deserialize_filippov_grazing_locus_result(data::AbstractDict) -> FilippovGrazingLocusResult"""
+
+"Rebuild the `FilippovGrazingLocusResult` written by `serialize_filippov_grazing_locus_result`."
 const deserialize_filippov_grazing_locus_result = _deserialize_filippov_grazing_locus_result
-"""    serialize_filippov_sliding_result(result::FilippovSlidingResult) -> Dict — versioned JSON-plain form (format "filippov-sliding-result-v1")."""
+
+"Convert a `FilippovSlidingResult` to a dictionary of plain JSON values."
 const serialize_filippov_sliding_result = _serialize_filippov_sliding_result
-"""    deserialize_filippov_sliding_result(data::AbstractDict) -> FilippovSlidingResult"""
+
+"Rebuild the `FilippovSlidingResult` written by `serialize_filippov_sliding_result`."
 const deserialize_filippov_sliding_result = _deserialize_filippov_sliding_result
 
-# ---- Codim2SpecialPoint serialization ------------------------------------
+# --- codim-2 special points ---
 
 const _CODIM2_SPECIAL_POINT_FORMAT = "codim2-special-point-v2"
 const _CODIM2_SPECIAL_POINT_FORMAT_V1 = "codim2-special-point-v1"
@@ -3062,16 +3111,19 @@ function _deserialize_codim2_special_point(data::AbstractDict)::Codim2SpecialPoi
                               status, normal_form, codim2_normal_form)
 end
 
-"""    serialize_codim2_normal_form(normal_form::Codim2NormalForm) -> Dict — versioned JSON-plain form."""
+"Convert a `Codim2NormalForm` to a dictionary of plain JSON values."
 const serialize_codim2_normal_form = _serialize_codim2_normal_form
-"""    deserialize_codim2_normal_form(data::AbstractDict) -> Codim2NormalForm"""
+
+"Rebuild the `Codim2NormalForm` written by `serialize_codim2_normal_form`."
 const deserialize_codim2_normal_form = _deserialize_codim2_normal_form
-"""    serialize_codim2_special_point(point::Codim2SpecialPoint) -> Dict — versioned JSON-plain form (format "codim2-special-point-v2")."""
+
+"Convert a `Codim2SpecialPoint` to a dictionary of plain JSON values."
 const serialize_codim2_special_point = _serialize_codim2_special_point
-"""    deserialize_codim2_special_point(data::AbstractDict) -> Codim2SpecialPoint"""
+
+"Rebuild the `Codim2SpecialPoint` written by `serialize_codim2_special_point`."
 const deserialize_codim2_special_point = _deserialize_codim2_special_point
 
-# ---- Homoclinic continuation serialization --------------------------------
+# --- connecting orbits ---
 
 const _HOMOCLINIC_BRANCH_FORMAT = "homoclinic-branch-v1"
 const _HOMOCLINIC_CONNECTION_KINDS = (:homoclinic, :heteroclinic, :saddle_cycle, :cycle_connection)
@@ -3284,9 +3336,7 @@ function _serialize_homoclinic_branch_result(result::HomoclinicBranchResult)
     )
 end
 
-# Diagnostics is a free-form provenance bag; keep serialization lossless for the
-# JSON-plain scalar/collection values the continuation driver stores, and stringify
-# anything exotic so a round-trip never fails on an unexpected entry.
+# The diagnostics may hold values of any type; those without a JSON form are stored as strings.
 function _serialize_homoclinic_diagnostics(diagnostics::AbstractDict)
     out = Dict{String, Any}()
     for (key, value) in diagnostics
@@ -3314,8 +3364,7 @@ function _jsonish_plain(value::AbstractDict)
 end
 _jsonish_plain(value) = string(value)
 
-# Inverse of `_jsonish_plain`. Tagged dictionaries distinguish encoded
-# non-finite numbers from legitimate strings such as "nan" and "inf".
+# Inverse of `_jsonish_plain`. The type tag separates an encoded `NaN` or `Inf` from a string "nan" or "inf".
 _jsonish_decode(value::AbstractString) = String(value)
 _jsonish_decode(value::AbstractVector) = [_jsonish_decode(v) for v in value]
 _jsonish_decode_dict_entries(value::AbstractDict) =
@@ -3375,9 +3424,6 @@ function _deserialize_homoclinic_branch_result(data::AbstractDict)
         _required_homoclinic_field(data, "correctorPaths")]
     connection_kind = Symbol(lowercase(_as_string(
         _required_homoclinic_field(data, "connectionKind"), "")))
-    # Recursively decode special-float tokens (nan/inf/-inf) and nested structures
-    # inside diagnostics. _jsonish_plain encodes floats as strings on serialization;
-    # _jsonish_decode inverts that encoding so the round-trip is lossless.
     diagnostics = Dict{String, Any}(
         String(k) => _jsonish_decode(v)
         for (k, v) in _jsonish_dict(
@@ -3430,15 +3476,15 @@ function _deserialize_homoclinic_branch_result(data::AbstractDict)
     return _validate_homoclinic_result(result)
 end
 
-"""    serialize_homoclinic_branch_result(result::HomoclinicBranchResult) -> Dict — versioned JSON-plain form."""
+"Convert a `HomoclinicBranchResult` to a dictionary of plain JSON values."
 const serialize_homoclinic_branch_result = _serialize_homoclinic_branch_result
-"""    deserialize_homoclinic_branch_result(data::AbstractDict) -> HomoclinicBranchResult"""
+
+"Rebuild the `HomoclinicBranchResult` written by `serialize_homoclinic_branch_result`."
 const deserialize_homoclinic_branch_result = _deserialize_homoclinic_branch_result
 
-# ─── BifurcationMapResult serialization: bifurcation-map-v2 ────────────────────
-#
-# Periodicity matrix stored as a flat column-major vector (Julia native order).
-# Lyapunov exponents use the same flat encoding; NaN/Inf encoded as strings.
+# --- bifurcation maps ---
+
+# Matrices are stored as flat vectors in column-major order.
 
 function _serialize_special_float_vec(v::AbstractVector{<:Real})
     return [_encode_special_float(x) for x in v]
@@ -3576,7 +3622,8 @@ function _deserialize_bifurcation_map_result(data::AbstractDict)
     )
 end
 
-"""    serialize_bifurcation_map_result(result::BifurcationMapResult) -> Dict — versioned columnar JSON-plain form."""
+"Convert a `BifurcationMapResult` to a dictionary of plain JSON values."
 const serialize_bifurcation_map_result = _serialize_bifurcation_map_result
-"""    deserialize_bifurcation_map_result(data::AbstractDict) -> BifurcationMapResult"""
+
+"Rebuild the `BifurcationMapResult` written by `serialize_bifurcation_map_result`."
 const deserialize_bifurcation_map_result = _deserialize_bifurcation_map_result

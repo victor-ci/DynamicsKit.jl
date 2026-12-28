@@ -1,28 +1,7 @@
-"""
-Border-collision bifurcation (BCB) classification for **continuous** piecewise-smooth maps,
-following the Feigin/Simpson/di Bernardo determinant-sign theory.
+# Border collisions of fixed points and cycles of continuous piecewise-smooth maps, classified by the signs of
+# det(I - A) and det(I + A) of the one-sided Jacobians.
 
-For the two one-sided ordered `q`-return Jacobians `A_L` (guard-negative branch at the
-colliding phase) and `A_R` (guard-positive branch):
-
-- persistence vs nonsmooth fold: `sign(det(I - A_L) · det(I - A_R))` — `> 0` persistence,
-  `< 0` nonsmooth fold,
-- companion `2q`-cycle creation: `sign(det(I + A_L) · det(I + A_R))` — `< 0` a companion cycle
-  is created.
-
-Determinant signs are the robust classifiers. The `σ₊`/`σ₋` counts (real eigenvalues above
-`+1` / below `-1`) are exported as tolerance-aware diagnostics only, since
-`sign(det(I ∓ A)) = (-1)^{σ}` only away from `±1` eigenvalues. The classification is refused for
-discontinuous maps and for degenerate (`±1` eigenvalue), nontransversal, or ambiguous
-(multiple on-border phases) configurations, each with an explicit status. Stability is reported
-separately; no chaos / robust-chaos / period-adding / torus verdict is ever inferred.
-
-The public entry points are `border_collision_classify` (bare matrix classifier),
-`border_collision_at_cycle` (classify a reconstructed `q`-cycle of a `DiscreteMap`), and
-`border_collision_points` (scan a `BranchResult` for crossings, refine, and classify).
-"""
-
-# ── determinant-sign core ────────────────────────────────────────────────────────────────
+# --- determinant-sign core ---
 
 _bcb_scenario_name(scenario::Symbol) = scenario === :persistence ? "persistence" :
     scenario === :nonsmooth_fold ? "nonsmooth fold" :
@@ -39,10 +18,7 @@ function _bcb_scenario(persistence_sign::Int, companion_sign::Int)
     return companion ? :nonsmooth_fold_with_companion_cycle : :nonsmooth_fold
 end
 
-# σ₊ = number of real eigenvalues > 1, σ₋ = number of real eigenvalues < -1. An eigenvalue is
-# counted real when its imaginary part is within `imag_tol`. `near_unit` is true when any
-# eigenvalue sits within `unit_tol` of +1 or -1 (which makes the σ counts / determinant signs
-# ambiguous).
+# σ₊ counts the real eigenvalues > 1 and σ₋ those < -1; sign(det(I ∓ A)) = (-1)^σ away from eigenvalues ±1.
 function _bcb_real_eigen_counts(spectrum::AbstractVector{<:Number};
                                 imag_tol::Float64, unit_tol::Float64)
     sigma_plus = 0
@@ -58,11 +34,8 @@ function _bcb_real_eigen_counts(spectrum::AbstractVector{<:Number};
     return sigma_plus, sigma_minus, near_unit
 end
 
-# Continuity/rank-one residual for a continuous piecewise-smooth map at the switching manifold.
-# `D = A_L - A_R` must be rank one with row space spanned by the switching normal `C` (in local
-# coordinates). With a known normal the residual is the part of `D` whose rows are not parallel
-# to `C`; without one it is the second singular value (a bare rank-one check). Returns
-# `(residual, continuous)`; `residual === nothing` when the supplied normal is unusable.
+# A map that is continuous at the border has D = A_L - A_R = a Cᵀ, with C the normal of the border. Returns the
+# relative distance of D from that form, or from rank one if no normal is given; `nothing` for an unusable normal.
 function _bcb_continuity_residual(D::AbstractMatrix, switching_normal, tol::Float64)
     n = size(D, 1)
     if switching_normal !== nothing
@@ -78,7 +51,7 @@ function _bcb_continuity_residual(D::AbstractMatrix, switching_normal, tol::Floa
         return (residual, residual <= tol)
     end
 
-    n == 1 && return (0.0, true)                 # a scalar map is always continuous at the border
+    n == 1 && return (0.0, true)                 # always rank one, so a jump goes unnoticed
     svals = svdvals(Matrix{Float64}(D))
     isempty(svals) && return (0.0, true)
     residual = (length(svals) >= 2 ? svals[2] : 0.0) / max(svals[1], 1.0)
@@ -107,7 +80,7 @@ function _bcb_stability(radius::Float64, tol::Float64)
     isfinite(radius) || return nothing
     radius < 1 - tol && return true
     radius > 1 + tol && return false
-    return nothing                                # marginal within tolerance
+    return nothing
 end
 
 function _bcb_inference(scenario::Symbol, status::Symbol, classification_period::Int;
@@ -162,27 +135,30 @@ end
 """
     border_collision_classify(A_L, A_R; kwargs...) -> BorderCollisionClassification
 
-Classify a border-collision bifurcation of a continuous piecewise-smooth map from its two
-one-sided ordered `q`-return Jacobians `A_L` (guard-negative branch) and `A_R`
-(guard-positive branch). The persistence-vs-fold and companion-cycle verdicts are taken from
-`sign(det(I-A_L)·det(I-A_R))` and `sign(det(I+A_L)·det(I+A_R))` respectively.
+Classify the border collision of a fixed point or cycle of a continuous piecewise-smooth map.
+
+`A_L` and `A_R` are the Jacobians of the `period`-fold map at the colliding point, taken on the side where the guard
+is negative and on the side where it is positive. The signs of two products decide:
+
+- `det(I - A_L) det(I - A_R)`: positive if the cycle persists, negative for a nonsmooth fold.
+- `det(I + A_L) det(I + A_R)`: negative if a companion cycle of twice the period appears.
+
+A scenario is given only for status `:ok`; the other statuses are explained at `BorderCollisionClassification`.
+Continuity is tested on the Jacobians alone: `A_L - A_R` must have rank one, with rows parallel to `switching_normal`
+if it is given. A jump of the map itself is not detected. Stability is reported separately. For chaos after the
+collision see `border_scenario_predict`.
 
 # Keyword arguments
-- `switching_normal`: The switching-manifold normal `C` in local coordinates. When supplied,
-  continuity is verified by requiring `A_L - A_R` to be rank one with row space `span(C)`;
-  a violation yields status `:noncontinuous`; an incorrectly sized, non-finite, or zero normal
-  yields status `:invalid`. When omitted, only a bare rank-one check is made.
-- `period`: The cycle period `q` recorded on the result (default `1`).
-- `transversality`: A signed transversality measure (e.g. `d(guard)/d(param)` along the
-  branch). When supplied and below `transversality_tol` in magnitude the status is
-  `:nontransversal`.
-- `continuity_tol`, `eigen_tol`, `stability_tol`, `transversality_tol`: Tolerances for the
-  continuity residual, `±1` eigenvalue genericity, marginal stability, and transversality.
-- `extra_warnings`: Warnings to merge into the result (used by the cycle/branch drivers).
+Selected keywords:
+- `switching_normal`: gradient of the guard at the colliding point.
+- `transversality`: rate of change of the guard with the parameter. Up to `transversality_tol` in magnitude the status
+  is `:nontransversal`; without it the crossing is not tested.
+- `period`: period of the cycle, only recorded in the result.
+- `eigen_tol`: distance from ±1 at which an eigenvalue makes the case `:degenerate`.
+- `stability_tol`: distance of the spectral radius from 1 at which stability is left undetermined (`nothing`).
 
-Determinant signs drive the scenario; the `σ₊`/`σ₋` counts are diagnostics. A `±1` eigenvalue
-(`:degenerate`), a non-continuous map (`:noncontinuous`), a non-transverse crossing
-(`:nontransversal`), or invalid Jacobians/switching normals (`:invalid`) never produce a generic scenario.
+# References
+- D. J. W. Simpson, "Border-Collision Bifurcations in R^N", SIAM Rev. 58 (2016), https://doi.org/10.1137/15M1006982
 """
 function border_collision_classify(A_L::AbstractMatrix, A_R::AbstractMatrix;
                                     switching_normal=nothing,
@@ -311,9 +287,8 @@ function border_collision_classify(A_L::AbstractMatrix, A_R::AbstractMatrix;
         inference=inference, warnings=warnings)
 end
 
-# ── guard evaluation + one-sided Jacobians ───────────────────────────────────────────────
+# --- guard evaluation + one-sided Jacobians ---
 
-# All components of a switching guard at a state (a scalar guard becomes a length-1 vector).
 function _bcb_guard_components(event::SwitchingEvent, state::AbstractVector, params::AbstractVector)
     raw = event.guard(state, params)
     if raw isa Number
@@ -324,7 +299,6 @@ function _bcb_guard_components(event::SwitchingEvent, state::AbstractVector, par
     throw(ArgumentError("SwitchingEvent $(event.name) guard returned $(typeof(raw)); expected a number or vector."))
 end
 
-# Gradient of guard component `comp` at `state`, via AD with a finite-difference fallback.
 function _bcb_guard_gradient(event::SwitchingEvent, comp::Int, state::AbstractVector,
                              params::AbstractVector; fd_step::Float64=1e-7)
     scalar = z -> _bcb_guard_components(event, z, params)[comp]
@@ -348,7 +322,6 @@ function _bcb_guard_gradient(event::SwitchingEvent, comp::Int, state::AbstractVe
     return g
 end
 
-# Centered finite-difference Jacobian of `F` at `y` with step `h`.
 function _bcb_centered_jacobian(F, y::AbstractVector, h::Float64)
     n = length(y)
     cols = Vector{Vector{Float64}}(undef, n)
@@ -360,14 +333,9 @@ function _bcb_centered_jacobian(F, y::AbstractVector, h::Float64)
     return reduce(hcat, cols)
 end
 
-# Forced one-sided Jacobian of the single map step `F` at the on-border state `x_c`, on the
-# `side` (`+1` guard-positive, `-1` guard-negative) of the manifold with normal `grad`. The base
-# point is pushed a distance `δ` into the target side and the centered stencil uses `h = δ/4`, so
-# every stencil point stays strictly on that side (the guard change `≤ h|∇g|` is smaller than the
-# base guard offset `δ|∇g|`). A halved-`δ` sequence with Richardson extrapolation removes the
-# leading `O(δ)` bias for smooth branches and is exact for piecewise-affine maps. When `guard` is
-# given, a `δ` whose base or stencil point falls on the other side of a curved guard is skipped,
-# and the extrapolation restarts from the next usable `δ`.
+# The base point is moved by δ into the chosen side and the stencil has the width δ/4, so all points stay on that
+# side. Halving δ with Richardson extrapolation removes the error of order δ. With a curved `guard`, a δ whose
+# stencil still crosses the border is skipped.
 function _bcb_one_sided_jacobian(F, x_c::AbstractVector, grad::AbstractVector, side::Int;
                                  base_delta::Float64, steps::Int, rel_tol::Float64,
                                  guard=nothing)
@@ -391,7 +359,7 @@ function _bcb_one_sided_jacobian(F, x_c::AbstractVector, grad::AbstractVector, s
         if prev_J === nothing
             out = J
         else
-            rich = 2 .* J .- prev_J           # Richardson extrapolation (δ halves each step)
+            rich = 2 .* J .- prev_J
             out = rich
             if prev_rich !== nothing
                 resid = norm(rich .- prev_rich) / max(norm(rich), 1.0)
@@ -405,7 +373,6 @@ function _bcb_one_sided_jacobian(F, x_c::AbstractVector, grad::AbstractVector, s
     return (out, out_resid, out !== nothing && out_resid <= rel_tol)
 end
 
-# Whether the base point `y` and every centered-stencil point at step `h` lie strictly on `side`.
 function _bcb_stencil_on_side(guard, y::AbstractVector, h::Float64, side::Int)
     on_side(z) = (value = guard(z); isfinite(value) && side * value > 0)
     on_side(y) || return false
@@ -417,11 +384,8 @@ function _bcb_stencil_on_side(guard, y::AbstractVector, h::Float64, side::Int)
     return true
 end
 
-# Move `x` onto the zero set of `guard` along its gradient (Newton on the guard, a few steps).
-# The refined collision leaves the colliding phase up to `border_tol` off the manifold, and the
-# two one-sided Jacobians are only related by a rank-one jump on the manifold itself, so they are
-# formed at the projected point. Returns `(point, offset)` with the guard value left at `point`,
-# or the unprojected `x` when a step fails.
+# The refined collision can lie up to `border_tol` off the border, but the two one-sided Jacobians differ by a matrix
+# of rank one only on it, so they are formed at the projected point.
 function _bcb_project_to_border(guard, gradient, x::AbstractVector; steps::Int=8)
     y = collect(Float64, x)
     value = guard(y)
@@ -439,7 +403,7 @@ function _bcb_project_to_border(guard, gradient, x::AbstractVector; steps::Int=8
     return (y, value)
 end
 
-# Single-map-step Jacobian at an interior phase (definite side), via AD with an FD fallback.
+# Only for phases away from the border. On the border, automatic differentiation could take either branch.
 function _bcb_phase_jacobian(sys::DiscreteMap, state::AbstractVector, params::AbstractVector;
                              fd_step::Float64=1e-7)
     dim = sys.dim
@@ -456,9 +420,8 @@ function _bcb_phase_jacobian(sys::DiscreteMap, state::AbstractVector, params::Ab
                         collect(Float64, state), fd_step)
 end
 
-# ── cycle-level classification ───────────────────────────────────────────────────────────
+# --- cycle-level classification ---
 
-# Reconstruct the period-`q` orbit through `seed` by iterating the map.
 function _bcb_reconstruct_orbit(sys::DiscreteMap, seed::AbstractVector, params::AbstractVector,
                                 period::Int)
     dim = sys.dim
@@ -474,19 +437,9 @@ function _bcb_reconstruct_orbit(sys::DiscreteMap, seed::AbstractVector, params::
     return orbit
 end
 
-# Locate the colliding (phase, event, component) among the orbit's phases. Returns a named tuple
-# or a status symbol (`:no_border_phase` / `:multiple_border_phases`).
-#
-# Without `crossing` the on-border entry must be unique. The branch scanner passes the
-# `(event_index, component)` whose sign change it bracketed as `crossing`, plus a `side_hint`
-# `(entry, primary) -> (s_neg, s_pos)` giving the side of that entry's guard on the
-# guard-negative and guard-positive sides of the primary crossing (`0` when unknown). Another
-# on-border entry at a different phase is then accepted as linked when both sides are known and no
-# phase lies on two borders: with
-# `s_neg == s_pos` the orbit touches that border without crossing it, and with opposite signs it
-# crosses that border together with the primary one. In a peak-current converter, for instance,
-# the current reaching the reference exactly at a clock edge puts the next phase on the other
-# border at the same parameter.
+# Without `crossing`, the (event, component) found by the branch scan, only one phase may lie on a border. With it,
+# further phases are accepted if `side_hint` gives the side of their border before and after the collision. In a
+# peak-current converter this happens when the current reaches the reference exactly at a clock edge.
 function _bcb_locate_colliding(sys::DiscreteMap, orbit::AbstractVector, params::AbstractVector,
                                events::AbstractVector{SwitchingEvent}, border_tol::Float64;
                                crossing::Union{Nothing, Tuple{Int, Int}}=nothing,
@@ -505,7 +458,7 @@ function _bcb_locate_colliding(sys::DiscreteMap, orbit::AbstractVector, params::
         end
     end
     isempty(on_border) && return :no_border_phase
-    linked = Tuple{Int, Int, Int, Int, Int}[]                # (phase, event_idx, comp, s_neg, s_pos)
+    linked = Tuple{Int, Int, Int, Int, Int}[]   # (phase, event_idx, comp, sides at primary < 0 and > 0)
     if crossing === nothing
         length(on_border) == 1 || return :multiple_border_phases
         phase, ei, comp = on_border[1]
@@ -527,7 +480,6 @@ function _bcb_locate_colliding(sys::DiscreteMap, orbit::AbstractVector, params::
             linked=linked)
 end
 
-# A branch-scan point whose colliding phase is ambiguous, reported with its refusal status.
 function _bcb_refused_point(orbit::AbstractVector, param::Float64, q::Int, event_name::String,
                             comp::Int, continuity_tol::Float64)
     classification = BorderCollisionClassification(;
@@ -541,9 +493,8 @@ function _bcb_refused_point(orbit::AbstractVector, param::Float64, q::Int, event
                                 classification, false)
 end
 
-# Re-express a located collision with its `k`-th linked border as the primary one. Linked sides are
-# stored relative to the primary guard, so they are swapped when the new primary is positive on
-# the old primary's negative side.
+# Makes the `k`-th linked border the primary one. The sides are stored relative to the primary border, so they are
+# swapped if the new one is positive on the negative side of the old one.
 function _bcb_relink(orbit::AbstractVector, params::AbstractVector,
                      events::AbstractVector{SwitchingEvent}, located, k::Int)
     phase, ei, comp, a, _ = located.linked[k]
@@ -559,8 +510,6 @@ function _bcb_relink(orbit::AbstractVector, params::AbstractVector,
     return (phase=phase, event_index=ei, component=comp, guard_values=guard_values, linked=linked)
 end
 
-# Build the two one-sided q-return Jacobians (guard-negative `A_L`, guard-positive `A_R`) based
-# at the colliding phase, differing only in that phase's one-sided factor.
 function _bcb_cycle_return_jacobians(sys::DiscreteMap, orbit::AbstractVector, params::AbstractVector,
                                      event::SwitchingEvent, comp::Int, colliding_phase::Int;
                                      jacobian_base_delta::Float64, jacobian_steps::Int,
@@ -587,9 +536,8 @@ function _bcb_cycle_return_jacobians(sys::DiscreteMap, orbit::AbstractVector, pa
     linked_converged = true
     r_linked = 0.0
     for (phase, ei, lcomp, s_neg, s_pos) in linked
-        # A linked phase lies on another border at the collision, where automatic differentiation
-        # could take either branch, so each return Jacobian uses the one-sided Jacobian of the side
-        # that phase occupies on its own side of the collision.
+        # This phase lies on another border, so each cycle Jacobian needs the one-sided Jacobian of the side that the
+        # phase occupies there.
         lguard = z -> _bcb_guard_components(events[ei], z, params)[lcomp]
         lgradient = z -> _bcb_guard_gradient(events[ei], lcomp, z, params)
         l_border, _ = _bcb_project_to_border(lguard, lgradient, orbit[phase])
@@ -626,7 +574,6 @@ function _bcb_cycle_return_jacobians(sys::DiscreteMap, orbit::AbstractVector, pa
     return (A_L, A_R, grad, converged, r_neg, r_pos, r_linked)
 end
 
-# Assemble a BorderCollisionPoint from a reconstructed cycle at a known colliding phase.
 function _bcb_classify_located_cycle(sys::DiscreteMap, orbit::AbstractVector, params::AbstractVector,
                                      events::AbstractVector{SwitchingEvent}, located;
                                      param::Float64, transversality, refine_converged::Bool,
@@ -686,29 +633,22 @@ end
 """
     border_collision_at_cycle(sys, cycle, params; kwargs...) -> BorderCollisionPoint
 
-Classify a border collision of a period-`q` cycle of a continuous piecewise-smooth
-`DiscreteMap`. `cycle` is either the vector of `q` phase states (each of length `state_dim(sys)`)
-or a single seed state, in which case the period-`period` orbit is reconstructed by iterating the
-map. Every switching guard component is evaluated at every phase; a **single** on-border phase and
-guard component must be found, and the two one-sided ordered `q`-return Jacobians are built to
-differ only at that colliding phase (the other `q-1` itinerary symbols are held fixed).
+Classify the border collision of a cycle that has one point (phase) on a switching border.
 
-The colliding phase's one-sided Jacobians are computed with forced one-sided finite differences
-(robust when branch selection invalidates naive automatic differentiation at the border), at the
-phase state projected onto the switching manifold; interior phases use automatic differentiation. Zero on-border phases yield status `:no_border_phase`
-(reported through `:unavailable`), and multiple on-border phases yield `:multiple_border_phases`.
+`cycle` holds all points of the cycle, or one point from which the map computes the `period` points. They are used as
+given, without a Newton correction. The Jacobians of the `period`-fold map differ only in the colliding phase, where
+they are taken by finite differences on either side of the border. See `border_collision_classify` for the method and
+the statuses. If no phase is within `border_tol` of a border the status is `:unavailable`; if more than one phase or
+guard component is, it is `:multiple_border_phases`.
 
 # Keyword arguments
-- `period`: Cycle period when `cycle` is a seed state (default `length(cycle)` for a phase list,
-  else `1`).
-- `param`: Bifurcation parameter value recorded on the point (provenance only; default `NaN`).
-- `param_name`: When given, `param` is read from `params` at that parameter's index.
-- `events`: Switching events to scan (default `switching_events(sys)`).
-- `transversality`: Optional signed transversality measure passed through to the classifier.
-- `border_tol`: Magnitude below which a guard component is treated as on-border.
-- `jacobian_base_delta`, `jacobian_steps`, `jacobian_rel_tol`: One-sided Jacobian δ-refinement
-  controls.
-- `continuity_tol`, `eigen_tol`, `stability_tol`, `transversality_tol`: Classifier tolerances.
+Selected keywords:
+- `param`, `param_name`: parameter value to record in the result, or the name of the entry of `params` to take it
+  from.
+- `events`: the borders to test.
+- `transversality` and the classification tolerances: as in `border_collision_classify`.
+- `jacobian_base_delta`, `jacobian_steps`, `jacobian_rel_tol`: first distance from the border, number of distances
+  (each half the previous one), and accepted relative change of the one-sided Jacobians.
 """
 function border_collision_at_cycle(sys::DiscreteMap, cycle::AbstractVector, params::AbstractVector;
                                    period::Union{Nothing, Integer}=nothing,
@@ -768,11 +708,8 @@ function border_collision_at_cycle(sys::DiscreteMap, cycle::AbstractVector, para
         stability_tol=stability_tol, transversality_tol=transversality_tol)
 end
 
-# ── branch scanning + refinement ─────────────────────────────────────────────────────────
+# --- branch scanning + refinement ---
 
-# Signed "nearest-border" guard value of a cycle for one (event, component): the guard-component
-# value of the phase closest to the border (sign preserved). As the parameter varies this scalar
-# crosses zero exactly when the colliding phase reaches the border.
 function _bcb_nearest_border_value(orbit::AbstractVector, event::SwitchingEvent, comp::Int,
                                    params::AbstractVector)
     best = NaN
@@ -788,7 +725,6 @@ function _bcb_nearest_border_value(orbit::AbstractVector, event::SwitchingEvent,
     return best
 end
 
-# Re-solve the period-`q` cycle at `params` seeded from `seed` and return its orbit (or empty).
 function _bcb_resolve_cycle(sys::DiscreteMap, seed::AbstractVector, params::AbstractVector,
                             period::Int; tol::Float64, max_iter::Int, fd_step::Float64)
     residual = x -> _map_residual(sys, x, params, period)
@@ -797,14 +733,10 @@ function _bcb_resolve_cycle(sys::DiscreteMap, seed::AbstractVector, params::Abst
     return _bcb_reconstruct_orbit(sys, xstar, params, period)
 end
 
-# Bisect a bracketed sign change of the nearest-border value into a refined collision, honestly
-# re-solving the periodic orbit at each trial parameter. Each midpoint is seeded by interpolating
-# the current bracket and then from either bracket end, because a finite-difference Newton step
-# whose stencil straddles the border can stall; a solve counts only when it has the true period,
-# starts at the seeded phase, and lies near the seed, so a coexisting or lower-period cycle is not
-# followed. The branch endpoints are solutions already, so the one nearer the border is the
-# fallback. Returns `(param, orbit, brackets)` or `nothing`, where `brackets` lists the successive
-# `(p_lo, orbit_lo, p_hi, orbit_hi)` brackets from the branch endpoints inwards.
+# Every midpoint is solved from the interpolated state and then from both ends of the bracket, because a Newton step
+# with finite differences across the border can stall. A solution counts only if it has the full period, begins at the
+# same phase and lies near the seed, so that another cycle is not followed. The better end of the branch step is the
+# fallback. `brackets` lists the successive (p_lo, orbit_lo, p_hi, orbit_hi).
 function _bcb_refine_crossing(sys::DiscreteMap, event::SwitchingEvent, comp::Int,
                               base::Vector{Float64}, param_index::Int, linked::Vector{Int},
                               period::Int, p_lo::Float64, p_hi::Float64,
@@ -879,12 +811,9 @@ function _bcb_refine_crossing(sys::DiscreteMap, event::SwitchingEvent, comp::Int
     return (param=best[1], orbit=best[2], brackets=brackets)
 end
 
-# Sides of a linked on-border entry relative to the primary crossing, read from the refinement
-# brackets. A bracket is usable when the primary guard at its phase has opposite signs at the two
-# ends and the linked guard is clear of the Newton noise at both; the sides are taken from the
-# tightest usable bracket and must agree with the widest one, so a linked guard with another zero
-# inside the branch step, or one that stays within the Newton noise of its border across the whole bracket, is refused
-# (`(0, 0)`).
+# Sides of a phase on another border before and after the primary crossing. A bracket is usable if the primary guard
+# changes sign in it and both guards exceed the noise of the Newton solution at its ends. The tightest and the widest
+# usable bracket must agree, which excludes a further zero within the branch step; otherwise (0, 0) is returned.
 function _bcb_linked_sides(entry, primary, brackets, events::AbstractVector{SwitchingEvent},
                            params_at, orbit_star::AbstractVector, tol::Float64)
     phase, lei, lcomp = entry
@@ -915,41 +844,25 @@ end
 """
     border_collision_points(sys, branch::BranchResult, base_params; kwargs...) -> Vector{BorderCollisionPoint}
 
-Scan a continued map / return-map `branch` of a continuous piecewise-smooth `DiscreteMap` for
-border collisions of its period-`branch.period` cycle, refine each crossing in both the parameter
-and the periodic state, and classify it.
+Find and classify the border collisions along a branch of a continuous piecewise-smooth map.
 
-For every switching event and guard component a signed nearest-border value is tracked along the
-branch; a sign change between adjacent branch points brackets a collision. Each bracket is refined
-by bisection in the arclength fraction, re-solving the period-`q` fixed point at each trial
-parameter (so both the collision parameter and the periodic state are honest), and then classified
-with `border_collision_at_cycle`. A finite-difference `d(guard)/d(param)` across the bracket is
-passed through as the transversality measure. Duplicate detections (same event/component, nearby
-parameter and colliding-phase state) are removed.
+A collision is a change of sign, between two branch points, of the guard value at the phase nearest to the border. It
+is refined by bisection in the parameter, where the cycle is solved again at every step, and classified as in
+`border_collision_at_cycle`. The slope of the guard value between the two points is the transversality measure.
 
-Bisection runs to the resolution of the bracket. A midpoint solve counts only when it has the true
-period, starts at the seeded phase and lies near the seed; a failed solve is reseeded from the
-current bracket ends, and the branch endpoint nearer the border is the fallback. A phase that lies
-on another border at the collision (any of `events` or of `switching_events(sys)`) is accepted when
-the refinement brackets agree, from the widest to the tightest, on which side of its own border it
-lies before and after the collision. It either touches that border without crossing it or crosses
-it together with the primary border, and each return Jacobian takes that phase's one-sided Jacobian
-from the side it lies on there; when the sides cannot be established the point is returned with status
-`:multiple_border_phases`. When two borders cross together and the scanned one fails the
-continuity check, each co-crossed border is tried as the colliding phase, since the return map has
-a single switching manifold only in the coordinates of one of them; the reported `event_name` can
-then be a border that was not in `events`.
+Another phase may lie on a border at the same time. It is accepted if the side it occupies before and after the
+collision can be established, otherwise the status is `:multiple_border_phases`. If two borders are crossed together
+and the continuity test fails for the scanned one, the other is tried, so `event_name` can be a border outside
+`events`.
 
 # Keyword arguments
-- `linked_param_indices`: Parameter slots tied to `branch.param_name`.
-- `events`: Switching events to scan (default `switching_events(sys)`).
-- `border_tol`: Magnitude below which a guard component counts as on-border at the refined
-  collision, and below which the refinement is reported as converged.
-- `refine_iterations`: Maximum bisection steps per bracket.
-- `tol`, `max_iter`, `fd_step`: Fixed-point Newton controls used while re-solving cycles.
-- `duplicate_param_tol`, `duplicate_state_tol`: Deduplication tolerances.
-- `jacobian_base_delta`, `jacobian_steps`, `jacobian_rel_tol`, `continuity_tol`, `eigen_tol`,
-  `stability_tol`, `transversality_tol`: One-sided Jacobian and classifier tolerances.
+Selected keywords:
+- `linked_param_indices`: parameters that follow the one of the branch.
+- `events`: the borders to scan.
+- `border_tol`: guard value up to which a phase counts as on the border. A collision that cannot be refined to this
+  value is left out.
+- `tol`, `max_iter`, `fd_step`: Newton iteration for the cycle.
+- `jacobian_*` and the classification tolerances: as in `border_collision_at_cycle`.
 """
 function border_collision_points(sys::DiscreteMap, branch::BranchResult, base_params::AbstractVector;
                                  linked_param_indices::AbstractVector{<:Integer}=Int[],
@@ -1036,8 +949,7 @@ function border_collision_points(sys::DiscreteMap, branch::BranchResult, base_pa
                 any(c -> (c.bracket == i || abs(c.param - p_star) <= duplicate_param_tol) &&
                          (ei, comp) in c.crossings, covered) && continue
                 if located isa Symbol
-                    # Refusals are reported, so a collision the classifier cannot resolve is not
-                    # mistaken for the absence of one.
+                    # Stored with its status, so that an unresolved collision does not look like none.
                     located === :multiple_border_phases && push!(located_points,
                         _bcb_refused_point(orbit_star, p_star, period, event.name, comp, continuity_tol))
                     continue

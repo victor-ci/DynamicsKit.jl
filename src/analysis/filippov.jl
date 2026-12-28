@@ -1,12 +1,4 @@
-"""
-Flow-side Filippov diagnostics for `ContinuousODE` systems with declared
-`SwitchingEvent` guards.
-
-The core grazing conditions are the standard nonsmooth-flow test functions
-`h(x,p) = 0` and `∇h(x,p)⋅f(x,p) = 0`; generic grazing additionally requires a
-nonzero second normal derivative. Sliding is classified from the signs of the
-two one-sided vector fields' normal components on the switching surface.
-"""
+# Grazing and sliding at the switching boundaries of flows.
 
 function _filippov_select_event(sys::ContinuousODE, event_name::Union{Nothing, AbstractString})
     events = switching_events(sys)
@@ -69,11 +61,18 @@ function _filippov_normal_acceleration(sys::ContinuousODE, event::SwitchingEvent
 end
 
 """
-    filippov_guard_diagnostic(sys, event_or_name, state, params; derivative_step=1e-5)
+    filippov_guard_diagnostic(sys, event_or_name, state, params; derivative_step=1e-5) -> FilippovGuardDiagnostic
 
-Evaluate the guard value, guard normal, normal velocity, and second normal
-derivative used by flow-side grazing/sliding tests. Unavailable derivatives are
-reported in the returned `status` and `message`.
+Evaluate a switching guard `h`, its gradient and its first two time derivatives along the flow at one state.
+
+An orbit grazes the boundary where `h = 0`, `ḣ = ∇h⋅f = 0` and `ḧ ≠ 0`. `ḧ` is a central difference over the time
+`derivative_step`. The guard must be scalar and the system autonomous, because the field is evaluated at `t = 0`. If
+the evaluation fails, the status is `:unavailable`, the values are `NaN` and `message` holds the error. For the name
+`nothing` the first event of the system is used.
+
+# References
+- M. di Bernardo, C. J. Budd, A. R. Champneys, P. Kowalczyk, "Piecewise-smooth Dynamical Systems", Springer (2008),
+  https://doi.org/10.1007/978-1-84628-708-4
 """
 function filippov_guard_diagnostic(sys::ContinuousODE, event::SwitchingEvent,
                                    state::AbstractVector, params::AbstractVector;
@@ -190,12 +189,18 @@ function _filippov_point_from_time(sys::ContinuousODE, event::SwitchingEvent, so
 end
 
 """
-    filippov_grazing_points(sys, config; params, initial_point, solver, reltol, abstol)
+    filippov_grazing_points(sys, config::FilippovGrazingConfig; params=Float64[], initial_point=nothing, kwargs...)
+        -> FilippovGrazingResult
 
-Integrate a continuous system and locate orbit tangencies with the selected
-`SwitchingEvent` guard. The detector samples the combined `(h, hdot)` residual,
-refines local minima with dense-output minimization, and reports generic and
-degenerate tangencies explicitly.
+Find the points where one orbit touches a switching boundary.
+
+The orbit is sampled at `config.sample_count` times. A score that combines `h` and `ḣ`, each divided by its
+tolerance, is computed at each time, and its local minima are refined. See `filippov_guard_diagnostic` for the
+conditions. The integration has no event at the boundary, so the right-hand side must contain any switching.
+
+The status is `:grazing`, `:degenerate` if all points found have `ḧ = 0` within the tolerance, `:not_found` (also if
+the guard could not be evaluated at the samples), or `:warning` if nothing was found and the evaluation failed at a
+refined minimum.
 """
 function filippov_grazing_points(sys::ContinuousODE, config::FilippovGrazingConfig;
                                  params::AbstractVector=Float64[],
@@ -280,12 +285,17 @@ function _filippov_guard_margin(sys::ContinuousODE, event::SwitchingEvent,
 end
 
 """
-    filippov_grazing_locus(sys, config; initial_point, solver, reltol, abstol)
+    filippov_grazing_locus(sys, config::FilippovGrazingLocusConfig; initial_point=nothing, kwargs...)
+        -> FilippovGrazingLocusResult
 
-Continue a two-parameter grazing locus by solving a signed guard-margin root on
-each secondary-parameter slice. This is a compact scalar defining-system path
-for simple flow-grazing loci; full hybrid-segment continuation is deliberately
-outside this API.
+Solve for the grazing value of a primary parameter at each value of a secondary one.
+
+At every secondary value the smallest or largest guard value along the orbit (`config.margin`) is brought to zero by
+bisection between `primary_min` and `primary_max`. The slices are solved separately, with at most one solution each.
+
+`statuses` holds `:grazing` or `:degenerate` for a confirmed point, `:not_found` for a root without one (only the
+primary value is given), `:not_bracketed` if the margin has the same sign at both bounds, and `:unavailable` if it
+could not be evaluated. Missing values are `NaN`.
 """
 function filippov_grazing_locus(sys::ContinuousODE, config::FilippovGrazingLocusConfig;
                                 initial_point::Union{Nothing, AbstractVector}=nothing,
@@ -431,10 +441,17 @@ end
 
 """
     filippov_sliding_segments(event, states, params, f_minus, f_plus; velocity_tolerance=1e-9)
+    filippov_sliding_segments(sys, states, params, f_minus, f_plus; event_name=nothing, velocity_tolerance=1e-9)
+        -> FilippovSlidingResult
 
-Classify sampled points on a switching surface from the normal velocities of
-the two one-sided vector fields. `f_minus` is the vector field on `h < 0` and
-`f_plus` on `h > 0`.
+Classify points on a switching boundary `h = 0` from the vector fields `f_minus` on `h < 0` and `f_plus` on `h > 0`.
+
+With `v₋` and `v₊` the components of the two fields along `∇h`, a point is `:attracting` (`v₋ > 0 > v₊`, sliding),
+`:repelling` (`v₋ < 0 < v₊`), `:crossing` (equal signs) or `:degenerate` (one of them within `velocity_tolerance` of
+zero). Neighbouring points of the same kind form a segment.
+
+`states` is a matrix with one state per column or a vector of states; it is not checked that they lie on the boundary.
+The fields have the form `f!(du, u, p, t)` or `f(u, p)`.
 """
 function filippov_sliding_segments(event::SwitchingEvent, states, params::AbstractVector,
                                    f_minus::Function, f_plus::Function;

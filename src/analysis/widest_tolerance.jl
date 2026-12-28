@@ -38,8 +38,6 @@ Result of `widest_tolerance`.
   `circuits` means that rejection is not possible yet.
 - `max_rejected`, `confidence`: the requirement.
 - `seed`: seed of the search. Each test has its own seed, derived from this one and the tolerances.
-
-`widest_tolerance_summary` gives an overview of the tests.
 """
 struct WidestToleranceResult
     groups::Vector{Vector{Symbol}}
@@ -134,26 +132,23 @@ _grade_seed(seed::UInt64, tolerances) =
     widest_tolerance(build, parts, grades, config=OperatingPointConfig(); accept, max_rejected=0.05,
                      n=1000, confidence=0.95, seed=1, kwargs...) -> WidestToleranceResult
 
-Find the widest tolerance grades with which at most the fraction `max_rejected` of the circuits is
-rejected.
+Find the widest tolerance grades with which at most the fraction `max_rejected` of the circuits is rejected.
 
-`build` and `parts` are those of `component_monte_carlo`, and `accept` is the rule described in
-`accepted_fraction`. `grades` lists the purchasable tolerances of one or more groups of parts, for example
-`[:C1, :C2] => [0.01, 0.02, 0.05]` or a vector of such pairs. The tolerance of a listed part is replaced by
-the grade. If the part has a `lot_tolerance` or an `excluded` range, both are scaled with the grade, and
-the grade is the sum of `tolerance` and `lot_tolerance`. Parts that are not listed keep their tolerance.
+`build` and `parts` are those of `component_monte_carlo`. `grades` lists the purchasable tolerances of one or more
+groups of parts, for example `[:C1, :C2] => [0.01, 0.02, 0.05]` or a vector of such pairs. A grade replaces the sum
+of `tolerance` and `lot_tolerance` of a part; both, and its `excluded` range, are scaled by the same factor. Parts
+that are not listed keep their tolerance.
 
-Every combination of grades is tested on new circuits, starting from the smallest. A combination is tested
-only when all smaller ones were accepted. The rejected fraction can fall again at a wider tolerance, so a
-wide grade could otherwise be accepted although a smaller one fails. At most `n` circuits are built and
-classified per combination, and fewer when the decision is clear earlier.
+A combination of grades is tested, on new circuits, only when all smaller ones were accepted, because the rejected
+fraction can fall again at a wider tolerance. With probability `confidence`, no accepted combination has a true
+rejected fraction above `max_rejected`. A circuit whose orbit closed without being confirmed as stable never counts
+in favour of a decision, so it can leave a grade undecided.
 
-With probability `confidence`, no accepted combination has a true rejected fraction above
-`max_rejected`. A circuit whose orbit closed without being confirmed as stable never counts in favour of a
-decision, so it can leave a grade undecided.
-
-The remaining keywords are those of `component_monte_carlo`, except `circuits_per_lot`: every circuit is
-built from different lots.
+# Keyword arguments
+Selected keywords:
+- `accept`: rule described in `accepted_fraction`.
+- `n`: largest number of circuits per combination. Fewer are simulated when the decision is clear earlier.
+- `kwargs`: those of `component_monte_carlo`, except `circuits_per_lot`; every circuit is built from different lots.
 
 # Example
 ```julia
@@ -206,8 +201,7 @@ end
 """
     widest_tolerance_summary(result::WidestToleranceResult) -> Vector{NamedTuple}
 
-One entry per tested combination of grades, in the order of testing, with the fields `tolerances`,
-`decision`, `circuits`, `rejected` and `doubtful`.
+List `tolerances`, `decision`, `circuits`, `rejected` and `doubtful` of every test, in the order of testing.
 """
 widest_tolerance_summary(result::WidestToleranceResult) =
     [(tolerances=test.tolerances, decision=test.decision, circuits=size(test.monte_carlo.outcomes, 1),

@@ -1,17 +1,7 @@
-# Multistability-aware continuation with basin reachability.
-#
-# Pairs continuation branches with a per-parameter basin initial-condition census so each coexisting
-# branch is reported with the basin fraction that actually reaches it. Every basin seed's terminal
-# periodic orbit is assigned to a *stable* branch identity by period-gated, phase-invariant
-# state-space geometry — period alone is never treated as branch identity, and a period group is
-# never plurality-assigned as a block. Every seed is accounted for in exactly one category.
-#
-# The census reuses the public discrete-map period-detection kernel (`_detect_discrete_map_period`,
-# the same closure comparison `basins_of_attraction` runs) rather than duplicating a basin kernel;
-# the branch state at each requested parameter knot is solved (Newton) at that exact knot so a
-# distant branch point is never substituted for the requested sample.
+# Share of initial conditions that settles on each continuation branch. Final orbits and branches are compared by the
+# shape of the cycle, because coexisting branches can have the same period.
 
-# Per-cell assignment status codes (compact, serialization-stable).
+# Status codes are stored in result files and must not be renumbered.
 const _REACH_STATUS_LABEL_BY_CODE = Dict{Int, String}(
     0 => "unknown",
     1 => "matched",
@@ -36,28 +26,33 @@ const _REACH_OUTSIDE_COVERAGE = 7
 """
     BranchReachabilitySample
 
-Reachability census at one parameter knot. All per-branch vectors are aligned to the parent
-result's global branch order (`branch_ids`); the per-cell matrices share the initial-condition grid
-shape `(nx, ny)`.
+Share of the initial conditions that settles on each branch at one parameter value.
 
 # Fields
-- `param`: the parameter knot
-- `branch_ids`, `branch_periods`: branch identities and their minimal period solved at this knot
-- `branch_stable`: whether each covered branch is attracting (all multipliers inside the unit circle)
-  at this knot; unstable branch segments are rejected from the attracting (`matched`) fractions
-- `branch_covered`: whether each branch's continued range reaches this knot within tolerance
-- `branch_confidence`: branch-state solve confidence at this knot (`1.0` when the Newton fixed-point
-  solve converged; lower when only the interpolated continuation estimate was available)
-- `matched_counts`, `matched_fractions`: seeds reaching each branch, and their fraction of the full
-  seed census (`n_seeds` denominator)
-- `n_seeds`, `n_matched`, `n_unmatched`, `n_aperiodic`, `n_diverged`, `n_unresolved`,
-  `n_stability_mismatch`, `n_outside_coverage`: category counts; the seven categories partition every
-  seed (they sum to `n_seeds`)
-- `assignment`: per-cell matched branch index (1-based into `branch_ids`) or `0`
-- `status`: per-cell status code (`branch_reachability_status_label`)
-- `match_distance`: per-cell phase-invariant match distance (`NaN` where no distance applies)
-- `terminal_period`: per-cell detected terminal period of the seed orbit (the basin periodicity)
-- `diagnostics`: knot-level diagnostic dict
+- `param`: parameter value.
+- `branch_ids`, `branch_periods`: names and minimal periods of the branches.
+- `branch_covered`: whether `param` lies in the parameter range of the branch, within `param_tolerance`. For a flow
+  the orbit must also have been solved at `param`.
+- `branch_stable`: whether all multipliers lie inside the unit circle within `stability_tol`; also `false` if the
+  branch is not covered or the multipliers could not be computed (see `diagnostics["branchNotes"]`).
+- `branch_confidence`: `1.0` if the orbit was solved at `param`, `0.5` if only interpolated (maps), `0.0` if not
+  covered.
+- `matched_counts`, `matched_fractions`: initial conditions per branch, and their share of `n_seeds`.
+- `n_seeds`: number of initial conditions, the sum of the following seven categories.
+- `n_matched`: on a stable branch.
+- `n_unmatched`: on an orbit with the period of a branch, but away from all of them.
+- `n_aperiodic`: no period up to `max_period`.
+- `n_diverged`: divergence or an invalid state.
+- `n_unresolved`: two stable branches fit about equally well, the stability of a branch with this period is unknown,
+  or for a flow the integration failed or gave too few section crossings.
+- `n_stability_mismatch`: on an unstable branch.
+- `n_outside_coverage`: no covered branch has this period.
+- `assignment`: index of the branch for each initial condition, `0` without a match.
+- `status`: category code for each initial condition, see `branch_reachability_status_label`.
+- `match_distance`: root-mean-square distance to the nearest branch, divided by the span of the larger cycle or by
+  1 if the span is smaller; `NaN` without a comparison.
+- `terminal_period`: period of the final orbit, `0` if none was found.
+- `diagnostics`: tolerances, numbers of branches and notes.
 """
 struct BranchReachabilitySample
     param::Float64
@@ -86,20 +81,10 @@ end
 """
     BranchReachabilityResult
 
-Plain-data result of `branch_reachability`. Records the system/parameter provenance, the shared
-initial-condition grid, the global branch identities, and one `BranchReachabilitySample` per
-requested parameter knot.
+Result of `branch_reachability`, with the settings used.
 
-# Fields
-- `system_name`, `param_name`, `param_index`, `linked_param_indices`, `base_params`: provenance of
-  the varied continuation parameter and its base vector
-- `x_grid`, `y_grid`, `x_index`, `y_index`, `ic_template`: the initial-condition census grid
-- `max_period`, `precision`, `divergence_cutoff`: seed terminal-orbit detection settings
-- `param_tolerance`, `match_tolerance`, `ambiguity_ratio`, `stability_tol`: assignment tolerances
-- `branch_ids`, `branch_periods`: global stable branch identities (input order) and declared periods
-- `samples`: one census per parameter knot, ordered like `config.param_samples`
-- `status_labels`: status-code → label map for `status` matrices
-- `timestamp`
+`samples` holds one `BranchReachabilitySample` per value of `config.param_samples`. The rows of its matrices belong
+to `x_grid` and the columns to `y_grid`. `branch_periods` are the periods stored in the branches.
 """
 struct BranchReachabilityResult
     system_name::String
@@ -126,14 +111,17 @@ struct BranchReachabilityResult
     timestamp::DateTime
 end
 
-"""    branch_reachability_status_label(code) -> String — label for a per-cell status code."""
+"""
+    branch_reachability_status_label(code::Integer) -> String
+
+Category name for a code in `BranchReachabilitySample.status`, or `"unknown"`.
+"""
 branch_reachability_status_label(code::Integer) =
     get(_REACH_STATUS_LABEL_BY_CODE, Int(code), "unknown")
 
 # --- phase-invariant cycle geometry ---
 
-# Amplitude scale of a cycle: the largest per-dimension coordinate span, floored at 1 so tiny
-# near-origin cycles keep an absolute distance floor (mirrors the basins/branch-family convention).
+# At least 1, so that small cycles are compared by absolute distance.
 function _reach_cycle_scale(points::Vector{Vector{Float64}})
     length(points) <= 1 && return 1.0
     dim = length(first(points))
@@ -150,10 +138,7 @@ function _reach_cycle_scale(points::Vector{Vector{Float64}})
     return max(span, 1.0)
 end
 
-# Reduce a period-T orbit to its minimal-period cycle: the smallest divisor m | T for which the
-# orbit repeats with period m within an amplitude-relative tolerance. Enforces minimal period so a
-# period-2 branch stored as a longer repeated window (or a fixed point iterated T times) is compared
-# at its true period.
+# Smallest cycle that the points repeat, for example one point for a fixed point iterated T times.
 function _reach_minimal_cycle(points::Vector{Vector{Float64}}, precision::Float64)
     n = length(points)
     n <= 1 && return points
@@ -174,10 +159,7 @@ function _reach_minimal_cycle(points::Vector{Vector{Float64}}, precision::Float6
     return points
 end
 
-# Phase-invariant distance between two equal-length cycles: the minimum over cyclic phase shifts of
-# the RMS pointwise distance. Both cycles are generated by iterating the map, so a cyclic shift
-# aligns their phases; taking the minimum makes the comparison invariant to which cycle point is
-# "first". Returns `Inf` on a length mismatch (callers period-gate first).
+# Root-mean-square distance, minimised over cyclic shifts because the two cycles can start at different points.
 function _reach_cycle_distance(a::Vector{Vector{Float64}}, b::Vector{Vector{Float64}})
     m = length(a)
     m == length(b) || return Inf
@@ -197,7 +179,6 @@ end
 _reach_normalized_distance(raw::Float64, scale_a::Float64, scale_b::Float64) =
     raw / max(scale_a, scale_b, 1.0)
 
-# Iterate the map `period` times from `state` at `params`, returning the ordered cycle points.
 function _reach_reconstruct_cycle(sys::DiscreteMap,
                                   state::AbstractVector,
                                   params::AbstractVector,
@@ -214,11 +195,8 @@ end
 
 # --- branch state solved at a requested knot ---
 
-# Extract the first `dim` recorded state coordinates (`x1..xdim`) of a continuation point, by index.
 _reach_point_state(pt, dim::Int) = Float64[getproperty(pt, Symbol(:x, i)) for i in 1:dim]
 
-# Newton solve of the exact period-`period` fixed point x = f^period(x) at `params`, seeded from an
-# interpolated continuation estimate. Returns `(state, converged)`.
 function _reach_newton_fixed_point(sys::DiscreteMap,
                                    seed::AbstractVector,
                                    params::AbstractVector,
@@ -266,21 +244,16 @@ struct _ReachBranchAtParam
     cycle::Vector{Vector{Float64}}
     scale::Float64
     confidence::Float64
-    # Non-empty only when the branch was excluded at this knot for a *recoverable* numerical
-    # reason (return-map stability could not be assessed): the exact error text is preserved in
-    # the sample diagnostics rather than silently downgrading the branch to "unstable".
+    # Why the stability could not be computed, otherwise empty.
     note::String
 end
 
-# Positional constructor without a note (the common covered/uncovered cases carry none).
 _ReachBranchAtParam(index, id, declared_period, covered, stable, period, cycle, scale, confidence) =
     _ReachBranchAtParam(
         index, id, declared_period, covered, covered, stable, period, cycle, scale, confidence, "")
 
-# Select/solve one branch's real state at a knot. A branch is covered only when the knot lies inside
-# its recorded parameter range (± `param_tolerance`); the state is linearly interpolated between the
-# two bracketing branch points and then Newton-refined to the exact fixed point at the knot, so a
-# branch point far from the knot is never used directly.
+# The state is interpolated between the recorded neighbours and then solved at `p`, because the nearest recorded point
+# can lie far away.
 function _reach_branch_state_at_param(sys::DiscreteMap,
                                       branch::BranchResult,
                                       index::Int,
@@ -322,11 +295,8 @@ function _reach_branch_state_at_param(sys::DiscreteMap,
     minimal_period = length(cycle)
     scale = _reach_cycle_scale(cycle)
 
-    # Return-map stability drives the stable-only branch identity. A genuine unstable branch
-    # returns stable=false and is still used (to detect stability_mismatch); but if the multiplier
-    # computation itself *fails* (e.g. a non-finite Jacobian) we cannot honestly call the branch
-    # stable or unstable, so it is excluded from matching at this knot with its reason preserved —
-    # never silently downgraded to "unstable", which would misclassify seeds that reach it.
+    # Without multipliers the branch is neither stable nor unstable. Its initial conditions become `unresolved`;
+    # calling the branch unstable would report them as a stability mismatch.
     stable = false
     try
         stable, _ = _map_stability(sys, state, params_at_p, period; tol=config.stability_tol)
@@ -341,8 +311,6 @@ function _reach_branch_state_at_param(sys::DiscreteMap,
         index, branch_id, period, true, stable, minimal_period, cycle, scale, confidence)
 end
 
-# Linear interpolation of the branch state at `p` between the two bracketing continuation points
-# (clamped to the nearest recorded point outside the recorded range).
 function _reach_interpolated_state(entries::Vector{Tuple{Float64, Vector{Float64}}}, p::Float64)
     below_param = -Inf
     below_state = last(first(entries))
@@ -373,7 +341,6 @@ function _reach_interpolated_state(entries::Vector{Tuple{Float64, Vector{Float64
     elseif have_above
         return copy(above_state)
     end
-    # Fall back to the nearest recorded point.
     nearest = firstindex(entries)
     nearest_distance = abs(first(entries[nearest]) - p)
     for idx in (firstindex(entries) + 1):lastindex(entries)
@@ -388,10 +355,7 @@ end
 
 # --- per-cell classification ---
 
-# Assign an already-reconstructed seed cycle to a stable branch identity (or an accounting
-# category). Shared by the discrete and continuous seed classifiers so the seven-category decision
-# (period-gated same-period matching, stable-only identity, ambiguity, unmatched vs outside-coverage)
-# has one source of truth. Returns `(status_code, branch_index, match_distance, seed_period)`.
+# Returns (status code, branch index, distance, period).
 function _reach_classify_cycle(seed_cycle::Vector{Vector{Float64}},
                                seed_scale::Float64,
                                seed_period::Int,
@@ -446,8 +410,6 @@ function _reach_classify_cycle(seed_cycle::Vector{Vector{Float64}},
     return (_REACH_OUTSIDE_COVERAGE, 0, NaN, seed_period)
 end
 
-# Assign one discrete seed's terminal orbit to a branch identity (or an accounting category). Returns
-# `(status_code, branch_index, match_distance, terminal_period)`.
 function _reach_classify_seed(sys::DiscreteMap,
                               params_at_p::Vector{Float64},
                               x0::SVector,
@@ -501,10 +463,6 @@ function _reach_validate_branches(sys::DynamicalSystem,
     return nothing
 end
 
-# Strict provenance gate for an optionally-supplied precomputed basins census (evidence reuse). A
-# supplied `BasinsResult` is accepted only when it proves parameter/config compatibility; the
-# recomputed per-cell periodicity is then required to be consistent with it (a mismatch means the
-# supplied census used incompatible detection settings and is rejected).
 function _reach_validate_basins_reuse(basins::BasinsResult,
                                       sys::DiscreteMap,
                                       config::BranchReachabilityConfig,
@@ -538,37 +496,22 @@ _reach_float_repr_equal(a, b) = _robust_float_repr_equal(a, b)
 # --- main orchestration ---
 
 """
-    branch_reachability(sys::DiscreteMap, branches, config::BranchReachabilityConfig; kwargs...)
-        -> BranchReachabilityResult
+    branch_reachability(sys, branches, config::BranchReachabilityConfig; kwargs...) -> BranchReachabilityResult
 
-Compute multistability-aware reachability for a set of continuation `branches`: at each parameter
-knot in `config.param_samples`, run a basin initial-condition census and assign every seed's
-terminal periodic orbit to a stable branch identity using period-gated, phase-invariant state-space
-geometry.
+Find which share of a grid of initial conditions settles on each continuation branch, at every parameter value in
+`config.param_samples`.
 
-Every seed is accounted for in exactly one category — `matched` (reaches one stable branch),
-`unmatched` (settles to a same-period orbit not represented by any branch), `aperiodic`, `diverged`,
-`unresolved` (two same-period stable branches too close to distinguish), `stability_mismatch`
-(matches only an *unstable* branch — rejected from attracting fractions), or `outside_coverage` (its
-period is not covered by any branch at that knot). The category counts partition the seed census, so
-their fractions sum to one; per-branch `matched_fractions` use the same full-census denominator.
+Each initial condition is followed to its final orbit. This is compared with the branches of the same minimal period
+by the distance between the cycles, regardless of their phase, and only stable branches can match. Every initial
+condition falls into exactly one of the seven categories described at `BranchReachabilitySample`. The branches are
+solved again at each parameter value.
 
-# Arguments
-- `sys`: `DiscreteMap`, or a `ContinuousODE` (see that method — reachability runs on the Poincaré
-  return map: full-state seeds, section-projected branch/seed cycles)
-- `branches`: continuation `BranchResult`s over `config.param_index`; each is validated for system
-  and parameter provenance
-- `config`: `BranchReachabilityConfig`
+For a flow the initial conditions are full states, and the orbits are compared in section coordinates.
 
 # Keyword arguments
-- `basins_crosscheck`: optional `Vector{BasinsResult}` aligned to `config.param_samples`. The
-  reachability census is recomputed and checked against this independent evidence; it is not a
-  cache/reuse shortcut. Cross-checking requires `divergence_cutoff == Inf` because `BasinsResult`
-  does not apply or record a divergence cutoff.
-- `log`: optional `f(msg::String)` progress callback
-
-# Returns
-`BranchReachabilityResult` with one `BranchReachabilitySample` per knot.
+- `basins_crosscheck`: for a map, one `BasinsResult` per parameter value. The periods are still computed, and any
+  difference throws an error. This needs `divergence_cutoff = Inf`, because a `BasinsResult` records no cutoff.
+- `log`: function called with progress messages.
 """
 function branch_reachability(sys::DiscreteMap,
                              branches::AbstractVector{<:BranchResult},
@@ -694,7 +637,7 @@ function _reach_cross_check_periodicity(supplied::Matrix{Int}, recomputed::Matri
     size(supplied) == size(recomputed) || throw(ArgumentError(
         "branch_reachability: supplied basins result $knot_index periodicity shape $(size(supplied)) does not match the census $(size(recomputed))."))
     for idx in eachindex(supplied)
-        # Grids computed before the -1 label mark diverged seeds 0.
+        # Stored grids mark diverged initial conditions with -1 or 0.
         consistent = supplied[idx] == recomputed[idx] ||
                      (status[idx] == _REACH_DIVERGED && supplied[idx] in (-1, 0))
         consistent || throw(ArgumentError(
@@ -746,8 +689,6 @@ function _reach_assemble_sample(p::Float64,
         "stabilityUnavailableBranchCount" => count(
             i -> branch_covered[i] && !stability_available[i], eachindex(branch_covered)),
     )
-    # Preserve the exact reason for any branch excluded by a recoverable numerical failure
-    # (currently: return-map stability could not be assessed), keyed by branch index.
     branch_notes = Dict{String, Any}(
         string(branch.index) => branch.note for branch in branches_at_p if !isempty(branch.note))
     isempty(branch_notes) || (diagnostics["branchNotes"] = branch_notes)
@@ -777,26 +718,11 @@ function _reach_assemble_sample(p::Float64,
     )
 end
 
-# --- continuous-time (Poincaré return-map) reachability ---
-#
-# For a ContinuousODE the reachability census runs on the Poincaré return map, reusing the existing
-# ODE/Poincaré kernels rather than duplicating solve/callback logic:
-#   * seeds are full-state initial conditions on the (x, y) grid (as in basins_of_attraction);
-#   * a seed's terminal orbit is detected by `_detect_continuous_poincare_period` and its q-crossing
-#     cycle is reconstructed with `_collect_poincare_points` (projected section coordinates);
-#   * a branch's state at a knot is the section-projected fixed point, interpolated from the
-#     bracketing branch points and Newton-corrected via `_map_residual`/`_newton_fd`;
-#   * branch stability uses the polymorphic `_map_stability` (finite-difference return-map multipliers).
-# The seven-category assignment (`_reach_classify_cycle`), sample assembly, and provenance validation
-# are shared with the discrete path, so the semantics match exactly.
+# --- flows ---
 
-# Resolve the config integration horizon: `Inf` ⇒ the internal `tspan_hint`-scaled default (nothing),
-# matching `basins_of_attraction`; a finite value caps each Poincaré segment.
+# `nothing` selects the default horizon, which scales with `tspan_hint`.
 _reach_resolve_ode_tmax(ode_tmax::Float64) = isfinite(ode_tmax) ? ode_tmax : nothing
 
-# Reconstruct a period-`period` Poincaré cycle as `period` successive projected section crossings
-# starting from a full state on (or near) the section. Returns `nothing` if the integrator did not
-# produce the full set of finite crossings.
 function _reach_reconstruct_continuous_cycle(sys::ContinuousODE,
                                              full_state::AbstractVector,
                                              params::AbstractVector,
@@ -823,12 +749,7 @@ function _reach_reconstruct_continuous_cycle(sys::ContinuousODE,
     return pts
 end
 
-# Select/solve one branch's projected section state at a knot. As in the discrete path a branch is
-# covered only when the knot lies inside its recorded parameter range (± `param_tolerance`); the
-# projected state is interpolated between the bracketing branch points and then Newton-corrected to
-# the exact period-`period` Poincaré fixed point at the knot. If the return-map Newton solve fails to
-# converge (or the cycle cannot be reconstructed), the branch is marked uncovered rather than
-# matching seeds against an uncorrected distant estimate.
+# Unlike for a map, a branch that cannot be solved at `p` counts as not covered.
 function _reach_branch_state_at_param(sys::ContinuousODE,
                                       branch::BranchResult,
                                       index::Int,
@@ -879,11 +800,7 @@ function _reach_branch_state_at_param(sys::ContinuousODE,
     minimal_period = length(cycle)
     scale = _reach_cycle_scale(cycle)
 
-    # Newton converged and the projected cycle reconstructed, so this branch state is exact.
     confidence = 1.0
-    # As in the discrete path: a failed return-map multiplier computation cannot be honestly
-    # reported as "unstable". The parameter coverage remains true, while matching is withheld and the
-    # reason is preserved so same-period seeds become unresolved rather than outside-coverage.
     stable = false
     try
         stable, _ = _map_stability(
@@ -902,8 +819,6 @@ function _reach_branch_state_at_param(sys::ContinuousODE,
         index, branch_id, period, true, stable, minimal_period, cycle, scale, confidence)
 end
 
-# Assign one continuous seed's terminal Poincaré orbit to a branch identity (or an accounting
-# category). Returns `(status_code, branch_index, match_distance, terminal_period)`.
 function _reach_classify_seed(sys::ContinuousODE,
                               params_at_p::Vector{Float64},
                               x0::AbstractVector,
@@ -930,10 +845,8 @@ function _reach_classify_seed(sys::ContinuousODE,
     if det.status == :diverged || det.status == :invalid_state
         return (_REACH_DIVERGED, 0, NaN, 0)
     end
-    # A seed the return-map integrator could not resolve to a bounded periodic orbit — integration
-    # failed or too few section crossings within the horizon (e.g. an equilibrium that never returns
-    # to the section, or a solver failure) — is honestly `unresolved`: neither a confirmed periodic
-    # match, nor confirmed aperiodic chaos, nor divergence.
+    # A failed integration or too few crossings, for example at an equilibrium, shows neither a period, nor chaos, nor
+    # divergence.
     if det.status == :integration_failed || det.status == :insufficient_crossings
         return (_REACH_UNRESOLVED, 0, NaN, 0)
     end
@@ -950,27 +863,6 @@ function _reach_classify_seed(sys::ContinuousODE,
     return _reach_classify_cycle(seed_cycle, seed_scale, seed_period, config, branches_at_p)
 end
 
-"""
-    branch_reachability(sys::ContinuousODE, branches, config::BranchReachabilityConfig; kwargs...)
-        -> BranchReachabilityResult
-
-Continuous-time reachability on the Poincaré return map. Seeds are full-state initial conditions on
-the `(x, y)` grid; each seed's terminal orbit is detected on the section and its q-crossing cycle
-reconstructed in projected section coordinates. Branch states are the section-projected fixed points,
-interpolated from the bracketing continuation points and Newton-corrected at the exact knot; a branch
-whose return-map Newton solve does not converge is reported uncovered/unavailable at that knot rather
-than matched against a distant uncorrected estimate. The seven-category partition, stable-only branch
-identity, and full-census fractions are identical to the `DiscreteMap` method.
-
-# Keyword arguments
-- `basins_crosscheck`: **not accepted** for `ContinuousODE` — the return-map census cannot prove
-  identical crossing semantics against an independent `BasinsResult` census (warm-up, solver, and
-  horizon may differ), so it is rejected rather than pretending parity. Passing it throws.
-- `log`: optional `f(msg::String)` progress callback
-
-The ODE integration is configured by the `ode_solver` (resolved by `select_ode_solver`),
-`ode_reltol` / `ode_abstol`, `min_crossing_time`, `ode_fd_step`, and `ode_tmax` config fields.
-"""
 function branch_reachability(sys::ContinuousODE,
                              branches::AbstractVector{<:BranchResult},
                              config::BranchReachabilityConfig;
@@ -995,8 +887,7 @@ function branch_reachability(sys::ContinuousODE,
         collect(Float64, config.ic_template)
     end
 
-    # Explicit section/projection/template dimension checks: branch states live in projected section
-    # coordinates, so an inconsistent section would silently mis-align branch and seed cycles.
+    # An inconsistent section would mix up the coordinates of branches and initial conditions without an error.
     proj_dim = state_dim(sys)
     proj_dim >= 1 || throw(ArgumentError(
         "branch_reachability: system '$(sys.name)' has empty section projection; a projected Poincaré coordinate is required."))
@@ -1100,7 +991,11 @@ end
 
 # --- accessors ---
 
-"""    reachability_category_counts(sample) -> NamedTuple — the seven-category seed partition + total."""
+"""
+    reachability_category_counts(sample::BranchReachabilitySample) -> NamedTuple
+
+Number of initial conditions in each category, and their `total`.
+"""
 function reachability_category_counts(sample::BranchReachabilitySample)
     return (
         matched = sample.n_matched,
@@ -1114,7 +1009,11 @@ function reachability_category_counts(sample::BranchReachabilitySample)
     )
 end
 
-"""    reachability_category_fractions(sample) -> NamedTuple — category fractions (sum to one over a non-empty census)."""
+"""
+    reachability_category_fractions(sample::BranchReachabilitySample) -> NamedTuple
+
+Share of the initial conditions in each category.
+"""
 function reachability_category_fractions(sample::BranchReachabilitySample)
     denom = sample.n_seeds == 0 ? 1 : sample.n_seeds
     return (
@@ -1128,7 +1027,11 @@ function reachability_category_fractions(sample::BranchReachabilitySample)
     )
 end
 
-"""    branch_reachability_fractions(sample) -> Dict{String,Float64} — branch id → matched basin fraction."""
+"""
+    branch_reachability_fractions(sample::BranchReachabilitySample) -> Dict{String, Float64}
+
+Share of the initial conditions that settles on each branch, by branch name.
+"""
 function branch_reachability_fractions(sample::BranchReachabilitySample)
     return Dict{String, Float64}(
         sample.branch_ids[k] => sample.matched_fractions[k] for k in eachindex(sample.branch_ids))

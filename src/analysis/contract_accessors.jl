@@ -1,26 +1,13 @@
-"""
-Public result & diagnostics accessors: config-derived ("effective") settings, diagnostics
-producers, result extraction, and continuation branch post-processing.
+# Public names for internal result and diagnostics functions. Included after the files that define them.
 
-The definitions stay in their home files (`brute_force.jl`, `continuation.jl`) because they are
-tightly coupled to sibling internals there; this file only publishes them as
-`const <public> = <_internal>` bindings with docstrings. The matching `export` statements live in
-`src/DynamicsKit.jl`, and this file is included after the home files so the underscore names exist.
-Transitive helpers (`_map_orbit_window`, `_crossing_diag_*`, `_finite_matrix_extrema`,
-`_matrix_label_counts`, `_map_seed_semantics_label`, `_map_tile_count`) stay private — only the
-published functions call them.
 """
-
-# --- 2D-map effective settings (config-derived) ---
-"""
-    map_effective_settings(config::BifurcationMapConfig;
-                           na=config.a_steps + 1, nb=config.b_steps + 1,
+    map_effective_settings(config::BifurcationMapConfig; na=config.a_steps + 1, nb=config.b_steps + 1,
                            full_transient=...) -> NamedTuple
 
-The derived settings a 2D-map sweep actually runs with, resolved from a `BifurcationMapConfig` in one
-call. Returns `(; seed_mode, lyapunov_enabled, lyapunov_iterations, lyapunov_transient,
-multistability_enabled, transient_budget, neighbor_transient, tile_sizes, tile_count)`. `na`/`nb` (the
-grid dimensions) only affect `tile_sizes`/`tile_count`; they default to the config's own grid.
+Return the settings that a map sweep uses, with the automatic values of `config` replaced by the numbers derived from
+them.
+
+`na` and `nb` are the grid dimensions, used for `tile_sizes` and `tile_count`.
 """
 function map_effective_settings(config::BifurcationMapConfig;
                                 na::Integer = config.a_steps + 1,
@@ -40,36 +27,109 @@ function map_effective_settings(config::BifurcationMapConfig;
     )
 end
 
-# --- 2D-map / Poincaré diagnostics producers ---
-"""    map_status_code(status::Symbol) -> Int — stable numeric code used by map result payloads."""
+"""
+    map_status_code(status::Symbol) -> Int
+
+Return the code stored in map results for a status:
+`:unknown` 0, `:periodic` 1, `:aperiodic_or_high_period` 2, `:diverged` 3, `:insufficient_crossings` 4,
+`:integration_failed` 5, `:invalid_state` 6. Any other symbol gives 0.
+"""
 const map_status_code = _map_status_code
-"""    map_status_label(code::Integer) -> String — label for a map result status code."""
+
+"""
+    map_status_label(code::Integer) -> String
+
+Return the status name of a code from `map_status_code`; unknown codes give `"unknown"`.
+"""
 const map_status_label = _map_status_label
-"""    map_lyapunov_diagnostics(...) -> Dict — Lyapunov-field summary for the diagnostics payload."""
+
+"""
+    map_lyapunov_diagnostics(storage, config::BifurcationMapConfig, method::Symbol) -> Dict
+
+Summarise the Lyapunov exponents and status codes of a map sweep.
+"""
 const map_lyapunov_diagnostics = _map_lyapunov_diagnostics
-"""    map_neighbor_seed_diagnostics(...) -> Dict — neighbor-seed acceleration summary."""
+
+"""
+    map_neighbor_seed_diagnostics(config::BifurcationMapConfig; kwargs...) -> Dict
+
+Summarise how a map sweep reused final states as initial states.
+"""
 const map_neighbor_seed_diagnostics = _map_neighbor_seed_diagnostics
-"""    poincare_crossing_diagnostics_summary(...) -> Dict — Poincaré-crossing diagnostics summary."""
+
+"""
+    poincare_crossing_diagnostics_summary(diagnostics) -> Dict
+
+Combine the section-crossing records of all grid points of a sweep.
+"""
 const poincare_crossing_diagnostics_summary = _poincare_crossing_diagnostics_summary
-"""    orbit_geometry_summary(...) -> Dict — orbit-geometry summary for the diagnostics payload."""
+
+"""
+    orbit_geometry_summary(points::AbstractVector) -> NamedTuple
+
+Return the `center`, `span`, `minima` and `maxima` of an orbit in each coordinate; all are empty without points.
+"""
 const orbit_geometry_summary = _orbit_geometry_summary
 
-# --- result extraction ---
-"""    branch_points(result::BranchResult) -> Vector — the recorded continuation branch points."""
+"""
+    branch_points(result::BranchResult) -> Vector
+
+Return the recorded points of a continuation branch.
+"""
 const branch_points = _branch_points
 
-# --- continuation branch post-processing ---
-"""    trim_branch_to_period(sys, branch::BranchResult, base_params, linked_param_indices; …) -> BranchResult"""
+"""
+    trim_branch_to_period(sys, branch::BranchResult, base_params, linked_param_indices; kwargs...)
+        -> BranchResult or nothing
+
+Remove the points of a branch whose smallest period is a proper divisor of `branch.period`.
+
+`nothing` means that no point is left.
+"""
 const trim_branch_to_period = _trim_branch_to_period
-"""    collect_distinct_period_branches(candidate_sets, max_branches_per_period, param_tol, state_tol) -> Vector{BranchResult}"""
+
+"""
+    collect_distinct_period_branches(candidate_sets, max_branches, param_tol, state_tol) -> Vector{BranchResult}
+
+Return up to `max_branches` branches without duplicates in the sense of `is_duplicate_branch`.
+"""
 const collect_distinct_period_branches = _collect_distinct_period_branches
-"""    branch_stability(sys, state, params, period::Int; …)  — orbit/branch stability (was `_map_stability`)."""
+
+"""
+    branch_stability(sys, state, params, period::Int; tol, kwargs...) -> (stable, multipliers)
+
+Compute the multipliers of a periodic orbit and test whether all lie inside the unit circle.
+"""
 const branch_stability = _map_stability
-"""    branches_for_skeleton_param(sys::ContinuousODE, config::ContinuationConfig, period, skeleton_param, base_params; …) -> Vector{BranchResult}"""
+
+"""
+    branches_for_skeleton_param(sys::ContinuousODE, config::ContinuationConfig, period, skeleton_param,
+                                base_params; kwargs...) -> Vector{BranchResult}
+
+Search periodic orbits at the parameter value `skeleton_param` and continue a branch from each.
+"""
 const branches_for_skeleton_param = _branches_for_skeleton_param
-"""    is_duplicate_branch(candidate::BranchResult, existing::Vector{BranchResult}, param_tol, state_tol) -> Bool"""
+
+"""
+    is_duplicate_branch(candidate::BranchResult, existing::Vector{BranchResult}, param_tol, state_tol) -> Bool
+
+Test whether a branch has the period, the parameter range and nearly the same states as an existing one.
+
+Only the first state variable at up to three points along each branch is compared.
+"""
 const is_duplicate_branch = _is_duplicate_branch
-"""    poincare_projected(sys::ContinuousODE, point, params; period=1, …)  — project a point through the Poincaré map."""
+
+"""
+    poincare_projected(sys::ContinuousODE, point, params; period=1, kwargs...) -> (point, found)
+
+Return the section point after `period` Poincaré returns; `found` is `false` if a return was missed.
+"""
 const poincare_projected = _poincare_projected
-"""    splice_refined_continuous_branches(original::BranchResult, refined; …) -> BranchResult — graft a refined segment into a continuous branch."""
+
+"""
+    splice_refined_continuous_branches(original::BranchResult, refined_segments::Vector{BranchResult};
+                                       param_tol=1e-10, state_tol=1e-7) -> BranchResult
+
+Insert refined segments into the branch they were computed from.
+"""
 const splice_refined_continuous_branches = _splice_refined_continuous_branches

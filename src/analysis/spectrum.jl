@@ -1,7 +1,3 @@
-"""
-Uniform-sampling time-series capture and one-sided FFT power spectra.
-"""
-
 function _spectrum_tail_start(total_points::Int, tail_fraction::Float64)
     total_points > 0 || return 1
     return max(1, floor(Int, total_points * (1.0 - tail_fraction)) + 1)
@@ -20,11 +16,13 @@ function _one_sided_frequency_grid(sample_count::Int, dt::Float64)
 end
 
 """
-    power_spectrum(sys::ContinuousODE, config::PowerSpectrumConfig; kwargs...) -> PowerSpectrumResult
+    power_spectrum(sys::ContinuousODE, config::PowerSpectrumConfig; params=Float64[], initial_point=nothing,
+                   kwargs...) -> PowerSpectrumResult
 
-Integrate a continuous-time system on a uniform sampling grid, keep the requested
-tail, detrend it, apply the configured window, and return a one-sided FFT power
-spectrum for one observed state coordinate.
+Compute the one-sided power spectrum of one state variable of a flow.
+
+The signal is sampled every `config.dt` and only its last `config.tail_fraction` is used. See `PowerSpectrumResult`
+for the definition of the power.
 """
 function power_spectrum(sys::ContinuousODE, config::PowerSpectrumConfig;
                         params::Vector{Float64}=Float64[],

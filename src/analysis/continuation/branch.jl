@@ -1,17 +1,20 @@
-"""
-Branch continuation via BifurcationKit.jl with automatic bifurcation detection.
-"""
+# Branch continuation through BifurcationKit.jl.
 
-"""Default branch recorder: store all section/state coordinates as `x1`, `x2`, ..."""
+# BifurcationKit passes further keywords to a recorder.
 function _default_record(x, p; k...)
     names = ntuple(i -> Symbol(:x, i), length(x))
     NamedTuple{names}(Tuple(x))
 end
 
-"""Extract a fixed number of recorded state coordinates from a branch point."""
 _branch_point_state(point, dim::Int) = [Float64(getproperty(point, Symbol(:x, i))) for i in 1:dim]
 
-"""Lightweight merged continuation result used for complete two-sided branches."""
+"""
+    CombinedBranchResult
+
+Several continuation runs joined into one branch, such as the two directions from a start point.
+
+`branch` holds the recorded points and `specialpoint` the special points, as in a BifurcationKit `ContResult`.
+"""
 struct CombinedBranchResult
     branch::Vector{Any}
     specialpoint::Vector{Any}
@@ -19,16 +22,10 @@ end
 
 Base.length(result::CombinedBranchResult) = length(result.branch)
 
-"""Why a single-direction PALC run stopped (used to decide whether to re-seed)."""
 @enum TerminationReason REACHED_BOUNDARY HIT_MAX_STEPS CORRECTOR_FAILURE UNKNOWN
 
-"""
-Diagnosis of a terminated continuation direction.
-
-`local_direction` is `[Δparam, Δstate...]` averaged over the trailing steps and is used to
-extrapolate where the branch was heading. `last_fold_param` is set when the final recorded
-special point is a fold (PALC already turned through it, so re-seeding should be skipped).
-"""
+# `local_direction` is [Δparam, Δstate...] per step, averaged over the last steps. `last_fold_param` belongs to the
+# last fold of the run; after a fold the run is not resumed.
 struct ContinuationTerminationInfo
     reason::TerminationReason
     last_param::Float64
@@ -38,12 +35,7 @@ struct ContinuationTerminationInfo
     n_steps::Int
 end
 
-"""Recover the (state, param) trajectory of a BifurcationKit ContResult.
-
-Prefers the full state vectors in `br.sol` (recorded when `save_sol_every_step > 0`); falls
-back to the recorded `x1,x2,…` projections (which `_default_record` populates with the full
-state) when `sol` is unavailable.
-"""
+# `sol` holds the full states. The recorded points are the fallback and give only the `x1, x2, ...` of the recorder.
 function _termination_trajectory(cont_result)
     sols = nothing
     try
@@ -62,13 +54,6 @@ function _termination_trajectory(cont_result)
     return states, params
 end
 
-"""
-    diagnose_continuation_termination(cont_result, config; boundary_tol=1e-4, direction_window=3)
-
-Classify why a single-direction PALC run stopped and return the data needed to re-seed:
-the last point's parameter + full state, the local trajectory direction, and the parameter of
-the last fold (if the run ended at one). `cont_result` is a raw BifurcationKit `ContResult`.
-"""
 function diagnose_continuation_termination(cont_result, config::ContinuationConfig;
                                            boundary_tol::Float64=1e-4,
                                            direction_window::Int=3)
@@ -116,12 +101,25 @@ function diagnose_continuation_termination(cont_result, config::ContinuationConf
 end
 
 """
-    continuation_branch(sys::DiscreteMap, config::ContinuationConfig;
-                        initial_point=nothing, params=[1.0],
-                        record=nothing) -> BranchResult
+    continuation_branch(sys, config::ContinuationConfig, period=1; kwargs...) -> BranchResult
 
-Compute a continuation branch for a discrete map's fixed points (period-1).
-Uses pseudo-arclength continuation with automatic differentiation Jacobians.
+Continue a periodic orbit in one parameter by pseudo-arclength continuation, through BifurcationKit.jl.
+
+The branch solves `f^period(x, p) = x`, where `f` is the map or, for a flow, the Poincaré map in section
+coordinates. It starts at `params[config.param_index]` and runs in both directions to `config.p_min` and
+`config.p_max`. `stable` of each recorded point is computed from the eigenvalues of the Jacobian of `f^period`.
+
+# Keyword arguments
+Selected keywords:
+- `initial_point`: start value close to the orbit. The default is the origin for a map; for a flow an orbit is
+  searched with `find_periodic_skeleton`, which uses `n_initial`, `search_min` and `search_max`.
+- `params`: full parameter vector.
+- `record`: recorder for BifurcationKit; it must return the state as `x1, x2, ...`. Maps accept it only without
+  the argument `period`.
+- `reseed`: `ReseedConfig` for resuming a direction that stops inside the range. `on_reseed` is called with the
+  diagnostics of the backward and the forward direction.
+- `trim_to_minimal_period`: for a map, remove points whose orbit has a period smaller than `period`. An error is
+  thrown if none remain, and always for a flow. `on_trim` is called with a `Dict` of the removed parts.
 """
 function continuation_branch(sys::DiscreteMap, config::ContinuationConfig;
                              initial_point::Union{Nothing, AbstractVector}=nothing,
@@ -140,8 +138,6 @@ function continuation_branch(sys::DiscreteMap, config::ContinuationConfig;
         Array(sys.f(SVector{dim}(x), pv)) .- x
     end
 
-    # Default recorder: first state variable
-    # BifurcationKit passes keyword args (iter, state) — must accept them
     rec = isnothing(record) ? _default_record : record
 
     branch = _run_discrete_continuation(sys, config, 1, x0, F, rec, params, reseed, on_reseed)
@@ -152,13 +148,6 @@ function continuation_branch(sys::DiscreteMap, config::ContinuationConfig;
     )
 end
 
-"""
-Run a discrete-map continuation (period-`period`) from `x0`, optionally re-seeding when a PALC
-direction dies in the interior. The seed parameter `p0` may sit anywhere in `[p_min, p_max]`;
-we run PALC in **both** directions from `p0` (mirroring the continuous bidirectional driver) so
-the resulting branch covers the orbit's full extent regardless of where the seed landed. Each
-direction is configured with the same `|config.ds|` magnitude.
-"""
 function _run_discrete_continuation(sys::DiscreteMap, config::ContinuationConfig, period::Int,
                                     x0::Vector{Float64}, F, rec, params::Vector{Float64},
                                     reseed::ReseedConfig, on_reseed::Union{Nothing, Function})
@@ -170,9 +159,7 @@ function _run_discrete_continuation(sys::DiscreteMap, config::ContinuationConfig
     run_backward = p0 > config.p_min + 10eps(Float64)
     run_forward = p0 < config.p_max - 10eps(Float64)
 
-    # Seed exactly on a boundary: keep the user's `config.ds` sign so we still trace one
-    # direction across the window (this also preserves backward-compat for callers that
-    # explicitly seeded at `p_min` with `ds > 0`).
+    # Only for p_min == p_max: one run in the direction of `ds`.
     if !(run_backward || run_forward)
         run_forward = config.ds >= 0
         run_backward = !run_forward
@@ -262,13 +249,6 @@ function _run_discrete_continuation(sys::DiscreteMap, config::ContinuationConfig
     return BranchResult(merged, period, sys.name, sys.param_names[config.param_index], now())
 end
 
-"""
-    continuation_branch(sys::DiscreteMap, config::ContinuationConfig, period::Int;
-                        initial_point=nothing, params=[1.0]) -> BranchResult
-
-Compute a continuation branch for period-N orbits of a discrete map.
-The map is composed N times: F^N(x, p) - x = 0.
-"""
 function continuation_branch(sys::DiscreteMap, config::ContinuationConfig, period::Int;
                              initial_point::Union{Nothing, AbstractVector}=nothing,
                              params::Vector{Float64}=[1.0],
@@ -308,14 +288,6 @@ function continuation_branch(sys::DiscreteMap, config::ContinuationConfig, perio
     )
 end
 
-"""
-    continuation_branch(sys::ContinuousODE, config::ContinuationConfig;
-                        initial_point=nothing, params=Float64[], record=nothing, kwargs...) -> BranchResult
-
-Compute a continuation branch for a continuous-time system by continuing fixed points of its
-Poincaré return map. If `initial_point` is omitted, a seed is found automatically via the
-periodic skeleton search at `params[config.param_index]`.
-"""
 function continuation_branch(sys::ContinuousODE, config::ContinuationConfig;
                              initial_point::Union{Nothing, AbstractVector}=nothing,
                              params::Vector{Float64}=Float64[],
@@ -324,12 +296,6 @@ function continuation_branch(sys::ContinuousODE, config::ContinuationConfig;
     continuation_branch(sys, config, 1; initial_point=initial_point, params=params, record=record, kwargs...)
 end
 
-"""
-    continuation_branch(sys::ContinuousODE, config::ContinuationConfig, period::Int; kwargs...) -> BranchResult
-
-Continue period-`period` orbits of a continuous-time system by solving
-`Π^period(x, p) - x = 0`, where `Π` is the Poincaré return map.
-"""
 function continuation_branch(sys::ContinuousODE, config::ContinuationConfig, period::Int;
                              initial_point::Union{Nothing, AbstractVector}=nothing,
                              params::Vector{Float64}=Float64[],
@@ -472,15 +438,19 @@ function continuation_branch(sys::ContinuousODE, config::ContinuationConfig, per
 end
 
 """
-    continuation_branches(sys::ContinuousODE, config::ContinuationConfig, periods;
-                          skeleton_params, kwargs...) -> Vector{BranchResult}
+    continuation_branches(sys::ContinuousODE, config::ContinuationConfig, periods; skeleton_params, kwargs...)
+        -> Vector{BranchResult}
 
-Find seeds at multiple skeleton parameter values and continue all distinct branches found for the
-requested periods. This mirrors the MATLAB multi-skeleton workflow natively.
+Search periodic orbits of the given `periods` at every parameter value in `skeleton_params` and continue each
+distinct branch.
 
-The result does not depend on the thread count. Seeds from neighbouring skeleton parameters are
-recycled only when `reuse_neighbor_seeds=true` is passed; that mode chains the skeleton
-parameters, so it runs them serially.
+Two branches of equal period count as one if the ends of their parameter ranges agree within
+`signature_param_tol` and three samples of the first coordinate within `signature_state_tol`. Failures are passed
+to `on_error` as text; a failed search can leave out all branches of its period.
+
+`reuse_neighbor_seeds=true` also starts from the orbits found at the previous parameter values, which are then
+searched one after the other. Threads do not change the result as long as no search fails. `initial_point` is used
+only if several periods run on threads, so leave it out.
 """
 function continuation_branches(sys::ContinuousODE, config::ContinuationConfig, periods::AbstractVector{Int};
                                skeleton_params::AbstractVector{<:Real},
@@ -512,8 +482,7 @@ function continuation_branches(sys::ContinuousODE, config::ContinuationConfig, p
     results = BranchResult[]
     base_params = _resolve_continuous_params(sys, params)
     skeleton_threaded = isnothing(threaded_skeleton) ? !threaded : threaded_skeleton
-    # Seed recycling is opt-in: tying its default to `threaded` made the algorithm, and so the
-    # result, depend on how many threads the session started with.
+    # Off unless requested: a default tied to `threaded` would make the result depend on the thread count.
     reuse_seeds = isnothing(reuse_neighbor_seeds) ? false : reuse_neighbor_seeds
     period_threaded = threaded && Threads.nthreads() > 1 && !reuse_seeds && length(periods) > 1
 
