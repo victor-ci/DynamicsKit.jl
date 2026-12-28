@@ -272,6 +272,41 @@
         @test none.coverage_summary["covered"] == 0
     end
 
+    @testset "Windows beyond the limit stay in the result" begin
+        make(limit) = AtlasConfig(max_period=4,
+            brute_force=BruteForceConfig(param_min=0.2, param_max=1.05, param_steps=100, iterations=100,
+                transient=200, fixed_params=[0.2, 0.3]),
+            continuation=ContinuationConfig(p_min=0.2, p_max=1.05),
+            max_total_windows=limit, max_refinement_depth=0, cache_enabled=false)
+        full = continuation_atlas(henon_map(), make(64))
+        limited = continuation_atlas(henon_map(), make(1))
+        @test length(full.windows) > 1
+        @test [w.id for w in limited.windows] == [w.id for w in full.windows]
+        @test count(w -> w.status === :unattempted, limited.windows) == length(full.windows) - 1
+        @test count(g -> g.reason === :budget_exhausted, limited.gaps) == length(full.windows) - 1
+        @test !full.diagnostics["workBudgetExceeded"]
+        @test limited.diagnostics["workBudgetExceeded"]
+    end
+
+    @testset "Gaps name the step that failed" begin
+        # The Hénon attractor at a ≈ 1.4 has no orbit of period 3, so every window found here is false.
+        result = continuation_atlas(henon_map(), AtlasConfig(periods=[3], recon_precision=0.5,
+            brute_force=BruteForceConfig(param_min=1.38, param_max=1.4, param_steps=40, iterations=100,
+                transient=200, fixed_params=[1.38, 0.3]),
+            continuation=ContinuationConfig(p_min=1.38, p_max=1.4), max_refinement_depth=0, cache_enabled=false))
+        @test !isempty(result.gaps)
+        @test all(gap -> gap.reason === :skeleton_failed, result.gaps)
+        progress = DynamicsKit._atlas_recovery_progress
+        @test argmax(progress, (:continuation_failed, :skeleton_failed)) === :continuation_failed
+    end
+
+    @testset "Retries keep the continuation settings" begin
+        config = ContinuationConfig(p_min=0.0, p_max=1.0, a=0.9, detect_fold=false, save_sol_every_step=3)
+        for retry in DynamicsKit._atlas_continuation_retry_configs(config, 0.4, 0.6, 3)
+            @test (retry.a, retry.detect_fold, retry.save_sol_every_step) == (0.9, false, 3)
+        end
+    end
+
     @testset "Auto-calibrated reconnaissance separates periodic noise from recurrence" begin
         sys = DiscreteMap((x, p) -> p[1] < 0.5 ?
             SVector(0.25 * (x[1] - 0.2) + 0.2) :

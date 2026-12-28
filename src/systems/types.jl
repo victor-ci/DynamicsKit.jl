@@ -1311,11 +1311,11 @@ the limits of the verdict.
 - `lyapunov_n_total`, `lyapunov_n_resolved`, `lyapunov_n_positive`: sample counts.
 - `lyapunov_positive_fraction`, `lyapunov_resolved_fraction`: positive among resolved, and resolved among all.
 - `lyapunov_min_resolved_exponent`: in the unit of `lyapunov_diagram`; `NaN` if no sample was resolved.
-- `atlas_searched_periods`, `atlas_search_complete`: periods searched, and whether no budget or failed calibration
-  cut the search short.
+- `atlas_searched_periods`, `atlas_search_complete`: periods searched, and whether no budget, window limit or failed
+  calibration cut the search short.
 - `atlas_n_windows`, `atlas_n_covered`, `atlas_n_partial`, `atlas_n_unresolved`, `atlas_n_gaps`: window counts.
-- `atlas_coverage_effort`: covered windows among all, halved if a budget was hit. Without windows, `1` if the search
-  was complete and left no gaps, otherwise `0`.
+- `atlas_coverage_effort`: covered windows among all, halved if a budget or the window limit was hit. Without
+  windows, `1` if the search was complete and left no gaps, otherwise `0`.
 - `atlas_unresolved_stability_count`: branch points whose stability could not be computed.
 - `stable_evidence`: the stable orbits found, as `StableWindowEvidence`.
 - `basin_param`: the single parameter value at which the initial conditions were tested.

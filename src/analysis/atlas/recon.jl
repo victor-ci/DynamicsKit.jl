@@ -555,17 +555,7 @@ function _atlas_recon_calibration_bf_config(bf_config::BruteForceConfig,
     post_count = max(_atlas_recon_max_period(periods) + 4, 8)
     transient = bf_config.transient + atlas_config.recon_calibration_transient_multiplier * post_count
     iterations = max(bf_config.iterations, transient + post_count)
-    return BruteForceConfig(
-        param_min=bf_config.param_min,
-        param_max=bf_config.param_max,
-        param_steps=bf_config.param_steps,
-        iterations=iterations,
-        transient=transient,
-        param_index=bf_config.param_index,
-        fixed_params=copy(bf_config.fixed_params),
-        linked_param_indices=copy(bf_config.linked_param_indices),
-        min_crossing_time=bf_config.min_crossing_time,
-    )
+    return BruteForceConfig(bf_config; iterations=iterations, transient=transient)
 end
 
 function _atlas_recon_calibration_sample(sys::DynamicalSystem,
@@ -1052,6 +1042,5 @@ function _segment_period_windows(samples::Vector{AtlasReconSample}, atlas_config
         end
     end
 
-    ordered = sort(windows; by=window -> (-window.priority_score, window.period, window.param_min))
-    return first(ordered, min(length(ordered), atlas_config.max_total_windows))
+    return sort(windows; by=window -> (-window.priority_score, window.period, window.param_min))
 end

@@ -1,4 +1,5 @@
 using Dates: DateTime
+using Setfield
 
 @testset "Hardware acceptance" begin
     a_grid = collect(0.0:0.1:1.0)
@@ -150,6 +151,19 @@ using Dates: DateTime
         @test result.verdict == :refused
         @test result.alignment === nothing
         @test occursin("at least two", result.certificate_items[1]["reason"])
+    end
+
+    @testset "refuses a region certificate with other parameters" begin
+        other = Setfield.@set certificate.param_names = (:gain, :temperature)
+        measured = ModeSequence(:gain, [0.1, 0.8], ["P1", "P2"])
+        result = hardware_acceptance_test(measured, route, other; boundary,
+            config=HardwareAcceptanceConfig(axis_calibration=:identity))
+        @test result.verdict == :refused
+        @test occursin("temperature", result.certificate_items[1]["reason"])
+
+        swapped = Setfield.@set certificate.param_names = (:load, :gain)
+        @test hardware_acceptance_test(measured, route, swapped; boundary,
+            config=HardwareAcceptanceConfig(axis_calibration=:identity)).verdict != :refused
     end
 
     @testset "serializes acceptance result" begin

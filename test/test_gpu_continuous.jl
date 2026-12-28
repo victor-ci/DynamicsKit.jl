@@ -386,6 +386,16 @@ using StaticArrays
         @test bifurcation_map(bare, cfg; backend=auto_backend()) isa BifurcationMapResult
     end
 
+    @testset "a solver failure is distinguished from divergence" begin
+        idx = BE._variational_lyapunov_gpu_indices(Val(3))
+        state = zeros(maximum(idx))
+        failed = BE._decode_variational_lyapunov_gpu_result(state, Val(3), 10, false)
+        @test failed.estimation_status == :integration_failed
+        @test isnan(failed.exponent)
+        state[idx.ST] = 3
+        @test BE._decode_variational_lyapunov_gpu_result(state, Val(3), 10, false).estimation_status == :diverged
+    end
+
     @testset "variational Lyapunov field runs on GPU for systems with constant_normal" begin
         lcfg = BifurcationMapConfig(a_min=0.15, a_max=0.25, a_steps=2, b_min=2.3, b_max=4.1, b_steps=2,
                                     a_index=1, b_index=3, base_params=[0.2, 0.2, 3.0],

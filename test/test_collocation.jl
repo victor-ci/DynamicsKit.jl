@@ -122,6 +122,23 @@
         @test maximum(abs.(mult_coll)) < 1.0            # stable period-1 at a = 0.014
     end
 
+    @testset "The seed uses the linked parameters" begin
+        # The cycle has radius sqrt(q), so the seed misses it unless the linked q follows p.
+        sys = ContinuousODE(
+            (du, u, p, t) -> begin
+                rate = p[2] - u[1]^2 - u[2]^2
+                du[1] = rate * u[1] - u[2]
+                du[2] = u[1] + rate * u[2]
+                nothing
+            end,
+            2, PoincareSection((u, t, integrator) -> u[2]; direction=:up, projection=[1]), [:p, :q], "Linked cycle";
+            tspan_hint=7.0, default_initial_state=[0.5, 0.0], default_params=[1.0, 1.0])
+        config = CollocationConfig(continuation=ContinuationConfig(p_min=0.95, p_max=1.05, ds=0.02, dsmax=0.05,
+            linked_param_indices=[2]), ntst=20, m=4, settle_time=20.0)
+        result = continuation_orbit_collocation(sys, config; params=[1.0, -1.0])
+        @test orbit_branch_amplitude(result; state_index=1) ≈ 2 .* sqrt.(orbit_branch_parameters(result)) rtol=5e-3
+    end
+
     @testset "Invalid period is rejected" begin
         sys = radial_oscillator()
         cont = ContinuationConfig(p_min=0.15, p_max=0.45, param_index=1)

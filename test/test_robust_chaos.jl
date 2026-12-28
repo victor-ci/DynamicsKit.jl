@@ -786,6 +786,43 @@ using Dates: DateTime
         @test Set(cert.atlas_searched_periods) == Set(Int[Int(x) for x in get(precomputed_atlas.diagnostics, "periods", Int[])])
     end
 
+    @testset "A cached atlas is accepted if orbits escape in a part of the interval" begin
+        # For r > 4 the orbits of the logistic map escape, so the diagram has no points there.
+        logistic = DiscreteMap((x, p) -> SVector(p[1] * x[1] * (1 - x[1]), x[2] / 2), 2, [:r], "Escaping logistic map")
+        config = RobustChaosConfig(
+            lyapunov=LyapunovConfig(param_min=3.9, param_max=4.05, param_steps=5, transient=100, iterations=100,
+                                    fixed_params=[3.95]),
+            atlas=AtlasConfig(
+                brute_force=BruteForceConfig(param_min=3.9, param_max=4.05, param_steps=9, iterations=60, transient=40,
+                                             fixed_params=[3.95]),
+                continuation=ContinuationConfig(p_min=3.9, p_max=4.05), periods=[1, 2], max_period=2, recon_steps=9),
+            basins=BasinsConfig(bif_param=3.95, fixed_params=[3.95], x_min=0.1, x_max=0.9, x_steps=2, y_min=0.1,
+                                y_max=0.9, y_steps=2, iterations=40, max_period=2))
+        mktempdir() do dir
+            cache = (cache_enabled=true, cache_file=joinpath(dir, "atlas.jld2"))
+            certify() = robust_chaos_certificate(logistic, config; initial_point=[0.3, 0.1], cache...).overall_verdict
+            first_verdict = certify()
+            @test certify() == first_verdict
+            atlas = continuation_atlas(logistic, config.atlas; initial_point=[0.3, 0.1], cache...)
+            @test atlas.diagnostics["cacheHit"]
+            @test maximum(atlas.brute_force.params) < 4.05
+        end
+    end
+
+    @testset "A reused atlas must cover the periods up to max_period" begin
+        wider = RobustChaosConfig(_rc_reuse_cfg; atlas=AtlasConfig(_rc_reuse_atlas_cfg; periods=Int[], max_period=8))
+        certify(config; options...) =
+            robust_chaos_certificate(_rc_reuse_cat_map, config; initial_point=_rc_reuse_ip, options...)
+        atlas = continuation_atlas(_rc_reuse_cat_map, _rc_reuse_atlas_cfg; initial_point=_rc_reuse_ip)
+        @test_throws "[3, 4, 5, 6, 7, 8]" certify(wider; atlas_result=atlas)
+        mktempdir() do dir
+            cache = (cache_file=joinpath(dir, "atlas.jld2"), cache_enabled=true)
+            @test certify(_rc_reuse_cfg; cache...).overall_verdict == :certified
+            @test certify(_rc_reuse_cfg; cache...).overall_verdict == :certified
+            @test_throws "[3, 4, 5, 6, 7, 8]" certify(wider; cache...)
+        end
+    end
+
     @testset "Source-result reuse — a spent work budget leaves the atlas incomplete" begin
         # The cat map certifies with a complete atlas; the same atlas marked as stopped by
         # its recovery-attempt budget must not pass, exactly as a spent time budget does not.

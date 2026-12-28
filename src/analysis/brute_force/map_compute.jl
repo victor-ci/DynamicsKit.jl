@@ -264,7 +264,7 @@ end
                                                    precision::Float64,
                                                    divergence_cutoff::Float64) where {F, D}
     max_period <= 0 && return (period=0, status=6, min_closure_error=Inf,   # 6 = :invalid_state
-                               closure_candidate_period=0, observed_points=0, closure_confidence=0.0,
+                               closure_candidate_period=0, observed_points=0, closure_threshold=Inf,
                                final_point=x0)
 
     point = x0
@@ -272,14 +272,14 @@ end
         point = f(point, params)
         state_code = _map_state_status_code(point, divergence_cutoff)
         state_code != _STATE_CODE_OK && return (period=0, status=_map_status_code_from_state_code(state_code), min_closure_error=Inf,
-                                   closure_candidate_period=0, observed_points=0, closure_confidence=0.0,
+                                   closure_candidate_period=0, observed_points=0, closure_threshold=Inf,
                                    final_point=point)
     end
 
     base = f(point, params)
     state_code = _map_state_status_code(base, divergence_cutoff)
     state_code != _STATE_CODE_OK && return (period=0, status=_map_status_code_from_state_code(state_code), min_closure_error=Inf,
-                               closure_candidate_period=0, observed_points=0, closure_confidence=0.0,
+                               closure_candidate_period=0, observed_points=0, closure_threshold=Inf,
                                final_point=base)
     base_norm = norm(base)
     point = base
@@ -292,7 +292,7 @@ end
         if state_code != _STATE_CODE_OK
             return (period=0, status=_map_status_code_from_state_code(state_code), min_closure_error=min_error,
                     closure_candidate_period=min_period, observed_points=period,
-                    closure_confidence=_map_detection_confidence(min_error, min_threshold),
+                    closure_threshold=min_threshold,
                     final_point=point)
         end
         closure = _closure_measure(base, point, precision, base_norm)
@@ -304,13 +304,13 @@ end
         if closure.error < closure.threshold
             return (period=period, status=1, min_closure_error=min_error,   # 1 = :periodic
                     closure_candidate_period=min_period, observed_points=period + 1,
-                    closure_confidence=_map_detection_confidence(min_error, min_threshold),
+                    closure_threshold=min_threshold,
                     final_point=point)
         end
     end
     return (period=0, status=2, min_closure_error=min_error,   # 2 = :aperiodic_or_high_period
             closure_candidate_period=min_period, observed_points=max_period + 1,
-            closure_confidence=_map_detection_confidence(min_error, min_threshold),
+            closure_threshold=min_threshold,
             final_point=point)
 end
 
@@ -325,7 +325,8 @@ function _detect_discrete_map_period(sys::DiscreteMap,
     if !has_switching_events
         core = _detect_discrete_map_period_core(sys.f, params, initial_point, transient, max_period, precision, divergence_cutoff)
         return merge(
-            _period_detection_result(core.period, _map_status_symbol(core.status), core.min_closure_error, core.closure_candidate_period, core.observed_points, core.closure_confidence),
+            _period_detection_result(core.period, _map_status_symbol(core.status), core.min_closure_error,
+                                     core.closure_candidate_period, core.observed_points, core.closure_threshold),
             (final_point=core.final_point, switching_diagnostics=Dict{String, Any}())
         )
     end

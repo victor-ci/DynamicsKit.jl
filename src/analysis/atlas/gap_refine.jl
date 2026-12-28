@@ -89,22 +89,12 @@ function _atlas_branch_switching_continuation_config(cont_config::ContinuationCo
 
     ds_mag = max(min(abs(cont_config.ds), local_span / 20), cont_config.dsmin * 10)
     dsmax_mag = max(ds_mag, min(abs(cont_config.dsmax), local_span / 4))
-    return ContinuationConfig(
+    return ContinuationConfig(cont_config;
         p_min=local_min,
         p_max=local_max,
         ds=sign(cont_config.ds) == 0 ? ds_mag : sign(cont_config.ds) * ds_mag,
         dsmax=dsmax_mag,
-        dsmin=cont_config.dsmin,
-        max_steps=min(cont_config.max_steps, max(1, atlas_config.branch_switching_max_steps)),
-        newton_tol=cont_config.newton_tol,
-        newton_max_iter=cont_config.newton_max_iter,
-        detect_bifurcation=cont_config.detect_bifurcation,
-        param_index=cont_config.param_index,
-        linked_param_indices=copy(cont_config.linked_param_indices),
-        a=cont_config.a,
-        detect_fold=cont_config.detect_fold,
-        save_sol_every_step=cont_config.save_sol_every_step,
-        ode_jacobian_method=cont_config.ode_jacobian_method
+        max_steps=min(cont_config.max_steps, max(1, atlas_config.branch_switching_max_steps))
     )
 end
 
@@ -548,22 +538,21 @@ function _atlas_refined_bruteforce_config(bf_config::BruteForceConfig,
     local_span = _atlas_interval_span(gap.param_min, gap.param_max)
     base_density = max((atlas_config.recon_steps - 1) / base_span, 1 / base_span)
     local_steps = clamp(ceil(Int, base_density * local_span * (2.0 ^ (gap.depth + 1))) + 1, 6, max(12, atlas_config.recon_steps * 4))
-    return BruteForceConfig(
+    return BruteForceConfig(bf_config;
         param_min=min(gap.param_min, gap.param_max),
         param_max=max(gap.param_min, gap.param_max),
-        param_steps=max(local_steps, 6),
-        iterations=bf_config.iterations,
-        transient=bf_config.transient,
-        param_index=bf_config.param_index,
-        fixed_params=copy(bf_config.fixed_params),
-        linked_param_indices=copy(bf_config.linked_param_indices)
+        param_steps=max(local_steps, 6)
     )
 end
 
 function _atlas_refined_continuation_config(cont_config::ContinuationConfig,
                                             gap::AtlasGap)
-    return first(_atlas_continuation_retry_configs(cont_config, gap.param_min, gap.param_max, max(1, gap.depth + 2)))
+    return only(_atlas_continuation_retry_configs(cont_config, gap.param_min, gap.param_max, 1))
 end
+
+# The reported reason is that of the attempt that progressed furthest.
+_atlas_recovery_progress(reason::Symbol) =
+    findfirst(==(reason), (:no_seed, :skeleton_failed, :continuation_failed, :period_trimmed, :ok))
 
 function _atlas_attempt_window_recovery(sys::DynamicalSystem,
                                         target_window::AtlasWindow,
@@ -587,7 +576,7 @@ function _atlas_attempt_window_recovery(sys::DynamicalSystem,
     attempt_limit = min(length(sample_candidates), max(1, atlas_config.skeleton_retry_budget))
     attempts = Dict{String, Any}[]
     new_records = AtlasBranchRecord[]
-    best_reason = isempty(sample_candidates) ? :no_seed : :continuation_failed
+    best_reason = :no_seed
 
     _atlas_log!(log, "Atlas window recovery depth=$depth period=$(target_window.period) interval=[$(target_window.param_min), $(target_window.param_max)] candidateSamples=$(length(sample_candidates))")
 
@@ -612,7 +601,7 @@ function _atlas_attempt_window_recovery(sys::DynamicalSystem,
                 seed_reuse_events=seed_reuse_events)
         end
 
-        best_reason = reason == :ok ? :ok : best_reason
+        best_reason = argmax(_atlas_recovery_progress, (best_reason, reason))
         push!(attempts, merge(recovery_diag, Dict(
             "attemptIndex" => attempt_idx,
             "depth" => depth,
@@ -735,45 +724,17 @@ function _atlas_refine_gap(sys::DynamicalSystem,
 
     local_bf = _atlas_refined_bruteforce_config(bf_config, gap, atlas_config)
     local_cont = _atlas_refined_continuation_config(cont_config, gap)
-    local_config = AtlasConfig(
-        max_period=maximum([gap.period]),
+    local_config = AtlasConfig(atlas_config;
+        max_period=gap.period,
         periods=[gap.period],
         brute_force=local_bf,
         continuation=local_cont,
         recon_steps=max(local_bf.param_steps, 6),
         recon_precision=min(atlas_config.recon_precision, atlas_config.recon_precision / max(1.0, 2.0 ^ gap.depth)),
-        recon_calibration=atlas_config.recon_calibration,
-        recon_calibration_min_separation=atlas_config.recon_calibration_min_separation,
-        recon_calibration_max_periodic_anchors=atlas_config.recon_calibration_max_periodic_anchors,
-        recon_calibration_max_aperiodic_anchors=atlas_config.recon_calibration_max_aperiodic_anchors,
-        recon_calibration_transient_multiplier=atlas_config.recon_calibration_transient_multiplier,
-        recon_calibration_newton_tol=atlas_config.recon_calibration_newton_tol,
         window_min_support=max(2, min(atlas_config.window_min_support, 2 + gap.depth)),
         window_merge_gap=0,
         seed_points_per_window=max(atlas_config.seed_points_per_window, 4),
-        seed_box_padding=atlas_config.seed_box_padding,
-        skeleton_retry_budget=atlas_config.skeleton_retry_budget,
-        continuation_retry_budget=atlas_config.continuation_retry_budget,
-        max_refinement_depth=atlas_config.max_refinement_depth,
-        max_total_windows=atlas_config.max_total_windows,
-        max_total_branches=atlas_config.max_total_branches,
-        coverage_threshold=atlas_config.coverage_threshold,
-        branch_switching=atlas_config.branch_switching,
-        branch_switching_max_special_points=atlas_config.branch_switching_max_special_points,
-        branch_switching_max_branches=atlas_config.branch_switching_max_branches,
-        branch_switching_window_fraction=atlas_config.branch_switching_window_fraction,
-        branch_switching_perturbation_scale=atlas_config.branch_switching_perturbation_scale,
-        branch_switching_max_steps=atlas_config.branch_switching_max_steps,
-        branch_switching_max_seed_candidates=atlas_config.branch_switching_max_seed_candidates,
-        reuse_neighbor_seeds=atlas_config.reuse_neighbor_seeds,
-        neighbor_seed_max_entries=atlas_config.neighbor_seed_max_entries,
-        neighbor_seed_max_distance_fraction=atlas_config.neighbor_seed_max_distance_fraction,
-        neighbor_seed_max_points=atlas_config.neighbor_seed_max_points,
-        threaded=atlas_config.threaded,
-        cache_enabled=false,
-        time_budget_s=atlas_config.time_budget_s,
-        max_recovery_attempts=atlas_config.max_recovery_attempts,
-        reseed=atlas_config.reseed
+        cache_enabled=false
     )
 
     local_samples = if sys isa ContinuousODE
@@ -839,7 +800,7 @@ function _atlas_refine_gap(sys::DynamicalSystem,
         ))
     end
 
-    for window in local_windows
+    for (window_index, window) in enumerate(local_windows)
         target_window = AtlasWindow(
             window.id,
             window.period,
@@ -857,7 +818,7 @@ function _atlas_refine_gap(sys::DynamicalSystem,
                 "depth" => gap.depth + 1
             ))
         )
-        refusal = _atlas_take_attempt!(atlas_config, budget)
+        refusal = _atlas_take_attempt!(atlas_config, budget, window_index)
         if !isnothing(refusal)
             push!(leaf_gaps, AtlasGap(
                 _atlas_next_id!(id_counter, "atlas-gap"),
@@ -1190,7 +1151,6 @@ function continuation_atlas(sys::DynamicalSystem,
     windows = calibration_refused ? AtlasWindow[] : _segment_period_windows(recon_samples, effective_config, periods)
     probe_windows = calibration_refused ? AtlasWindow[] : _atlas_hidden_period_probe_windows(recon_samples, effective_config, periods, windows)
     windows = sort(vcat(windows, probe_windows); by=window -> (-window.priority_score, window.period, window.param_min))
-    length(windows) > effective_config.max_total_windows && resize!(windows, effective_config.max_total_windows)
     _atlas_log!(log, "Atlas reconnaissance found $(length(windows)) candidate window(s) ($(length(probe_windows)) hidden-period probe window(s)).")
 
     bf_result, brute_force_reuse_diag = _atlas_bruteforce_result(
@@ -1219,14 +1179,14 @@ function continuation_atlas(sys::DynamicalSystem,
     seed_cache = effective_config.reuse_neighbor_seeds ? _atlas_seed_cache() : nothing
 
     for (window_index, window) in enumerate(windows)
-        refusal = _atlas_take_attempt!(effective_config, budget)
+        refusal = _atlas_take_attempt!(effective_config, budget, window_index)
         if !isnothing(refusal)
-            _atlas_log!(log, refusal === :time_budget ?
-                "Atlas time budget exhausted before window $(window.id); $(length(windows) - window_index + 1) window(s) left unattempted." :
-                "Atlas recovery-attempt budget ($(effective_config.max_recovery_attempts)) spent before window $(window.id); $(length(windows) - window_index + 1) window(s) left unattempted.")
-            # Refused windows stay in the result with their whole interval as a gap, so that a stopped run does not
+            skipped_windows = windows[window_index:end]
+            _atlas_log!(log, "Atlas stopped before window $(window.id) ($refusal); " *
+                             "$(length(skipped_windows)) window(s) left unattempted.")
+            # Skipped windows stay in the result with their whole interval as a gap, so that a stopped run does not
             # look complete.
-            for skipped in windows[window_index:end]
+            for skipped in skipped_windows
                 push!(resolved_windows, AtlasWindow(
                     skipped.id, skipped.period, skipped.param_min, skipped.param_max,
                     skipped.support, skipped.mean_confidence, skipped.classification,

@@ -284,11 +284,23 @@ function _branch_search_for_skeleton_param(sys::ContinuousODE, config::Continuat
                                            reseed::ReseedConfig=ReseedConfig(),
                                            on_reseed::Union{Nothing, Function}=nothing)
     local_params = inject_param(base_params, config.param_index, skeleton_param, config.linked_param_indices)
+    if !isnothing(initial_point) && (isnothing(search_min) || isnothing(search_max))
+        search_min, search_max = try
+            _estimate_section_bounds(sys, skeleton_param, base_params, config.param_index;
+                linked_param_indices=config.linked_param_indices, initial_point=initial_point, solver=solver,
+                reltol=reltol, abstol=abstol, tmax=tmax, min_crossing_time=min_crossing_time)
+        catch err
+            _report_continuation_error(
+                on_error, "No search box from initial_point at parameter $skeleton_param; the default box is used", err)
+            nothing, nothing
+        end
+    end
     sampled_seed_points = trajectory_seed_points ? _collect_trajectory_seed_points(
         sys,
         skeleton_param,
         base_params,
         config.param_index;
+        linked_param_indices=config.linked_param_indices,
         initial_point=initial_point,
         crossings=trajectory_seed_crossings > 0 ? trajectory_seed_crossings : max(16, 3 * n_initial),
         transient=trajectory_seed_transient > 0 ? trajectory_seed_transient : max(8, n_initial),

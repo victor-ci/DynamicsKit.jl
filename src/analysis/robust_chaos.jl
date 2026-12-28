@@ -71,44 +71,38 @@ function _rc_validate_atlas_reuse(
     config::RobustChaosConfig,
 )
     atlas_result.system_name == sys.name || throw(ArgumentError(
-        "Supplied atlas_result is for system '$(atlas_result.system_name)'; " *
+        "Reused atlas is for system '$(atlas_result.system_name)'; " *
         "current system is '$(sys.name)'."
     ))
     expected_param_name = sys.param_names[config.lyapunov.param_index]
     atlas_result.param_name == expected_param_name || throw(ArgumentError(
-        "Supplied atlas_result uses parameter $(atlas_result.param_name); " *
+        "Reused atlas uses parameter $(atlas_result.param_name); " *
         "config requires $expected_param_name."
     ))
     isempty(atlas_result.recon_samples) && throw(ArgumentError(
-        "Supplied atlas_result has no reconnaissance samples; cannot verify interval coverage."
+        "Reused atlas has no reconnaissance samples; cannot verify interval coverage."
     ))
     recon_params = [sample.param for sample in atlas_result.recon_samples]
     _robust_float_repr_equal(minimum(recon_params), config.lyapunov.param_min) &&
     _robust_float_repr_equal(maximum(recon_params), config.lyapunov.param_max) || throw(ArgumentError(
-        "Supplied atlas_result reconnaissance interval is " *
+        "Reused atlas reconnaissance interval is " *
         "[$(minimum(recon_params)), $(maximum(recon_params))]; certificate expects " *
         "[$(config.lyapunov.param_min), $(config.lyapunov.param_max)]."
     ))
     bf_params = atlas_result.brute_force.params
-    isempty(bf_params) && throw(ArgumentError(
-        "Supplied atlas_result has empty brute_force.params; cannot verify parameter interval."
-    ))
-    bf_min = minimum(bf_params)
-    bf_max = maximum(bf_params)
-    _robust_float_repr_equal(bf_min, config.lyapunov.param_min) &&
-    _robust_float_repr_equal(bf_max, config.lyapunov.param_max) || throw(ArgumentError(
-        "Supplied atlas_result brute-force interval is [$bf_min, $bf_max]; " *
-        "certificate expects [$(config.lyapunov.param_min), $(config.lyapunov.param_max)]." *
-        " Atlas reuse requires exact interval endpoints (no subset coverage)."
+    # Parameter values without retained orbit points are omitted, so the diagram can cover less than the interval.
+    all(p -> config.lyapunov.param_min <= p <= config.lyapunov.param_max, bf_params) || throw(ArgumentError(
+        "Reused atlas has brute-force parameter values in [$(minimum(bf_params)), $(maximum(bf_params))]; " *
+        "certificate expects [$(config.lyapunov.param_min), $(config.lyapunov.param_max)]."
     ))
     periods_searched = Int[_as_int(x) for x in get(atlas_result.diagnostics, "periods", Int[])]
     isempty(periods_searched) && throw(ArgumentError(
-        "Supplied atlas_result diagnostics missing 'periods'; cannot verify period coverage."
+        "Reused atlas diagnostics missing 'periods'; cannot verify period coverage."
     ))
-    required = Set{Int}(config.atlas.periods)
+    required = Set{Int}(_atlas_requested_periods(config.atlas))
     missing_ps = sort(collect(setdiff(required, Set{Int}(periods_searched))))
     isempty(missing_ps) || throw(ArgumentError(
-        "Supplied atlas_result searched periods $(sort(periods_searched)); " *
+        "Reused atlas searched periods $(sort(periods_searched)); " *
         "certificate requires periods $(sort(collect(required))). " *
         "Missing: $missing_ps."
     ))
@@ -391,7 +385,6 @@ function _robust_chaos_analysis(
 
     # --- Layer 2: Continuation-atlas window search ---
     _atlas_result = if !isnothing(atlas_result)
-        _rc_validate_atlas_reuse(atlas_result, sys, config)
         let ps = sort(Int[_as_int(x) for x in get(atlas_result.diagnostics, "periods", Int[])]),
             tbe = _as_bool(get(atlas_result.diagnostics, "timeBudgetExceeded", false))
             _rc_log!(log, "robust_chaos_certificate: layer 2 — reusing supplied AtlasResult (searched_periods=$ps, timeBudgetExceeded=$tbe)")
@@ -409,6 +402,10 @@ function _robust_chaos_analysis(
                 initial_point=initial_point, log=log,
                 cache_key=cache_key, cache_file=cache_file, cache_enabled=cache_enabled)
         end
+    end
+
+    if !isnothing(atlas_result) || _as_bool(get(_atlas_result.diagnostics, "cacheHit", false))
+        _rc_validate_atlas_reuse(_atlas_result, sys, config)
     end
 
     atlas_time_budget_hit = _as_bool(get(_atlas_result.diagnostics, "timeBudgetExceeded", false))
@@ -628,12 +625,12 @@ values and initial conditions and the searched periods, and does not prove that 
 Selected keywords:
 - `lyapunov_result`, `atlas_result`: earlier results, used in place of the first and second layer. An
   `ArgumentError` is thrown unless the system, the parameter and its range match `config`, for a Lyapunov result
-  also the sample count and neutral tolerance. An atlas must have searched all of `config.atlas.periods`; if that is
-  empty the periods are not checked, so compare `atlas_searched_periods`. Fixed parameters and other settings are not
-  checked.
+  also the sample count and neutral tolerance. An atlas must have searched all periods that `config.atlas` requests.
+  Fixed parameters and other settings are not checked.
 - `min_crossing_time`: used by the atlas and for the exponents of the initial conditions. The Lyapunov diagram and
   the basin grid take the value in their own settings.
-- `cache_key`, `cache_file`, `cache_enabled`: see `continuation_atlas`.
+- `cache_key`, `cache_file`, `cache_enabled`: see `continuation_atlas`. A cached atlas is checked like a supplied
+  `atlas_result`.
 
 # References
 - V. C. Iheanacho, S. Tjukovs, D. Cirjulina, R. Babajans, S. Migla, D. Pikulins, "DynamicsKit.jl: A

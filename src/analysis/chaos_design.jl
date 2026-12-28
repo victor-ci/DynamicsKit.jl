@@ -65,15 +65,7 @@ function _cd_build_candidate_config(
 
     new_basins = Accessors.@set old_basins.fixed_params = new_bas_fp
 
-    return RobustChaosConfig(
-        lyapunov=new_lyapunov,
-        atlas=new_atlas,
-        basins=new_basins,
-        min_lyapunov_positive_fraction=op.min_lyapunov_positive_fraction,
-        min_lyapunov_resolved_fraction=op.min_lyapunov_resolved_fraction,
-        min_chaotic_basin_fraction=op.min_chaotic_basin_fraction,
-        min_basin_resolved_fraction=op.min_basin_resolved_fraction,
-    )
+    return RobustChaosConfig(op; lyapunov=new_lyapunov, atlas=new_atlas, basins=new_basins)
 end
 
 function _cd_signal_discrete(

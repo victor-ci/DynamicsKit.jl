@@ -74,6 +74,7 @@ function continuation_orbit_collocation(sys::ContinuousODE, config::CollocationC
     cont = config.continuation
     base_params = _resolve_continuous_params(sys, params)
     p0 = base_params[cont.param_index]
+    base_params = inject_param(base_params, cont.param_index, p0, cont.linked_param_indices)
 
     u_orbit, period_guess = _collocation_orbit_seed(
         sys, base_params, period;
