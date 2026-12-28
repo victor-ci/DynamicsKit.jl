@@ -1,18 +1,5 @@
-"""
-Package extension registering the `:metal` GPU vendor.
-
-Deliberately *not* an accelerator: Apple GPUs (and Metal.jl / the Metal Shading Language) have no
-double-precision (Float64) hardware support at all. DynamicsKit's period/Lyapunov closure tolerances
-are specified and validated in Float64, and silently downgrading a sweep to Float32 would change
-periodicity/regime classifications near boundaries — exactly the "scientifically weak GPU toggle" this
-feature must not ship (see `src/analysis/compute_backend.jl` and `docs/julia-package.md`).
-
-So loading `Metal` alongside `DynamicsKit` makes `:metal` a *recognized* vendor (it appears in
-`available_gpu_backends()`'s probe set) but it always reports unavailable, with a reason that names the
-actual hardware limitation rather than "not installed". An explicit `gpu_backend(:metal)` request
-therefore still gets a clear, specific `ArgumentError` — never a silent CPU fallback and never a
-silently wrong (reduced-precision) answer.
-"""
+# Metal has no Float64, and Float32 would change results near regime boundaries. The extension exists so that a
+# request for `:metal` fails with this reason.
 module DynamicsKitMetalExt
 
 using DynamicsKit

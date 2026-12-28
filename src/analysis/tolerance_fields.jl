@@ -1,27 +1,4 @@
-# Parameter-robustness and tolerance fields over a classified 2D operating map.
-#
-# Two clearly separated layers share one classified-map surrogate (the (a, b) regime grid derived
-# from a `BifurcationMapResult`, optionally sharpened by per-cell status codes):
-#
-#   A) `regime_boundary_distances` — a deterministic regime-boundary margin field: for every
-#      known-regime cell, the physical Euclidean distance to the nearest regime boundary, plus the
-#      per-parameter (per-axis) distances. Computed with an O(NM) generalized separable
-#      squared-Euclidean distance transform evaluated at the *true* grid coordinates (supports
-#      monotone nonuniform rectilinear grids), so there is no index-distance approximation and no
-#      new dependency.
-#
-#   B) `tolerance_regime_map` — a probabilistic regime map: at each nominal cell the two parameters
-#      are independently perturbed by stated component tolerances and each perturbed operating point
-#      is classified by nearest physical-grid-cell lookup over the same classified surrogate. This is
-#      Monte-Carlo propagation through a *finite classified map*, not model reruns and not a
-#      closed-form tolerance proof; unknown and out-of-domain mass are retained (never renormalized).
-#
-# Unknown cells are never silently promoted to a physical regime: an unresolved cell has no margin
-# (marked invalid) and forms a boundary for its known neighbours ("margin to unknown evidence").
-
-# Regime label sentinels for the map-derived classification. Genuine periodic regimes carry their
-# positive period; the two non-periodic *physical* outcomes get reserved negative labels so they can
-# never collide with a period value; unknown/unresolved cells carry 0 and `resolved = false`.
+# Periodic regimes are labelled with their period, so the other labels are not positive.
 const _REGIME_UNKNOWN = 0
 const _REGIME_APERIODIC = -1
 const _REGIME_DIVERGED = -2
@@ -29,34 +6,23 @@ const _REGIME_DIVERGED = -2
 """
     RegimeBoundaryResult
 
-Plain-data result of `regime_boundary_distances`. All per-cell matrices share
-the `(na, nb)` operating-map grid shape and the `[i, j] ↔ (a_grid[i], b_grid[j])` orientation of the
-source `BifurcationMapResult`.
+Distance of every cell of a two-parameter map to the nearest regime boundary, from `regime_boundary_distances`.
 
 # Fields
-- `system_name`, `param_names`, `a_grid`, `b_grid`: provenance and the physical parameter axes
-- `labels`: per-cell regime label (positive period, `-1` aperiodic, `-2` diverged, `0` unknown)
-- `resolved`: known-regime mask; `unknown_mask == .!resolved`
-- `valid`: cells with a computed margin (equal to `resolved` — an unresolved query cell is invalid)
-- `boundary_mask`: cells that lie on a regime boundary (the distance-transform sources, margin `0`)
-- `boundary_kind`: `0` interior, `1` adjacent to a different known regime, `2` adjacent to an unknown
-  cell, `3` both
-- `distance`: primary Euclidean margin — distance from a cell centre to the nearest boundary cell
-  centre, with the `edge_policy` applied. `NaN` where invalid. Boundary cells have `0`. This is a
-  finite-grid convention: the reported distance is to the nearest boundary *cell centre*, within one
-  cell-diagonal of the true interface. Because it combines the raw `a` and `b` coordinates, it is
-  meaningful only when those axes have commensurate units/scales or were normalized beforehand.
-- `distance_a`, `distance_b`: per-axis margins — the distance to the nearest boundary cell *along the
-  same grid line* (varying only `a` / only `b`). `Inf` when that grid line contains no boundary cell;
-  `NaN` where invalid. These are the raw per-parameter drift margins and are not edge-capped.
-- `edge_censored`: under `:censored` policy, `true` where the reported margin is capped by the
-  distance to the sampled-domain edge and is therefore a *lower bound* (a regime change may lie just
-  outside the sampled window)
-- `edge_policy`: `:censored`, `:boundary`, or `:ignore`
-- `status_evidence`: `true` when per-cell status codes distinguished aperiodic / diverged /
-  unresolved cells; `false` for the reduced periodicity-only classification (period `0` ⇒ unknown)
-- `convention`: human-readable statement of the margin convention
-- `timestamp`
+- `a_grid`, `b_grid`: parameter values; the entry `[i, j]` of every matrix belongs to `(a_grid[i], b_grid[j])`.
+- `labels`: regime of each cell: the period, `-1` aperiodic, `-2` diverged or `0` unknown.
+- `resolved`, `valid`: `true` where the regime is known. Only these cells have a distance.
+- `boundary_mask`: `true` where a direct neighbour has another regime or is unknown.
+- `boundary_kind`: `0` no boundary, `1` next to another known regime, `2` next to an unknown cell, `3` both.
+- `distance`: Euclidean distance to the nearest boundary cell between cell centres, `0` in boundary cells and `NaN`
+  in unknown ones. It mixes the units of both parameters, so it is meaningful only for comparable scales.
+- `distance_a`, `distance_b`: the same when only one parameter varies, in its unit, regardless of the edge of the
+  map; `Inf` if there is no boundary in that direction.
+- `edge_censored`: with the policy `:censored`, `true` where the edge of the map is nearer than a boundary, so
+  `distance` is a lower bound; otherwise `false`.
+- `edge_policy`: see `RegimeBoundaryConfig`.
+- `status_evidence`: `true` if status codes were used to tell aperiodic, diverged and unknown cells apart.
+- `convention`: definition of the distance as text.
 """
 struct RegimeBoundaryResult
     system_name::String
@@ -81,32 +47,24 @@ end
 """
     ToleranceMapResult
 
-Plain-data result of `tolerance_regime_map`. Per-cell matrices share the
-`(na, nb)` operating-map grid shape and orientation.
+Probability of each regime at every cell of a two-parameter map, from `tolerance_regime_map`.
 
 # Fields
-- `system_name`, `param_names`, `a_grid`, `b_grid`: provenance and the physical parameter axes
-- `regime_labels`: sorted distinct physical regime labels tracked (the resolved labels of the grid)
-- `regime_probability`: `label → probability matrix` — the probability a perturbed sample from each
-  nominal cell lands in that regime
-- `nominal_regime`, `nominal_resolved`: the nominal (unperturbed) regime label and whether it is a
-  known regime
-- `nominal_probability`: probability a perturbed sample stays in the nominal cell's category (its
-  regime when resolved, else the unknown category)
-- `dominant_regime`, `dominant_probability`: the most probable *physical* regime and its probability
-  (`dominant_regime = 0`, `dominant_probability = 0` when no physical regime receives any mass)
-- `unknown_probability`, `out_of_domain_probability`: mass landing in unresolved cells / outside the
-  sampled domain — retained, never renormalized away
-- `entropy`: Shannon entropy (bits) of the full categorical distribution (regimes + unknown + OOD)
-- `nominal_standard_error`: binomial standard error of `nominal_probability`
-- `nominal_ci_lower`, `nominal_ci_upper`: Wilson 95% score interval for `nominal_probability`
-- `n_samples`: Monte-Carlo samples per cell requested
-- `n_effective`: samples actually drawn per cell — `0` for the exact deterministic collapse (both
-  tolerances zero), otherwise `n_samples`
-- `tolerance_a`, `tolerance_b`, `seed`: the propagation settings
-- `status_evidence`: whether status codes sharpened the classification
-- `convention`: human-readable statement of the propagation convention
-- `timestamp`
+- `a_grid`, `b_grid`: parameter values; the entry `[i, j]` of every matrix belongs to `(a_grid[i], b_grid[j])`.
+- `regime_labels`: known regimes of the map: periods, `-1` aperiodic and `-2` diverged.
+- `regime_probability`: dictionary from each of these labels to its matrix of probabilities.
+- `nominal_regime`, `nominal_resolved`: regime without deviation, `0` if unknown, and whether it is known.
+- `nominal_probability`: probability of staying in the nominal regime or, if that is unknown, in unknown cells.
+- `nominal_standard_error`, `nominal_ci_lower`, `nominal_ci_upper`: its standard error and 95 % Wilson interval. They
+  cover the random sampling only.
+- `dominant_regime`, `dominant_probability`: most probable known regime; both `0` if no sample reached one.
+- `unknown_probability`, `out_of_domain_probability`: share of samples in unknown cells and outside the map.
+- `entropy`: Shannon entropy of the distribution over regimes, unknown and outside, in bits.
+- `n_samples`: requested samples per cell.
+- `n_effective`: samples drawn per cell; `0` if both tolerances are zero, where the result is exact for the map.
+- `tolerance_a`, `tolerance_b`, `seed`: settings used.
+- `status_evidence`: `true` if status codes were used to tell aperiodic, diverged and unknown cells apart.
+- `convention`: definition of the probabilities as text.
 """
 struct ToleranceMapResult
     system_name::String
@@ -159,10 +117,7 @@ function _regime_validate_grids(a_grid::AbstractVector{Float64},
     return nothing
 end
 
-# Classify a `BifurcationMapResult` into (labels, resolved) with strict provenance validation of any
-# supplied status evidence. When status codes are absent the classification is periodicity-only:
-# period > 0 ⇒ that periodic regime, period ≤ 0 ⇒ unknown (aperiodic, diverged and unresolved cells
-# are indistinguishable and are all conservatively treated as unknown, never as a physical regime).
+# Without status codes, period 0 can mean aperiodic, diverged or unresolved, so these cells are unknown.
 function _regime_map_classification(map_result::BifurcationMapResult;
                                     cells::Union{Nothing, MapCellGrid}=nothing,
                                     status_codes::Union{Nothing, AbstractMatrix{<:Integer}}=nothing,
@@ -232,13 +187,10 @@ function _regime_map_classification(map_result::BifurcationMapResult;
             status_evidence = status !== nothing)
 end
 
-# --- generalized (true-coordinate) distance transform ---
+# --- distance transform ---
 
-# 1D generalized squared-Euclidean distance transform (Felzenszwalb & Huttenlocher) evaluated at the
-# *true* sample positions `coords` (strictly increasing, possibly nonuniform). Computes
-#   D[q] = min_p ( (coords[q] - coords[p])^2 + f[p] )
-# by tracking the lower envelope of the parabolas rooted at each finite-cost site. O(n) per line;
-# `v` (parabola indices) and `z` (envelope breakpoints, length n+1) are reused work buffers.
+# D[q] = min_p ((coords[q] - coords[p])^2 + f[p]) from the lower envelope of parabolas, for uneven grids as well.
+# Felzenszwalb, Huttenlocher, Theory of Computing 8 (2012), https://doi.org/10.4086/toc.2012.v008a019
 function _regime_dt_1d!(D::Vector{Float64}, f::Vector{Float64}, coords::Vector{Float64},
                         v::Vector{Int}, z::Vector{Float64})
     n = length(f)
@@ -293,8 +245,6 @@ function _regime_dt_1d!(D::Vector{Float64}, f::Vector{Float64}, coords::Vector{F
     return D
 end
 
-# Transform every line of `M` along dimension `dim` (1 = down columns over `coords = a_grid`,
-# 2 = across rows over `coords = b_grid`), returning the squared-distance matrix.
 function _regime_dt_axis(M::Matrix{Float64}, coords::Vector{Float64}, dim::Int)
     na, nb = size(M)
     out = Matrix{Float64}(undef, na, nb)
@@ -327,9 +277,6 @@ function _regime_dt_axis(M::Matrix{Float64}, coords::Vector{Float64}, dim::Int)
     return out
 end
 
-# A resolved cell is a boundary cell when a 4-connected neighbour is either a *different* known
-# regime or an *unknown* cell. Domain edges are handled separately by the edge policy (an off-grid
-# neighbour never makes a boundary cell).
 function _regime_boundary_masks(labels::Matrix{Int}, resolved::Matrix{Bool})
     na, nb = size(labels)
     bmask = falses(na, nb)
@@ -392,22 +339,22 @@ const _REGIME_BOUNDARY_CONVENTION = "Margin is the Euclidean distance from a cel
     "raw axis coordinates and requires commensurate units/scales or prior normalization. Per-axis distances are the " *
     "along-grid-line (single-parameter) drift margins (Inf when the line has no boundary cell)."
 
-# --- layer A: deterministic regime-boundary margins ---
+# --- distance to regime boundaries ---
 
 """
-    regime_boundary_distances(a_grid, b_grid, labels, resolved;
-                              config=RegimeBoundaryConfig(), system_name="",
+    regime_boundary_distances(map_result::BifurcationMapResult; cells=nothing, status_codes=nothing,
+                              config=RegimeBoundaryConfig()) -> RegimeBoundaryResult
+    regime_boundary_distances(a_grid, b_grid, labels, resolved; config=RegimeBoundaryConfig(), system_name="",
                               param_names=(:a, :b), status_evidence=false) -> RegimeBoundaryResult
 
-Lower-level (analytic) entry point: compute the deterministic regime-boundary margin field directly
-from physical parameter axes `a_grid` / `b_grid`, an integer `labels` matrix, and a `resolved`
-known-regime mask (`(length(a_grid), length(b_grid))` shaped, `[i, j] ↔ (a_grid[i], b_grid[j])`).
+Compute how far each cell of a two-parameter map lies from the nearest change of regime.
 
-Cells with `resolved[i, j] == false` are treated as unknown: they receive no margin (marked invalid)
-and form a boundary for their known neighbours. Grids must be strictly increasing (nonuniform is
-supported); the distance transform uses the true coordinates, not indices. The 2D Euclidean margin
-combines those raw coordinates, so normalize the axes first unless they have commensurate units and
-scales; the per-axis margins remain expressed independently in each parameter's units.
+A boundary cell has a direct neighbour with another regime or with an unknown one. Distances are measured between
+cell centres in the units of the parameters, so they are off by at most one cell diagonal.
+
+`cells`, a `MapCellGrid`, or `status_codes` separates aperiodic and diverged cells from unresolved ones. Without
+either, every cell of period 0 is unknown. The second method takes the regime labels directly, with
+`resolved = false` for unknown cells. Its grids must increase but can be uneven.
 """
 function regime_boundary_distances(a_grid::AbstractVector{<:Real},
                                    b_grid::AbstractVector{<:Real},
@@ -431,9 +378,9 @@ function regime_boundary_distances(a_grid::AbstractVector{<:Real},
         f0[idx] = bmask[idx] ? 0.0 : Inf
     end
 
-    col2 = _regime_dt_axis(f0, a, 1)      # squared distance to nearest boundary within each a-line
-    full2 = _regime_dt_axis(col2, b, 2)   # full 2D squared distance
-    row2 = _regime_dt_axis(f0, b, 2)      # squared distance to nearest boundary within each b-line
+    col2 = _regime_dt_axis(f0, a, 1)
+    full2 = _regime_dt_axis(col2, b, 2)
+    row2 = _regime_dt_axis(f0, b, 2)
 
     raw = sqrt.(full2)
     distance_a = sqrt.(col2)
@@ -471,26 +418,6 @@ function regime_boundary_distances(a_grid::AbstractVector{<:Real},
     )
 end
 
-"""
-    regime_boundary_distances(map_result::BifurcationMapResult; cells=nothing, status_codes=nothing,
-                              config=RegimeBoundaryConfig()) -> RegimeBoundaryResult
-
-Compute the deterministic regime-boundary margin field over a classified 2D operating map.
-
-The `BifurcationMapResult` supplies the physical parameter axes and the per-cell periodicity. Regime
-classification:
-
-- **With status evidence** (`cells::MapCellGrid` or a `status_codes` matrix, exactly one, validated
-  for shape/provenance): `:periodic` cells are the periodic regimes; `:aperiodic_or_high_period` and
-  `:diverged` cells are distinct physical regimes when `config.aperiodic_is_regime` /
-  `config.diverged_is_regime` (default `true`); every other status
-  (`:insufficient_crossings`/`:integration_failed`/`:invalid_state`/`:unknown`) is *unknown*.
-- **Without status evidence** (periodicity-only, reduced semantics): period `> 0` is a known regime;
-  period `0` is unknown — aperiodic, diverged and unresolved cells cannot be distinguished and are
-  never silently promoted to a physical regime.
-
-See the lower-level method for the margin definition and the `edge_policy` behaviour.
-"""
 function regime_boundary_distances(map_result::BifurcationMapResult;
                                    cells::Union{Nothing, MapCellGrid}=nothing,
                                    status_codes::Union{Nothing, AbstractMatrix{<:Integer}}=nothing,
@@ -505,9 +432,11 @@ end
 """
     regime_boundary_summary(result::RegimeBoundaryResult) -> NamedTuple
 
-Aggregate counts and margin statistics over the valid (known-regime) cells: `n_cells`, `n_valid`,
-`n_unknown`, `n_boundary`, `n_edge_censored`, and the `min`/`median` finite margin (`NaN` when no
-valid cell has a finite margin).
+Count the cells of a boundary map and give the smallest and the median distance.
+
+# Returns
+- `n_cells`, `n_valid`, `n_unknown`, `n_boundary`, `n_edge_censored`: cell counts.
+- `min_margin`, `median_margin`: over the finite distances; `NaN` if there are none. Boundary cells count as 0.
 """
 function regime_boundary_summary(result::RegimeBoundaryResult)
     finite_margins = Float64[result.distance[idx] for idx in eachindex(result.distance)
@@ -523,7 +452,7 @@ function regime_boundary_summary(result::RegimeBoundaryResult)
     )
 end
 
-# --- layer B: probabilistic component-tolerance propagation ---
+# --- regime probabilities under tolerances ---
 
 _tolerance_scale(t::UniformTolerance) = t.half_width
 _tolerance_scale(t::GaussianTolerance) = t.std
@@ -531,7 +460,7 @@ _tolerance_is_zero(t::AbstractTolerance) = _tolerance_scale(t) == 0.0
 _tolerance_draw(rng, t::UniformTolerance) = (2.0 * rand(rng) - 1.0) * t.half_width
 _tolerance_draw(rng, t::GaussianTolerance) = t.std * randn(rng)
 
-# Stable UInt64 finalizer (splitmix64) — mixes an integer stream deterministically.
+# splitmix64
 function _splitmix64(x::UInt64)
     z = x + 0x9e3779b97f4a7c15
     z = (z ⊻ (z >> 30)) * 0xbf58476d1ce4e5b9
@@ -539,8 +468,7 @@ function _splitmix64(x::UInt64)
     return z ⊻ (z >> 31)
 end
 
-# Deterministic per-cell seed from the global seed and the cell indices, independent of thread count
-# or scheduling. UInt64 arithmetic wraps (mod 2^64), which is intentional and reproducible.
+# One random stream per cell makes the result independent of the number of threads. The integer overflow is intended.
 function _tolerance_cell_seed(global_seed::UInt64, i::Integer, j::Integer)
     z = _splitmix64(global_seed ⊻ (0x9e3779b97f4a7c15 * UInt64(i)))
     z = _splitmix64(z ⊻ (0xd1b54a32d192ed03 * UInt64(j)))
@@ -556,7 +484,7 @@ end
     return (x - coords[lo]) <= (coords[hi] - x) ? lo : hi
 end
 
-# 95% Wilson score interval for a binomial proportion (clamped to [0, 1]).
+# 95 % Wilson score interval of a binomial proportion.
 function _wilson_interval(p::Float64, n::Int)
     n <= 0 && return (p, p)
     z = 1.959963984540054
@@ -573,9 +501,7 @@ const _TOLERANCE_CONVENTION = "Probabilities are Monte-Carlo estimates of compon
     "This is not model reruns and not a closed-form tolerance proof. Unknown and out-of-domain mass " *
     "are retained (never renormalized). Entropy is in bits."
 
-# Fill every per-cell output for nominal cell (i, j). Categories are laid out as
-# [regime_labels..., unknown, out_of_domain]; the RNG stream draws the a-offset before the b-offset
-# and skips the zero (Dirac) axis, so a per-cell seed reproduces bitwise regardless of threading.
+# Layout of `counts`: [regime_labels..., unknown, out_of_domain].
 function _tolerance_fill_cell!(result_arrays, i::Int, j::Int, a_grid::Vector{Float64},
                                b_grid::Vector{Float64}, labels::Matrix{Int}, resolved::Matrix{Bool},
                                regime_labels::Vector{Int}, label_index::Dict{Int, Int},
@@ -674,13 +600,18 @@ function _tolerance_fill_cell!(result_arrays, i::Int, j::Int, a_grid::Vector{Flo
 end
 
 """
-    tolerance_regime_map(a_grid, b_grid, labels, resolved, config::ToleranceConfig;
-                         system_name="", param_names=(:a, :b), status_evidence=false)
-        -> ToleranceMapResult
+    tolerance_regime_map(map_result::BifurcationMapResult, config::ToleranceConfig; cells=nothing,
+                         status_codes=nothing) -> ToleranceMapResult
+    tolerance_regime_map(a_grid, b_grid, labels, resolved, config::ToleranceConfig; system_name="",
+                         param_names=(:a, :b), status_evidence=false) -> ToleranceMapResult
 
-Lower-level (analytic) entry point: propagate the component tolerances in `config` through the
-classified grid `(labels, resolved)` on physical axes `a_grid` / `b_grid`. See the
-`BifurcationMapResult` method and `ToleranceConfig` for the classification and sampling semantics.
+Estimate the probability of each regime at every cell of a two-parameter map when both parameters deviate
+independently from their nominal values.
+
+Random deviations are drawn around each cell, and each sample takes the regime of the nearest cell. The system is
+not simulated again, so structure finer than the grid is missed; `component_monte_carlo` simulates each circuit.
+Samples in unknown cells or outside the map are counted separately. The regimes, and the arguments of both
+methods, are those of `regime_boundary_distances`.
 """
 function tolerance_regime_map(a_grid::AbstractVector{<:Real},
                               b_grid::AbstractVector{<:Real},
@@ -729,12 +660,8 @@ function tolerance_regime_map(a_grid::AbstractVector{<:Real},
     n_counts = length(regime_labels) + 2
 
     if config.threaded
-        # One workspace per chunk of cells. Indexing a shared workspace by
-        # `threadid()` is unsafe under dynamic scheduling, where a task can
-        # resume on another thread; chunk ownership is fixed for the whole loop.
-        # The workspace is `local` and named apart from the serial branch's:
-        # sharing one name would make Julia box it into a single captured
-        # variable, and every task would then write the same vector.
+        # One workspace per chunk, never per `threadid()`: a task can continue on another thread. The name must differ
+        # from that in the serial branch, otherwise Julia captures one shared variable and all tasks write to it.
         chunks = _balanced_index_chunks(na * nb, Threads.nthreads())
         Threads.@threads for chunk_idx in eachindex(chunks)
             local chunk_counts = zeros(Int, n_counts)
@@ -784,23 +711,6 @@ function tolerance_regime_map(a_grid::AbstractVector{<:Real},
     )
 end
 
-"""
-    tolerance_regime_map(map_result::BifurcationMapResult, config::ToleranceConfig;
-                         cells=nothing, status_codes=nothing) -> ToleranceMapResult
-
-Propagate stated component tolerances through a classified 2D operating map.
-
-At each nominal grid cell the two parameters are independently perturbed by `config.tolerance_a` /
-`config.tolerance_b` (`n_samples` Monte-Carlo draws) and each perturbed operating point is classified
-by nearest physical-grid-cell lookup over the map's regime grid — integer regime labels are never
-interpolated. The result tracks, per cell, the probability of each regime, the nominal-regime
-probability with its binomial standard error and Wilson 95% interval, the dominant regime, the
-categorical entropy, and the unknown / out-of-domain mass (retained, never renormalized).
-
-Classification (and the optional `cells` / `status_codes` status evidence) is exactly as in
-`regime_boundary_distances`. When both tolerances are zero the analysis returns the deterministic
-exact classification with no sampling error (`n_effective = 0`).
-"""
 function tolerance_regime_map(map_result::BifurcationMapResult,
                               config::ToleranceConfig;
                               cells::Union{Nothing, MapCellGrid}=nothing,
@@ -815,9 +725,12 @@ end
 """
     tolerance_regime_summary(result::ToleranceMapResult) -> NamedTuple
 
-Aggregate statistics over the nominal cells: `n_cells`, `n_regimes`, `n_effective`, and the
-mean `nominal_probability`, mean `entropy`, mean `out_of_domain_probability`, and mean
-`unknown_probability` across the grid.
+Average the probabilities of a tolerance map over all cells.
+
+# Returns
+- `n_cells`, `n_regimes`, `n_effective`: cells, known regimes and samples per cell.
+- `mean_nominal_probability`, `mean_entropy`, `mean_out_of_domain_probability`, `mean_unknown_probability`: means of
+  the fields of `ToleranceMapResult`.
 """
 function tolerance_regime_summary(result::ToleranceMapResult)
     n = length(result.nominal_probability)

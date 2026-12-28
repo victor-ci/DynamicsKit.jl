@@ -1,31 +1,7 @@
-# GPU-accelerated continuous-time Poincaré-map sweeps (`bifurcation_map` / `basins_of_attraction`
-# for `sys::ContinuousODE`), built on DiffEqGPU's `EnsembleGPUKernel`. This is the *same* numerical
-# method the CPU path uses — adaptive integration (GPU `Tsit5`) with a directional Poincaré
-# `ContinuousCallback` (RightRootFind), warmup/min-crossing handling, termination after the required
-# crossings, and Float64 closure-based period detection — distributed across an ensemble of
-# independent per-cell trajectories instead of Julia threads. It is *not* a fixed-step or Float32
-# reimplementation.
-#
-# How the branchy CPU detector becomes a uniform GPU kernel: `EnsembleGPUKernel` needs an out-of-place
-# StaticArray RHS and a fixed-size StaticArray state, and the period detector's variable-length,
-# closure-terminated control flow cannot be a growing host `Vector`. So each trajectory carries a
-# fixed-capacity *augmented state* whose extra slots are the running detector registers (crossing
-# count, base point, min-closure error/period/threshold, detected period, status, last-crossing point).
-# The augmented RHS evolves the physical state via the system's `f_svector` and holds every extra slot
-# constant (zero derivative); the directional callback runs the exact CPU `on_crossing!` closure logic
-# on those slots and calls `terminate!` per trajectory. The physical result read back from the terminal
-# augmented state is fed through the *same* `_record_map_detection!` / crossing-summary machinery as the
-# CPU sweep, so the two cannot classify differently beyond integration tolerance.
-#
-# Tolerance note: DiffEqGPU localizes the section crossing with a fixed root-find tolerance
-# (`100*eps(Float32)`, from `Base.convert(GPUContinuousCallback, ::ContinuousCallback)`). Callers whose
-# closure `precision` is tighter than this floor are rejected up front (`_continuous_gpu_precision_ok`)
-# rather than silently given a weaker localization — see `compute_backend.jl`.
+# GPU sweeps of flows with DiffEqGPU's `EnsembleGPUKernel`, one adaptive Tsit5 trajectory per cell. The state has a
+# fixed size, so each trajectory carries the detector registers as extra components with zero derivative.
 
-# One scalar sentinel standing in for `Inf` inside the augmented state: keeping genuine `Inf` out of the
-# integrated vector avoids any `Inf`-arithmetic surprises in the adaptive controller (the augmented
-# slots carry zero derivative, but a finite sentinel is portable across every KernelAbstractions
-# backend). Decoded back to `Inf` on read-back.
+# Replaces `Inf` in the augmented state, to keep `Inf` arithmetic out of the adaptive step control.
 const _CONTINUOUS_GPU_SENTINEL = 1.0e300
 
 # Augmented-state layout for physical dim `D` and projection dim `P`:
@@ -49,22 +25,14 @@ const _CONTINUOUS_GPU_SENTINEL = 1.0e300
             MP = D + 6, MT = D + 7, BN = D + 8, FT = D + 9, BASE = D + 9, LP = D + 9 + P)
 end
 
-# Augmented out-of-place RHS: physical derivatives from the system's `f_svector`, zero elsewhere.
 @inline function _continuous_gpu_rhs(f, u::SVector{N, T}, p, t, ::Val{D}) where {N, T, D}
     uphys = SVector{D, T}(ntuple(i -> u[i], Val(D)))
     dphys = f(uphys, p, t)
     return SVector{N, T}(ntuple(i -> i <= D ? dphys[min(i, D)] : zero(T), Val(N)))
 end
 
-# Per-accepted-step state check, run as a `DiscreteCallback` alongside the section `ContinuousCallback`
-# in a `CallbackSet` — mirrors the CPU `_map_state_termination_callback` exactly (and independently of
-# `on_crossing!`/`_make_continuous_gpu_affect`, exactly as the CPU's `state_cb` is independent of
-# `section_cb`): checked on *every* accepted integrator step, not only at Poincaré crossings, so a state
-# excursion that exceeds `divergence_cutoff` (or goes non-finite) between two crossings — and might later
-# have returned to a bounded regime — is still caught and terminates the trajectory immediately, exactly
-# like the CPU path. Sets the same ST/FT/last-crossing-coordinate slots `_decode_continuous_gpu_result`
-# already reads, using the *current* (divergent) physical state as `final_point`, matching the CPU
-# callback's `final_point[] = collect(Float64, integrator.u)`.
+# Checked after every accepted step, as on the CPU, because the state can pass the cutoff and return between two
+# crossings. The codes are those of slot D+4.
 @inline function _continuous_gpu_state_status_code(u::SVector{N, T}, ::Val{D}, divergence_cutoff::Float64) where {N, T, D}
     invalid = false
     diverged = false
@@ -73,7 +41,7 @@ end
         isfinite(uk) || (invalid = true)
         (isfinite(divergence_cutoff) && abs(uk) > divergence_cutoff) && (diverged = true)
     end
-    invalid && return 6.0   # matches the ST status-code convention in the layout comment above
+    invalid && return 6.0
     diverged && return 3.0
     return 0.0
 end
@@ -96,10 +64,7 @@ function _continuous_gpu_state_termination_callback(::Val{D}, ::Val{P}, divergen
     return DiscreteCallback(condition, affect!; save_positions=(false, false))
 end
 
-# The per-crossing detector closure, run inside the ContinuousCallback affect!. Reproduces the CPU
-# `on_crossing!` in `_detect_continuous_poincare_period` exactly, operating on the augmented slots.
-# Divergence/invalid-state is handled entirely by `_continuous_gpu_state_termination_callback` above
-# (not here), exactly as CPU's `on_crossing!` has no `_map_state_status` check of its own.
+# Same steps as `on_crossing!` in `_detect_continuous_poincare_period`; change both together.
 function _make_continuous_gpu_affect(::Val{D}, ::Val{P}, proj::SVector{P, Int},
                                      transient::Int, max_period::Int, precision::Float64,
                                      min_crossing_time::Float64) where {D, P}
@@ -115,7 +80,6 @@ function _make_continuous_gpu_affect(::Val{D}, ::Val{P}, proj::SVector{P, Int},
         cc = u[CC] + 1.0
         u = setindex(u, cc, CC)
         u = setindex(u, t, FT)
-        # Record the current (on-section) physical state as the running final_point.
         @inbounds for k in 1:D
             u = setindex(u, u[k], LP + k)
         end
@@ -172,8 +136,7 @@ function _make_continuous_gpu_affect(::Val{D}, ::Val{P}, proj::SVector{P, Int},
     end
 end
 
-# Build the direction-aware Poincaré ContinuousCallback (converted to a GPUContinuousCallback by
-# DiffEqGPU at solve time). Mirrors `_make_poincare_callback`'s directional affect!/affect_neg! wiring.
+# Same directions as in `_make_poincare_callback`.
 function _continuous_gpu_callback(section::PoincareSection, detect!)
     noop = (integrator) -> nothing
     positive_affect! = section.direction == -1 ? noop : detect!
@@ -187,8 +150,7 @@ function _continuous_gpu_callback(section::PoincareSection, detect!)
     )
 end
 
-# Decode one terminal augmented state into the result NamedTuple the CPU detector produces, so the
-# shared recorders (`_record_map_detection!`, `_record_map_crossing_summary!`) consume it unchanged.
+# Same fields as the result of `_detect_continuous_poincare_period`, so both sweeps share the recorders.
 function _decode_continuous_gpu_result(uend::AbstractVector, ::Val{D}, ::Val{P},
                                        transient::Int, max_period::Int, local_tmax::Float64,
                                        solver_success::Bool) where {D, P}
@@ -212,9 +174,7 @@ function _decode_continuous_gpu_result(uend::AbstractVector, ::Val{D}, ::Val{P},
                          status == :diverged ? :diverged :
                          status == :invalid_state ? :invalid_state : :insufficient_crossings
 
-    # FT is written on every crossing (cc > 0) *and* now on a divergence/invalid-state termination at
-    # any point (`_continuous_gpu_state_termination_callback`, which can fire before any crossing) — so
-    # only fall back to the integration horizon / NaN when neither ever happened.
+    # The state check can end a trajectory before its first crossing; it also writes the final time (slot FT).
     recorded_final_time = cc > 0 || status == :diverged || status == :invalid_state
     final_time = recorded_final_time ? ft_raw : (solver_success ? local_tmax : NaN)
     final_point = Float64[Float64(uend[idx.LP + k]) for k in 1:D]
@@ -231,12 +191,7 @@ function _decode_continuous_gpu_result(uend::AbstractVector, ::Val{D}, ::Val{P},
     )
 end
 
-"""
-Per-trajectory `EnsembleProblem` `prob_func` that assigns cell `k`'s augmented initial state and
-parameters. Defined as a callable struct with methods for both the SciMLBase ≥ 3 two-argument form
-`(prob, ctx)` (selecting `ctx.sim_id`) and the legacy three-argument `(prob, i, repeat)` form, so the
-continuous GPU path works across the SciMLBase/DiffEqGPU versions the library's compat bounds allow.
-"""
+# SciMLBase 3 calls `prob_func(prob, ctx)`, earlier versions call `prob_func(prob, i, repeat)`.
 struct _ContinuousEnsembleProbFunc{A, P}
     aug0::A
     p_sv::P
@@ -244,14 +199,7 @@ end
 (f::_ContinuousEnsembleProbFunc)(prob, ctx) = remake(prob; u0 = f.aug0[ctx.sim_id], p = f.p_sv[ctx.sim_id])
 (f::_ContinuousEnsembleProbFunc)(prob, i::Integer, repeat) = remake(prob; u0 = f.aug0[i], p = f.p_sv[i])
 
-"""
-Run a GPU ensemble of independent continuous-time Poincaré-map period detections — one per
-`(u0_list[k], p_list[k])` trajectory — on `ka_backend` via DiffEqGPU's `EnsembleGPUKernel`, and return
-a `Vector` of per-trajectory result NamedTuples in the CPU detector's exact shape.
-
-`u0_list` must be *already warmed* physical initial states (host-side `_warmup_from_section`, as on
-the CPU path). Requires `has_continuous_gpu_rhs(sys)`.
-"""
+# `u0_list` must come from `_continuous_gpu_warmup_states`, so that both sweeps start from the same states.
 function _continuous_poincare_gpu_sweep(sys::ContinuousODE,
                                         u0_list::Vector{<:AbstractVector},
                                         p_list::Vector{<:AbstractVector},
@@ -271,17 +219,14 @@ function _continuous_poincare_gpu_sweep(sys::ContinuousODE,
     n > 0 || throw(ArgumentError(
         "_continuous_poincare_gpu_sweep requires at least one trajectory: u0_list/p_list must not be empty."))
     length(p_list) == n || throw(ArgumentError("u0_list and p_list must have equal length."))
-    # DiffEqGPU's EnsembleGPUKernel requires at least two trajectories on some backends; when the caller
-    # requests one trajectory we duplicate the solve inputs and decode only the first result.
+    # EnsembleGPUKernel needs at least two trajectories on some backends, so a single one is solved twice.
     solve_n = n == 1 ? 2 : n
     D = sys.dim
     P = length(sys.section.projection)
     N = _continuous_gpu_state_dim(D, P)
     PP = length(first(p_list))
-    # Every trajectory shares one `SVector{PP}`/`SVector{D}` type, so a short vector anywhere in
-    # `p_list`/`u0_list` would otherwise surface as an opaque `BoundsError` deep inside the `ntuple`
-    # closures below (or silently read garbage on a real GPU device, which has no bounds checking).
-    # Fail fast here with a message naming the offending index and the expected length instead.
+    # A short vector would fail inside `ntuple` without a useful message. A device has no bounds checks and would read
+    # past its end.
     for (k, pv) in enumerate(p_list)
         length(pv) == PP || throw(ArgumentError(
             "p_list[$k] has length $(length(pv)); expected $PP (the length of p_list[1])."))
@@ -297,8 +242,6 @@ function _continuous_poincare_gpu_sweep(sys::ContinuousODE,
     local_tmax = sys.tspan_hint * max(total_crossings, 1) * 2
     min_crossing_time, initial_dt = _start_times(sys, min_crossing_time)
 
-    # Build the augmented initial states (physical warmed state + detector registers seeded so that
-    # min_error/min_threshold start at the sentinel and last-crossing coords start at the warmed state).
     aug0 = Vector{SVector{N, Float64}}(undef, solve_n)
     for k in 1:solve_n
         src = min(k, n)
@@ -327,9 +270,7 @@ function _continuous_poincare_gpu_sweep(sys::ContinuousODE,
                                           min_crossing_time)
     section_cb = _continuous_gpu_callback(sys.section, detect!)
     state_cb = _continuous_gpu_state_termination_callback(Val(D), Val(P), divergence_cutoff)
-    # Order mirrors the CPU `CallbackSet(section_cb, state_cb)` exactly (section/continuous callback
-    # first, per-step state callback second) so a crossing and a divergence landing on the same step
-    # resolve identically on both paths.
+    # Same order as on the CPU, so that a crossing and a divergence in one step give the same result.
     cb = CallbackSet(section_cb, state_cb)
 
     prob = ODEProblem{false}(rhs, aug0[1], (0.0, local_tmax), p_sv[1])
@@ -368,8 +309,6 @@ function _continuous_poincare_gpu_sweep(sys::ContinuousODE,
     return results
 end
 
-# Host-side warmup of each trajectory's initial state (shared verbatim with the CPU path so the GPU
-# ensemble starts from identical on/off-section states). Threaded because each warmup is independent.
 function _continuous_gpu_warmup_states(sys::ContinuousODE, u0_list::Vector{<:AbstractVector},
                                        p_list::Vector{<:AbstractVector};
                                        solver, reltol::Float64, abstol::Float64,
@@ -383,9 +322,6 @@ function _continuous_gpu_warmup_states(sys::ContinuousODE, u0_list::Vector{<:Abs
     return warmed
 end
 
-# Record continuous-GPU solver/tolerance provenance onto a sweep's diagnostics dict, so a
-# GPU-computed result honestly reports the (adaptive) GPU integrator and the fixed section-crossing
-# localization tolerance it ran with.
 function _record_continuous_gpu_provenance!(diagnostics::AbstractDict, config)
     diagnostics["gpuSolver"] = "GPUTsit5"
     diagnostics["gpuAdaptive"] = true
@@ -394,7 +330,7 @@ function _record_continuous_gpu_provenance!(diagnostics::AbstractDict, config)
     return diagnostics
 end
 
-# Variational Lyapunov GPU sweep
+# --- variational Lyapunov exponent ---
 #
 # Augmented-state layout for physical dim D:
 #   1 .. D       physical state u
@@ -411,17 +347,14 @@ end
     return (CC = 2D + 1, OC = 2D + 2, AT = 2D + 3, LS = 2D + 4, ST = 2D + 5, FT = 2D + 6)
 end
 
-# Explicit vector-output JVP for `f_oop`: seed each state coordinate with the tangent component and
-# read the first partial of every returned coordinate. This avoids relying on scalar-derivative
-# dispatch for a vector-valued closure.
+# J(u) v from one evaluation on dual numbers. It is written out so that it does not rely on how
+# `ForwardDiff.derivative` dispatches on a vector-valued closure.
 @inline function _continuous_gpu_jvp(f_oop, uphys::SVector{D, T}, vtang::SVector{D, T}, p, t) where {D, T}
     udual = SVector{D}(ntuple(i -> ForwardDiff.Dual{Nothing}(uphys[i], vtang[i]), Val(D)))
     fdual = f_oop(udual, p, t)
     return SVector{D, T}(ntuple(i -> ForwardDiff.partials(fdual[i], 1), Val(D)))
 end
 
-# Out-of-place augmented RHS: physical derivatives from `f_oop`, tangent derivatives from J(u)*v
-# via the explicit vector-output JVP above, zero for the register slots.
 @inline function _variational_lyapunov_gpu_rhs(f_oop, u::SVector{N, T}, p, t, ::Val{D}) where {N, T, D}
     uphys = SVector{D, T}(ntuple(i -> u[i], Val(D)))
     vtang = SVector{D, T}(ntuple(i -> u[D + i], Val(D)))
@@ -433,8 +366,8 @@ end
     end)
 end
 
-# Avoid an `ntuple` closure in the device callback. CUDA can compile the generated, statically indexed
-# constructor for any state dimension without falling back to dynamic `getindex`/`SVector` dispatch.
+# An `ntuple` closure in the device callback makes CUDA fall back to dynamic dispatch; this constructor compiles for
+# every state dimension.
 @generated function _variational_gpu_state_slice(u::SVector{N, T}, ::Val{D},
                                                   ::Val{OFFSET}) where {N, T, D, OFFSET}
     D > 0 || return :(throw(ArgumentError("state dimension must be positive")))
@@ -444,7 +377,7 @@ end
     return :(SVector{$D, $T}($(elements...)))
 end
 
-# Per-crossing callback: return-time correction, renormalization, accumulation.
+# Same steps and thresholds as `on_crossing!` in `_estimate_variational_continuous_lyapunov`; change both together.
 function _make_variational_lyapunov_gpu_affect(::Val{D}, n_sv::SVector{D, Float64}, f_oop,
                                                transient::Int, total_crossings::Int,
                                                min_crossing_time::Float64) where D
@@ -499,7 +432,6 @@ function _make_variational_lyapunov_gpu_affect(::Val{D}, n_sv::SVector{D, Float6
             u = setindex(u, t, FT)
         end
 
-        # Transient returns are renormalized but excluded from the accumulated exponent.
         v_norm = v_corr * (1.0 / stretch)
         for k in 1:D
             u = setindex(u, v_norm[k], D + k)
@@ -516,8 +448,7 @@ function _make_variational_lyapunov_gpu_affect(::Val{D}, n_sv::SVector{D, Float6
     end
 end
 
-# State-divergence DiscreteCallback for variational layout (mirrors the period-detection equivalent,
-# reads only the physical slots 1..D which occupy the same positions in both augmented layouts).
+# The physical state fills slots 1 to D in both layouts, so both use the same state check.
 function _variational_lyapunov_gpu_termination_callback(::Val{D}, divergence_cutoff::Float64) where D
     idx = _variational_lyapunov_gpu_indices(Val(D))
     ST = idx.ST; FT = idx.FT
@@ -566,17 +497,6 @@ function _decode_variational_lyapunov_gpu_result(uend::AbstractVector, ::Val{D},
     return (exponent = exponent, estimation_status = status, sample_count = samples)
 end
 
-"""
-Run a GPU ensemble of variational Lyapunov exponent estimates for continuous flows — one per
-`(u0_list[k], p_list[k])` trajectory — on `ka_backend` via DiffEqGPU's `EnsembleGPUKernel`.
-
-Each GPU trajectory carries an augmented `SVector{2D+6}` state (physical state + tangent vector +
-accumulation registers). The crossing callback applies the return-time correction and renormalization
-in-kernel, accumulating the log-stretch into the running registers. All mathematical constants and
-thresholds are identical to the CPU variational path in `_estimate_variational_continuous_lyapunov`.
-
-Requires `has_continuous_gpu_rhs(sys)` and a non-empty `sys.section.constant_normal`.
-"""
 function _variational_lyapunov_gpu_sweep(sys::ContinuousODE,
                                          u0_list::Vector{<:AbstractVector},
                                          p_list::Vector{<:AbstractVector},

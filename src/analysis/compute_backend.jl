@@ -1,110 +1,94 @@
-# Optional compute-backend selection for the embarrassingly-parallel 2D sweeps (`bifurcation_map`,
-# `lyapunov_field`, `basins_of_attraction`). CPU stays the zero-overhead default; GPU acceleration is
-# opt-in via a typed backend selector rather than a config boolean, so the accepted values are
-# self-documenting and the surface can grow (new vendors) without a breaking config change.
-#
-# Vendor GPU support ships as package extensions (weak dependencies): loading `DynamicsKit` alone
-# loads the vendor-neutral KernelAbstractions/DiffEqGPU infrastructure but no device runtime or
-# vendor binaries, and a CPU-only install is fully functional. A vendor extension registers
-# itself by adding methods to `_dynamicskit_gpu_available` / `_dynamicskit_gpu_backend` for its
-# `Val{vendor}`; see `ext/DynamicsKitMetalExt.jl` for the (deliberately non-accelerating — see below)
-# reference implementation.
-#
-# GPU kernels are written against `KernelAbstractions.jl`, which is a plain, lightweight, CPU-capable
-# dependency (no GPU stack of its own) — this is what keeps the CPU-only install lightweight while the
-# kernel bodies stay portable to any KernelAbstractions-backed vendor package.
-#
-# Apple/Metal note: Metal GPUs (and Metal.jl) have no double-precision (Float64) hardware support at
-# all — MSL has no `double` type. This library's period/Lyapunov closure tolerances are specified and
-# validated in Float64; silently downgrading the sweep to Float32 would change classification results
-# near regime boundaries, which is exactly the "scientifically weak" GPU toggle this feature must not
-# ship. `DynamicsKitMetalExt` therefore loads (so `using Metal` doesn't error) but always reports
-# unavailable with that explicit reason — an explicit `gpu_backend(:metal)` request gets a clear,
-# specific error rather than a silently wrong answer. CUDA and AMDGPU (both FP64-capable) are
-# recognized vendor names ready for an extension once such hardware is available to validate against.
+# CPU or GPU selection for the grid sweeps. A vendor extension in `ext/` adds methods for its `Val{vendor}` to
+# `_dynamicskit_gpu_available`, `_dynamicskit_gpu_unavailable_reason` and `_dynamicskit_gpu_backend`.
 
 """
     ComputeBackend
 
-Abstract supertype for the backend selector accepted by GPU-eligible sweeps (`bifurcation_map`,
-`lyapunov_field`, `basins_of_attraction`). Concrete backends: [`CPUBackend`](@ref) (default),
-[`AutoBackend`](@ref), and [`GPUBackend`](@ref). Construct them with [`cpu_backend`](@ref),
-[`auto_backend`](@ref), and [`gpu_backend`](@ref).
+Supertype of the values of the `backend` keyword: `CPUBackend()` (default), `AutoBackend()` and
+`GPUBackend(vendor)`.
+
+A sweep can run on a GPU if the vendor package is loaded, reports a working device, and:
+
+- `bifurcation_map`: `reuse_neighbor_seeds=false`, no linked parameter indices, no `multistability_initial_points`
+  and no switching events; for a flow also `lyapunov_enabled=false`.
+- `lyapunov_field`: no linked parameter indices for a map; the variational method and a constant section normal for
+  a flow.
+- Every flow: an out-of-place right-hand side `f_svector`, and for period detection a `precision` of at least
+  `100 * eps(Float32)`, the tolerance with which DiffEqGPU locates section crossings.
+
+The `compute_backend` field of a result is `:cpu` or the vendor that ran the sweep.
 """
 abstract type ComputeBackend end
 
 """
-    CPUBackend <: ComputeBackend
+    CPUBackend()
 
-Run on the existing threaded pure-Julia sweep. The default for every GPU-eligible analysis; passing it
-explicitly is equivalent to omitting `backend=` and carries no additional overhead.
+Run on the CPU with Julia threads.
 """
 struct CPUBackend <: ComputeBackend end
 
 """
-    AutoBackend <: ComputeBackend
+    AutoBackend()
 
-Use a GPU backend if one is loaded, available, and the call is GPU-eligible; otherwise run on the CPU.
-Never errors due to device unavailability — use [`GPUBackend`](@ref) to require a specific vendor.
+Run on the first available GPU if the call meets the conditions listed at `ComputeBackend`, otherwise on the CPU.
 """
 struct AutoBackend <: ComputeBackend end
 
 """
-    GPUBackend{Vendor} <: ComputeBackend
+    GPUBackend(vendor::Symbol)
 
-Explicitly request GPU execution on vendor `Vendor` (a `Symbol`, e.g. `:cuda`, `:amdgpu`, `:metal`).
-Construct with [`gpu_backend`](@ref). Unlike [`AutoBackend`](@ref), an explicit `GPUBackend` request
-throws a clear `ArgumentError` if the vendor's extension is not loaded/available, or if the call is not
-GPU-eligible — it never silently falls back to CPU.
+Run on a GPU of `vendor` (`:cuda` or `:amdgpu`). Throws an `ArgumentError` if no such device is available or the
+call does not meet the conditions listed at `ComputeBackend`.
 """
 struct GPUBackend{Vendor} <: ComputeBackend end
 GPUBackend(vendor::Symbol) = GPUBackend{vendor}()
 
-"""    cpu_backend() -> CPUBackend()"""
+"""
+    cpu_backend() -> CPUBackend
+
+Return `CPUBackend()`.
+"""
 cpu_backend() = CPUBackend()
 
-"""    auto_backend() -> AutoBackend()"""
+"""
+    auto_backend() -> AutoBackend
+
+Return `AutoBackend()`.
+"""
 auto_backend() = AutoBackend()
 
 """
-    gpu_backend(vendor::Symbol) -> GPUBackend{vendor}
+    gpu_backend(vendor::Symbol) -> GPUBackend
 
-Explicitly request GPU vendor `vendor` (e.g. `:cuda`, `:amdgpu`, `:metal`). Use
-[`gpu_backend_available`](@ref) to check first, or pass the result straight to a `backend=` keyword and
-let it raise its own explicit error if unavailable.
+Return `GPUBackend(vendor)`. Availability is checked when a sweep starts.
 """
 gpu_backend(vendor::Symbol) = GPUBackend(vendor)
 
-"""    gpu_vendor(backend::GPUBackend{Vendor}) -> Vendor"""
+"""
+    gpu_vendor(backend::GPUBackend) -> Symbol
+
+Return the vendor of a GPU backend.
+"""
 gpu_vendor(::GPUBackend{Vendor}) where Vendor = Vendor
 
-# Extension points. A vendor extension (loaded via its weak dependency) adds methods to these for its
-# own `Val{vendor}`; the defaults here describe "no extension loaded for this vendor" so every
-# unimplemented/unavailable vendor behaves identically and explicitly rather than silently.
 _dynamicskit_gpu_available(::Val) = false
 _dynamicskit_gpu_unavailable_reason(::Val) = "no matching DynamicsKit GPU extension is loaded"
 function _dynamicskit_gpu_backend(::Val{Vendor}) where Vendor
     throw(ArgumentError("No DynamicsKit GPU extension is loaded or available for vendor :$(Vendor)."))
 end
 
-# Optional vendor hook for runtime preparation needed only by continuous DiffEqGPU kernels. Discrete
-# KernelAbstractions sweeps never call it. Vendor extensions may adjust process-local device runtime
-# limits before the first adaptive ensemble launch.
+# Called before a DiffEqGPU ensemble starts. The CUDA extension enlarges the device heap here.
 _prepare_continuous_gpu_backend(ka_backend, trajectories::Int) = nothing
 
-# Vendors DynamicsKit knows how to enumerate via `available_gpu_backends()`. This is not an allowlist —
-# `gpu_backend(:anything)` is always constructible — it is only the set this package actively probes
-# when listing/auto-selecting. `:cuda` and `:amdgpu` are FP64-capable and recognized as extension
-# targets with package extensions. `:metal` ships an extension that always reports unavailable (see
-# file header).
+# Vendors that `available_gpu_backends` and `AutoBackend` try, in this order. `:metal` never reports a device, see its
+# extension.
 const _KNOWN_GPU_VENDORS = (:cuda, :amdgpu, :metal)
 
 """
     gpu_backend_available(vendor::Symbol) -> Bool
     gpu_backend_available(backend::GPUBackend) -> Bool
 
-Whether GPU vendor `vendor` is currently usable: its extension is loaded (the corresponding package,
-e.g. `Metal`, has been `using`-imported) *and* it reports a working, scientifically-suitable device.
+Return whether the package of the GPU vendor is loaded and reports a working device.
 """
 gpu_backend_available(vendor::Symbol) = _dynamicskit_gpu_available(Val(vendor))
 gpu_backend_available(::GPUBackend{Vendor}) where Vendor = gpu_backend_available(Vendor)
@@ -112,8 +96,7 @@ gpu_backend_available(::GPUBackend{Vendor}) where Vendor = gpu_backend_available
 """
     available_gpu_backends() -> Vector{Symbol}
 
-The recognized GPU vendors (see [`_KNOWN_GPU_VENDORS`]) that report as available right now. Empty on a
-CPU-only install, or when no loaded vendor extension reports a usable device.
+Return the GPU vendors for which `gpu_backend_available` is true.
 """
 available_gpu_backends() = Symbol[vendor for vendor in _KNOWN_GPU_VENDORS if gpu_backend_available(vendor)]
 
@@ -127,11 +110,6 @@ end
 # Validate serialized provenance before `Symbol` conversion because interned symbols are never collected.
 const _SERIALIZABLE_COMPUTE_BACKEND_NAMES = Set{String}(String.((:cpu, _KNOWN_GPU_VENDORS..., :_ka_cpu_test)))
 
-"""
-    _compute_backend_symbol(name::AbstractString) -> Symbol
-
-Convert an allowlisted serialized `computeBackend` name to a `Symbol`.
-"""
 function _compute_backend_symbol(name::AbstractString)
     name in _SERIALIZABLE_COMPUTE_BACKEND_NAMES || throw(ArgumentError(
         "Unknown computeBackend value $(repr(name)); expected one of " *
@@ -140,25 +118,13 @@ function _compute_backend_symbol(name::AbstractString)
     return Symbol(name)
 end
 
-# Test-only seam: exercises the exact KernelAbstractions kernel-launch path (upload / kernel / copy-back
-# / cache-hook merge) without requiring real GPU hardware, by resolving to KernelAbstractions' own CPU
-# backend. Deliberately excluded from `_KNOWN_GPU_VENDORS` (and so from `available_gpu_backends()` /
-# `auto_backend()`); a user would have to explicitly write `gpu_backend(:_ka_cpu_test)` to reach it,
-# which the leading underscore marks as a private implementation detail, not a supported vendor.
+# Runs the GPU kernels on the CPU, for tests without a device. It is not in `_KNOWN_GPU_VENDORS`, so `AutoBackend`
+# never selects it.
 _dynamicskit_gpu_available(::Val{:_ka_cpu_test}) = true
 _dynamicskit_gpu_backend(::Val{:_ka_cpu_test}) = KernelAbstractions.CPU()
 
-"""
-Resolve a user-facing `ComputeBackend` to `(ka_backend, vendor)`: `ka_backend` is `nothing` to run the
-existing CPU code path, or a concrete `KernelAbstractions.Backend` to launch the GPU kernel on; `vendor`
-is the `Symbol` actually selected (`:cpu` when `ka_backend === nothing`) — this is the provenance value
-sweeps record on their result.
-
-`eligible` is the call-site GPU-eligibility check (e.g. fixed-seed traversal, no switching events); it
-is evaluated regardless of backend so an explicit `GPUBackend` request on an ineligible call gets a
-clear configuration error rather than silently running on the CPU. `analysis_name` / `requirement_text`
-feed that error message.
-"""
+# Returns the KernelAbstractions backend and its vendor, or `(nothing, :cpu)` for the CPU sweep. `eligible` is the
+# condition of the calling sweep; `requirement_text` describes it in the error message.
 _resolve_gpu_backend(::CPUBackend, eligible::Bool, analysis_name::AbstractString, requirement_text::AbstractString) = (nothing, :cpu)
 
 function _resolve_gpu_backend(::AutoBackend, eligible::Bool, analysis_name::AbstractString, requirement_text::AbstractString)
@@ -182,27 +148,13 @@ function _resolve_gpu_backend(backend::GPUBackend{Vendor}, eligible::Bool, analy
     return (_dynamicskit_gpu_backend(Val(Vendor)), Vendor)
 end
 
-"""
-The fixed section-crossing root-find tolerance DiffEqGPU applies when it converts a
-`ContinuousCallback` to a `GPUContinuousCallback` (`Base.convert` hard-codes `100*eps(Float32)`).
-This is the absolute floor to which the continuous GPU path can localize a Poincaré crossing, so a
-closure `precision` tighter than this cannot be guaranteed to match the CPU path — such calls are
-rejected (explicit `GPUBackend`) or fall back to the CPU (`AutoBackend`) rather than silently running
-with a weaker localization. Recorded on results as provenance.
-"""
+# DiffEqGPU fixes the root-finding tolerance of a section crossing at this value when it converts the callback.
+# With a smaller `precision` the closure test would respond to the error of the crossing, and the period could
+# differ from the CPU result.
 const _CONTINUOUS_GPU_ROOTFIND_ABSTOL = 100 * eps(Float32)
 
-"""Whether a closure `precision` is coarser than (or equal to) the GPU section-localization floor."""
 _continuous_gpu_precision_ok(precision::Real) = precision >= _CONTINUOUS_GPU_ROOTFIND_ABSTOL
 
-"""
-Resolve a `ComputeBackend` for a `ContinuousODE` sweep. Continuous GPU eligibility additionally
-requires: the system carries a GPU out-of-place RHS (`has_continuous_gpu_rhs`), the closure precision
-is no tighter than the section-localization floor (`_continuous_gpu_precision_ok`), and the
-analysis-specific `structural_eligible` (fixed-seed traversal, no switching/multistability/linked
-params, Lyapunov disabled, …). `CPUBackend`/`AutoBackend` never error on ineligibility; an explicit
-`GPUBackend` raises a clear `ArgumentError` naming the unmet requirement.
-"""
 function _resolve_continuous_gpu_backend(backend::ComputeBackend, sys::ContinuousODE,
                                          structural_eligible::Bool, precision::Real,
                                          analysis_name::AbstractString,
@@ -220,24 +172,17 @@ function _resolve_continuous_gpu_backend(backend::ComputeBackend, sys::Continuou
     return _resolve_gpu_backend(backend, eligible, analysis_name, requirement)
 end
 
-"""
-Resolve the GPU backend for the variational continuous Lyapunov field. Eligibility requires
-`has_continuous_gpu_rhs(sys)` (built-in continuous systems provide one; imported systems that supply
-only an in-place RHS do not) and a non-empty `sys.section.constant_normal` (built-in systems populate
-this; a user-defined system without it can still run on the CPU). The precision parameter is unused for
-crossing-localization purposes (variational has no period-closure logic) so we pass a loose value.
-"""
 function _resolve_variational_lyapunov_gpu_backend(backend::ComputeBackend, sys::ContinuousODE,
                                                     analysis_name::AbstractString)
     normal = sys.section.constant_normal
     has_normal = length(normal) == sys.dim && all(isfinite, normal) && any(x -> !iszero(x), normal)
+    # The variational estimate has no closure test, so 1.0 meets the condition on `precision`.
     return _resolve_continuous_gpu_backend(backend, sys, has_normal, 1.0, analysis_name,
         "a constant section normal on the system's PoincareSection " *
         "(built-in continuous systems provide this; user-defined systems without constant_normal " *
         "can still run the variational estimator on the CPU, backend=CPUBackend())")
 end
 
-# Small host<->device transfer helpers shared by the GPU-kernel launch paths.
 function _gpu_allocate_like(ka_backend, arr::AbstractArray{T}) where T
     return KernelAbstractions.allocate(ka_backend, T, size(arr)...)
 end

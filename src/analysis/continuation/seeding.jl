@@ -23,7 +23,6 @@ function _collect_distinct_period_branches(candidate_sets,
     return accepted
 end
 
-"""Collect candidate branches for one period across all skeleton parameters."""
 function _continuation_period_candidates(sys::ContinuousODE, config::ContinuationConfig, period::Int,
                                          skeleton_params::AbstractVector{<:Real},
                                          base_params::Vector{Float64};
@@ -155,7 +154,6 @@ function _continuation_period_candidates(sys::ContinuousODE, config::Continuatio
     return fetch.(tasks)
 end
 
-"""Collect candidate branches serially while reusing successful seeds from nearby skeleton parameters."""
 function _continuation_period_candidates_with_seed_reuse(sys::ContinuousODE,
                                                          config::ContinuationConfig,
                                                          period::Int,
@@ -222,7 +220,6 @@ function _continuation_period_candidates_with_seed_reuse(sys::ContinuousODE,
     return candidate_sets
 end
 
-"""Return cached seeds near the requested skeleton parameter, prioritizing nearby and recently found points."""
 function _cached_neighbor_seed_points(seed_cache::Vector{<:NamedTuple}, skeleton_param::Float64;
                                       max_points::Int)
     isempty(seed_cache) && return nothing
@@ -231,7 +228,6 @@ function _cached_neighbor_seed_points(seed_cache::Vector{<:NamedTuple}, skeleton
     [copy(seed_cache[idx].point) for idx in keep]
 end
 
-"""Append freshly converged skeleton seeds to the neighbor-seed cache while capping its size."""
 function _update_neighbor_seed_cache!(seed_cache::Vector{NamedTuple{(:param, :point, :stamp), Tuple{Float64, Vector{Float64}, Int}}},
                                       skeleton_param::Float64,
                                       seed_points::AbstractVector;
@@ -247,7 +243,6 @@ function _update_neighbor_seed_cache!(seed_cache::Vector{NamedTuple{(:param, :po
     return seed_cache
 end
 
-"""Merge explicit neighbor seeds with trajectory samples, keeping warm starts first."""
 function _merge_continuation_seed_points(extra_seed_points::Union{Nothing, AbstractVector},
                                          sampled_seed_points::Union{Nothing, AbstractVector})
     if isnothing(extra_seed_points)
@@ -262,7 +257,6 @@ function _merge_continuation_seed_points(extra_seed_points::Union{Nothing, Abstr
     )
 end
 
-"""Run skeleton search plus continuation at one parameter value and return both branches and reusable seeds."""
 function _branch_search_for_skeleton_param(sys::ContinuousODE, config::ContinuationConfig, period::Int,
                                            skeleton_param::Float64,
                                            base_params::Vector{Float64};
@@ -454,7 +448,6 @@ function _continue_seed_branch(sys::ContinuousODE, config::ContinuationConfig, p
     end
 end
 
-"""Generate continuation branches from the skeleton seeds at one parameter value."""
 function _branches_for_skeleton_param(sys::ContinuousODE, config::ContinuationConfig, period::Int,
                                       skeleton_param::Float64,
                                       base_params::Vector{Float64};

@@ -36,7 +36,7 @@ end
 """
     part_values(result::ComponentMonteCarloResult, circuit) -> NamedTuple
 
-Part values of one circuit, in the form passed to the `build` function.
+Return the part values of one circuit in the form that the `build` function receives.
 """
 part_values(result::ComponentMonteCarloResult, circuit::Integer) =
     _named_values(result.part_names, view(result.values, circuit, :))
@@ -83,31 +83,25 @@ function _draw_part(part::CircuitPart, seed::UInt64, circuit::Int, circuits_per_
 end
 
 """
-    component_monte_carlo(build, parts, config=OperatingPointConfig(); n=1000, seed=1,
-                          circuits_per_lot=1, kwargs...)
+    component_monte_carlo(build, parts, config=OperatingPointConfig(); n=1000, seed=1, circuits_per_lot=1,
+                          kwargs...) -> ComponentMonteCarloResult
     component_monte_carlo(build, values, config=OperatingPointConfig(); circuits_per_lot=1, kwargs...)
         -> ComponentMonteCarloResult
 
 Draw the part values of `n` circuits and classify each circuit with `classify_operating_point`.
 
-`build(v)` receives the part values as a `NamedTuple` and returns `(system, parameters)`. It is
-called once per circuit, one after another, before the threaded classification. Pass a vector of
-`NamedTuple`s in place of `parts` to classify stored circuits.
+`build(v)` receives the part values as a `NamedTuple` and returns `(system, parameters)`; it is never called in
+parallel. The second method classifies stored circuits, given as a vector of `NamedTuple`s.
 
-With `circuits_per_lot > 1`, that many consecutive circuits share the lot deviations of their parts.
+Each value depends only on the seed, the part and the circuit number, and for parts that share a lot also on
+the lot name and `circuits_per_lot`. The result is the same for any number of threads.
 
-Each value depends only on the seed, the part and the circuit number, and for parts that share a lot
-also on the lot name and `circuits_per_lot`.
-
-A circuit whose equations leave their domain, for example through the square root of a negative number,
-is recorded as `:integration_failed`.
-
-# Keywords
-- `initial_points`: initial states to classify from. Required for a `DiscreteMap`; a `ContinuousODE`
+# Keyword arguments
+Selected keywords:
+- `circuits_per_lot`: number of consecutive circuits that share the lot deviations of their parts.
+- `initial_points`: initial states, each of which is classified. Required for a `DiscreteMap`; a `ContinuousODE`
   starts from its default state when they are omitted.
-- `solver`, `reltol`, `abstol`: ODE settings.
-- `threaded`: classify the circuits in parallel; the results are the same either way.
-- `label`: free text stored with the result.
+- `label`: text stored with the result.
 
 # Example
 ```julia
@@ -246,14 +240,15 @@ _accepted_circuits(accept, outcomes) =
 """
     accepted_fraction(accept, result::ComponentMonteCarloResult; confidence=0.95) -> NamedTuple
 
-Fraction of the circuits for which `accept` returns `true`, with an exact binomial (Clopper-Pearson) interval.
+Compute the fraction of circuits for which `accept` returns `true`, with an exact binomial (Clopper-Pearson)
+interval.
 
 `accept` receives an `OperatingPointResult` and returns `true` or `false`, for example
 `point -> point.period == 0` for a chaos source or `point -> point.period == 1` for a converter. A
 circuit is accepted when `accept` returns `true` for every initial state. Circuits that diverged,
 stopped oscillating or failed to integrate are rejected without calling `accept`.
 
-# Returned fields
+# Returns
 - `accepted`, `circuits`, `fraction`: number accepted, number drawn and their ratio.
 - `lower`, `upper`: limits of the interval. With `circuits_per_lot > 1` every lot counts as one
   observation, because circuits from the same lot are correlated, and the interval is wide unless
@@ -303,17 +298,17 @@ end
 
 Rank the parts by how strongly their values differ between the rejected and the accepted circuits.
 
-`accept` is the rule described in `accepted_fraction`. Each entry has the fields
+`accept` is the rule described in `accepted_fraction`. The list is empty when all circuits were accepted or all
+were rejected. Each part is examined on its own, so two parts that matter only through their ratio both show a
+reduced separation.
 
-- `part`: name of the part;
+# Returns
+- `part`: name of the part.
 - `separation`: largest difference between the cumulative distributions of the part value in the two
   sets (Kolmogorov-Smirnov distance), from 0 to 1. The distance of the value from its median is tested
-  as well, so a part that fails at both ends of its range is found, and the larger result is returned;
-- `chance_level`: when no part has any influence, the largest separation exceeds this value in at
-  most 5 % of runs (large-sample approximation). It exceeds 1 when too few circuits were accepted or rejected to tell.
-
-The list is empty when all circuits were accepted or all were rejected. Each part is examined on its own,
-so two parts that matter only through their ratio both show a reduced separation.
+  as well, so a part that fails at both ends of its range is found, and the larger result is returned.
+- `chance_level`: when no part has any influence, the largest separation exceeds this value in at most 5 % of
+  runs (large-sample approximation). It exceeds 1 when too few circuits were accepted or rejected to tell.
 """
 function part_influence(accept, result::ComponentMonteCarloResult)
     return _part_influence(result.part_names, result.values, _accepted_circuits(accept, result.outcomes),

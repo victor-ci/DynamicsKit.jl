@@ -1,24 +1,15 @@
-"""
-Visualization for bifurcation diagrams and branches.
-Uses Plots.jl recipes.
-"""
+# Plots of the analysis results, and the trace data behind the branch and curve plots.
 
 using Plots
 
 const _ORBIT_PHASE_ALIGNMENT_TOL = 1e-12
 
-# Defaults for branch-level state-jump detection after phase alignment.
-# Tuned so genuine continuation steps stay connected while jumps between
-# coexisting orbits (e.g. period-N continuation hopping basins) break the line.
+# Tuned so that ordinary continuation steps stay connected and jumps between coexisting orbits break the line.
 const _PHASE_JUMP_MULTIPLIER = 8.0
 const _PHASE_JUMP_RANGE_FRACTION = 0.05
 const _PHASE_JUMP_MIN_STEPS = 4
-# Phase-jump breaks are uncapped: the detector reports every legitimate
-# alignment-shift break, and rendering cost is bounded downstream by consumers
-# coalescing segments into single traces with NaN gaps.
 const _PHASE_JUMP_MAX_BREAKS = typemax(Int)
 
-"""Return contiguous index runs so stability changes do not create spurious line jumps."""
 function _contiguous_runs(indices::AbstractVector{<:Integer}; break_after::AbstractSet{<:Integer}=Set{Int}())
     isempty(indices) && return UnitRange{Int}[]
 
@@ -37,23 +28,6 @@ function _contiguous_runs(indices::AbstractVector{<:Integer}; break_after::Abstr
     return runs
 end
 
-"""
-    _phase_jump_break_indices(values_per_dim; multiplier, range_fraction, min_steps)
-
-Identify indices ``i`` where the step from point ``i`` to point ``i+1`` is a discontinuity
-across the supplied per-dimension value vectors. Returns a `Set{Int}` of indices.
-
-The threshold is data-driven so the detector adapts to each branch:
-
-  * `multiplier × q25(step)` — a step is suspect when it exceeds a multiple of the
-    branch's robust lower-quartile step size.
-  * `range_fraction × state_range` — and the absolute jump is a meaningful fraction
-    of the branch's overall state extent.
-
-We use `max(...)`, so noisy-but-smooth branches with large baseline steps and noiseless
-branches with rare large outliers are both handled. Steps with non-finite endpoints
-are skipped (treated as no-jump) so NaN reconstructions do not create spurious breaks.
-"""
 function _phase_jump_break_indices(values_per_dim::AbstractVector{<:AbstractVector{<:Real}};
                                    multiplier::Float64=_PHASE_JUMP_MULTIPLIER,
                                    range_fraction::Float64=_PHASE_JUMP_RANGE_FRACTION,
@@ -90,16 +64,11 @@ function _phase_jump_break_indices(values_per_dim::AbstractVector{<:AbstractVect
     end
     state_range = sqrt(range_sq)
 
-    # Lower-quartile of the step sizes — needed for the "step is much larger
-    # than typical" criterion. Use partialsort so we pay O(N) instead of
-    # O(N log N) for a single index read; the rest of the sorted order is
-    # never consumed.
+    # The lower quartile describes an ordinary step even if many steps are jumps.
     quartile_idx = max(1, length(finite_jumps) ÷ 4)
     quartile = partialsort(finite_jumps, quartile_idx)
     threshold = max(multiplier * quartile, range_fraction * state_range)
 
-    # Collect candidate indices and their jump magnitudes. We keep magnitudes
-    # so we can prune to the largest jumps if the detector over-fires.
     candidates = Tuple{Int, Float64}[]
     for (i, d) in enumerate(jumps)
         if isfinite(d) && d > threshold
@@ -107,9 +76,6 @@ function _phase_jump_break_indices(values_per_dim::AbstractVector{<:AbstractVect
         end
     end
 
-    # Hard cap on the number of breaks. The default is effectively no cap
-    # (`typemax(Int)`); the parameter is injectable so tests can force pruning
-    # and assert it behaves correctly.
     if length(candidates) > max_breaks
         partialsort!(candidates, max_breaks; by=last, rev=true)
         resize!(candidates, max_breaks)
@@ -122,15 +88,12 @@ function _phase_jump_break_indices(values_per_dim::AbstractVector{<:AbstractVect
     return breaks
 end
 
-"""Read a `:breaks` field from a trace named tuple, defaulting to an empty set."""
 _trace_breaks(trace) = hasproperty(trace, :breaks) ? trace.breaks : Set{Int}()
 
-"""Return whether a branch trace has finite points in the requested stability class."""
 function _trace_has_stability(trace, stable::Bool)
     return any(i -> trace.stable[i] == stable && isfinite(trace.values[i]), eachindex(trace.values))
 end
 
-"""Resolve plotting parameters so phase-expanded branch traces can reconstruct full orbits."""
 function _resolve_plot_params(sys::ContinuousODE, params::Vector{Float64})
     _resolve_continuous_params(sys, params)
 end
@@ -145,18 +108,7 @@ function _resolve_plot_params(sys::DiscreteMap, params::Vector{Float64})
     error("Pass `params` when phase-expanding branches for $(sys.name), because the plotter needs the fixed parameter values as well.")
 end
 
-"""
-    _branch_stability_flags(sys, br, branch_points; params, linked_param_indices, solver, …) -> Vector{Bool}
-
-Recompute each branch point's stability with the map criterion |μ| ≤ 1, where μ are the
-multipliers of the period-`p` return map DΠ^p. BifurcationKit assesses stability of the
-continuation residual `F = Π^p(x) - x` with its equilibrium convention (Re(λ) < 0). For a
-map fixed point that convention is wrong: a period-doubling sends a multiplier μ → -1, so the
-residual eigenvalue λ = μ - 1 → -2 and never crosses the imaginary axis — the flip (and the
-unstable branch beyond it) is silently missed, while folds (μ → +1 ⟹ λ → 0) are caught. We
-therefore recompute stability from the multipliers directly so post-period-doubling segments
-render as unstable. Falls back to the stored `pt.stable` flag if a point's return fails.
-"""
+# Computed again from the multipliers with the solver settings of the plot. The stored flag is used where that fails.
 function _branch_stability_flags(sys::DynamicalSystem, br::BranchResult,
                                  branch_points::AbstractVector;
                                  params::Vector{Float64}=Float64[],
@@ -185,7 +137,6 @@ function _branch_stability_flags(sys::DynamicalSystem, br::BranchResult,
     return flags
 end
 
-"""Return the sum of squared coordinate differences and finite-coordinate count for one orbit phase."""
 function _phase_state_sqdistance(a::AbstractVector{<:Real}, b::AbstractVector{<:Real})
     length(a) == length(b) || return Inf, 0
 
@@ -203,7 +154,6 @@ function _phase_state_sqdistance(a::AbstractVector{<:Real}, b::AbstractVector{<:
     return matched == 0 ? (Inf, 0) : (total, matched)
 end
 
-"""Choose the cyclic orbit-phase shift with the smallest mean squared mismatch per finite coordinate."""
 function _orbit_phase_alignment_shift(previous_orbit::Union{Nothing, AbstractVector{<:AbstractVector{<:Real}}},
                                       orbit::AbstractVector{<:AbstractVector{<:Real}})
     period = length(orbit)
@@ -238,7 +188,6 @@ function _orbit_phase_alignment_shift(previous_orbit::Union{Nothing, AbstractVec
     return best_shift
 end
 
-"""Align orbit phases to the previous branch point by the best cyclic shift."""
 function _align_orbit_phases(previous_orbit::Union{Nothing, AbstractVector{<:AbstractVector{<:Real}}},
                              orbit::AbstractVector{<:AbstractVector{<:Real}})
     best_shift = _orbit_phase_alignment_shift(previous_orbit, orbit)
@@ -246,7 +195,6 @@ function _align_orbit_phases(previous_orbit::Union{Nothing, AbstractVector{<:Abs
     return [orbit[mod1(phase + best_shift, length(orbit))] for phase in 1:length(orbit)]
 end
 
-"""Return one plotting trace per orbit phase for a discrete-map continuation branch."""
 function _branch_plot_traces(sys::DiscreteMap, br::BranchResult;
                              orbital::Int=1,
                              params::Vector{Float64}=Float64[],
@@ -298,7 +246,6 @@ function _branch_plot_traces(sys::DiscreteMap, br::BranchResult;
       breaks=_phase_jump_break_indices(phase_states[phase])) for phase in 1:period]
 end
 
-"""Return one plotting trace per orbit phase for a continuous-time continuation branch."""
 function _branch_plot_traces(sys::ContinuousODE, br::BranchResult;
                              orbital::Int=1,
                              params::Vector{Float64}=Float64[],
@@ -373,7 +320,6 @@ function _branch_plot_traces(sys::ContinuousODE, br::BranchResult;
       breaks=_phase_jump_break_indices(phase_states[phase])) for phase in 1:period]
 end
 
-"""Fallback plotting trace: use the representative point recorded on the branch."""
 function _branch_plot_traces(br::BranchResult; orbital::Int=1, kwargs...)
     branch_points = collect(br.branch.branch)
     values = Float64[getproperty(pt, Symbol(:x, orbital)) for pt in branch_points]
@@ -383,7 +329,6 @@ function _branch_plot_traces(br::BranchResult; orbital::Int=1, kwargs...)
       breaks=_phase_jump_break_indices([values]))]
 end
 
-"""Draw one branch trace with separate stable/unstable runs for readability."""
 function _plot_branch_trace!(p, trace;
                              stable_color,
                              unstable_color,
@@ -418,9 +363,9 @@ function _plot_branch_trace!(p, trace;
 end
 
 """
-    plot_brute_force(result::BruteForceResult; orbital=1, figsize=(800,500), kwargs...)
+    plot_brute_force(result::BruteForceResult; orbital=1, kwargs...) -> Plots.Plot
 
-Plot a brute-force bifurcation diagram.
+Plot state variable `orbital` of a brute-force bifurcation diagram against the parameter.
 """
 function plot_brute_force(result::BruteForceResult; orbital::Int=1, figsize=(800,500), kwargs...)
     p = scatter(result.params, result.points[:, orbital];
@@ -435,9 +380,9 @@ function plot_brute_force(result::BruteForceResult; orbital::Int=1, figsize=(800
 end
 
 """
-    plot_lyapunov_diagram(result::LyapunovDiagramResult; figsize=(850,500), kwargs...)
+    plot_lyapunov_diagram(result::LyapunovDiagramResult; zero_line=true, kwargs...) -> Plots.Plot
 
-Plot a 1D largest-Lyapunov diagram with a zero reference line.
+Plot the largest Lyapunov exponent against the parameter.
 """
 function plot_lyapunov_diagram(result::LyapunovDiagramResult;
                                figsize=(850,500),
@@ -465,11 +410,9 @@ function plot_lyapunov_diagram(result::LyapunovDiagramResult;
 end
 
 """
-    plot_lyapunov_spectrum(result::LyapunovSpectrumResult; figsize=(850,500), kwargs...)
+    plot_lyapunov_spectrum(result::LyapunovSpectrumResult; zero_line=true, kwargs...) -> Plots.Plot
 
-Plot the convergence of the finite-time Lyapunov exponents toward the reported
-spectrum. Each line is one exponent's running estimate against the accumulation
-horizon (iterations for maps, flow time for ODEs).
+Plot the running estimate of each Lyapunov exponent against the iterations or the time after the transient.
 """
 function plot_lyapunov_spectrum(result::LyapunovSpectrumResult;
                                 figsize=(850,500),
@@ -507,9 +450,13 @@ function plot_lyapunov_spectrum(result::LyapunovSpectrumResult;
 end
 
 """
-    plot_branches(results::Vector{BranchResult}; orbital=1, figsize=(800,500), kwargs...)
+    plot_branches(results::Vector{BranchResult}; orbital=1, system=nothing, params=Float64[],
+                  kwargs...) -> Plots.Plot
 
-Plot continuation branches. Blue = stable, red = unstable.
+Plot state variable `orbital` of continuation branches against the parameter.
+
+With `system` and its `params`, all points of each cycle are drawn and the stability is computed from the
+multipliers. Without `system` only the continued point is drawn, with the stability stored in the branch.
 """
 function plot_branches(results::Vector{BranchResult};
                        orbital::Int=1,
@@ -570,10 +517,9 @@ function plot_branches(results::Vector{BranchResult};
 end
 
 """
-    plot_overlay(bf_result::BruteForceResult, branch_results::Vector{BranchResult};
-                 orbital=1, kwargs...)
+    plot_overlay(bf_result::BruteForceResult, branch_results::Vector{BranchResult}; kwargs...) -> Plots.Plot
 
-Overlay continuation branches on top of a brute-force diagram.
+Plot continuation branches on top of a brute-force diagram; for `system` and `params` see `plot_branches`.
 """
 function plot_overlay(bf_result::BruteForceResult, branch_results::Vector{BranchResult};
                       orbital::Int=1,
@@ -596,7 +542,6 @@ function plot_overlay(bf_result::BruteForceResult, branch_results::Vector{Branch
                       stable_markersize::Float64=2.6,
                       unstable_markersize::Float64=2.2,
                       kwargs...)
-    # Brute-force cloud (visible backdrop behind the continuation branches)
     p = scatter(bf_result.params, bf_result.points[:, orbital];
         markersize=cloud_markersize, markerstrokewidth=0, markeralpha=cloud_markeralpha,
         color=cloud_color, label="Brute Force",
@@ -606,7 +551,6 @@ function plot_overlay(bf_result::BruteForceResult, branch_results::Vector{Branch
         size=figsize, dpi=160, grid=true, framestyle=:box,
         kwargs...)
 
-    # Branches on top
     stable_label_pending = true
     unstable_label_pending = true
     for br in branch_results
@@ -643,7 +587,6 @@ function plot_overlay(bf_result::BruteForceResult, branch_results::Vector{Branch
     return p
 end
 
-"""Discrete color gradient and ticks for integer-period heatmaps."""
 function _period_heatmap_style(max_period::Int; zero_label::String="0 / chaotic",
                                diverged_label::Union{Nothing, String}=nothing)
     periods = 0:max_period
@@ -662,10 +605,11 @@ function _period_heatmap_style(max_period::Int; zero_label::String="0 / chaotic"
 end
 
 """
-    plot_basins(result::BasinsResult; figsize=(700,600), kwargs...)
+    plot_basins(result::BasinsResult; kwargs...) -> Plots.Plot
 
-Plot basins of attraction as a colored grid where color indicates detected periodicity.
-Seeds labelled `-1` (diverged) are drawn in black, with `diverged_label` as their color-bar label.
+Plot the period reached from each initial condition.
+
+Diverged cells are black. For the meaning of 0 see `BasinsResult`.
 """
 function plot_basins(result::BasinsResult;
                      figsize=(700,600),
@@ -690,10 +634,11 @@ function plot_basins(result::BasinsResult;
 end
 
 """
-    plot_bifurcation_map(result::BifurcationMapResult; figsize=(700,600), kwargs...)
+    plot_bifurcation_map(result::BifurcationMapResult; kwargs...) -> Plots.Plot
 
-Plot a 2D bifurcation map where color indicates detected periodicity
-across a two-parameter grid.
+Plot the detected period over two parameters.
+
+For the meaning of 0 see `bifurcation_map`.
 """
 function plot_bifurcation_map(result::BifurcationMapResult;
                               figsize=(700,600),
@@ -716,10 +661,9 @@ function plot_bifurcation_map(result::BifurcationMapResult;
 end
 
 """
-    plot_mode_sequence_alignment(result::ModeSequenceAlignment; figsize=(900, 360), kwargs...)
+    plot_mode_sequence_alignment(result::ModeSequenceAlignment; kwargs...) -> Plots.Plot
 
-Plot the computed and measured mode routes on aligned parameter coordinates.
-Mismatched, unresolved, and out-of-coverage measurements are marked explicitly.
+Plot the computed (upper row) and measured (lower row) mode sequences on the same parameter axis.
 """
 function plot_mode_sequence_alignment(result::ModeSequenceAlignment;
                                       figsize=(900, 360),
@@ -809,10 +753,12 @@ function plot_mode_sequence_alignment(result::ModeSequenceAlignment;
 end
 
 """
-    plot_lyapunov_field(result::LyapunovFieldResult; zero_contour=false, kwargs...)
-    plot_lyapunov_field(result::BifurcationMapResult; kwargs...)
+    plot_lyapunov_field(result; zero_contour=false, kwargs...) -> Plots.Plot
 
-Plot a largest-Lyapunov field over a 2D parameter grid.
+Plot the largest Lyapunov exponent over two parameters, from a `LyapunovFieldResult` or from a
+`BifurcationMapResult` that contains one.
+
+The colour scale is not centred on zero; `zero_contour=true` draws the zero level as a black line.
 """
 function plot_lyapunov_field(result::LyapunovFieldResult;
                              figsize=(760,620),
@@ -843,7 +789,6 @@ end
 
 plot_lyapunov_field(result::BifurcationMapResult; kwargs...) = plot_lyapunov_field(lyapunov_field(result); kwargs...)
 
-"""Return contiguous runs of valid codim-2 curve samples."""
 function _codim2_valid_runs(result::Codim2CurveResult)
     indices = [idx for idx in eachindex(result.valid_mask) if result.valid_mask[idx]]
     return _contiguous_runs(indices)
@@ -855,11 +800,12 @@ function _codim2_curve_label(result::Codim2CurveResult)
 end
 
 """
-    plot_codim2(result::Codim2CurveResult; base=nothing, kwargs...)
-    plot_codim2(results::Vector{Codim2CurveResult}; base=nothing, kwargs...)
+    plot_codim2(curves; base=nothing, kwargs...) -> Plots.Plot
 
-Overlay one or more codimension-2 bifurcation curves on an optional heatmap base
-(`LyapunovFieldResult`, `BifurcationMapResult`, or an existing `Plots.Plot`).
+Plot one or several `Codim2CurveResult`s or `Codim2ContinuationResult`s in the plane of the two parameters.
+
+`base` is drawn below the curves: a `LyapunovFieldResult`, a `BifurcationMapResult` or an existing plot, which is
+copied. A `Codim2CurveResult` has gaps where no bifurcation was found.
 """
 function plot_codim2(result::Codim2CurveResult; kwargs...)
     return plot_codim2([result]; kwargs...)
@@ -933,7 +879,6 @@ function plot_codim2(results::Vector{Codim2CurveResult};
     return p
 end
 
-"""Ordered samples of a defining-system codim-2 curve form a single run."""
 _codim2_valid_runs(result::Codim2ContinuationResult) =
     isempty(result.primary_values) ? UnitRange{Int}[] : [1:length(result.primary_values)]
 
@@ -1005,9 +950,9 @@ function plot_codim2(results::Vector{Codim2ContinuationResult};
 end
 
 """
-    plot_overlay_heatmap(base, curves; kwargs...)
+    plot_overlay_heatmap(base, curves; kwargs...) -> Plots.Plot
 
-Generic helper for overlaying codim-2 curves on a heatmap-style base result.
+Call `plot_codim2` with `base` as the first argument; `curves` are `Codim2CurveResult`s.
 """
 plot_overlay_heatmap(base::Union{LyapunovFieldResult, BifurcationMapResult, Plots.Plot},
                      curves::Union{Codim2CurveResult, Vector{Codim2CurveResult}};
@@ -1015,9 +960,9 @@ plot_overlay_heatmap(base::Union{LyapunovFieldResult, BifurcationMapResult, Plot
     plot_codim2(curves isa Codim2CurveResult ? [curves] : curves; base=base, kwargs...)
 
 """
-    plot_panel_grid(panels; layout=(rows, cols), figsize=(w, h), kwargs...)
+    plot_panel_grid(panels; layout=(1, length(panels)), kwargs...) -> Plots.Plot
 
-Compose pre-built panels into a grid layout.
+Combine existing plots in one figure.
 """
 function plot_panel_grid(panels::AbstractVector;
                          layout=(1, length(panels)),
@@ -1028,18 +973,19 @@ function plot_panel_grid(panels::AbstractVector;
 end
 
 """
-    plot_seed_pair_composite(left, right; kwargs...)
+    plot_seed_pair_composite(left, right; kwargs...) -> Plots.Plot
 
-Convenience helper for the common side-by-side negative/positive seed pairing.
+Combine two existing plots side by side.
 """
 function plot_seed_pair_composite(left, right; figsize=(1450,620), kwargs...)
     return plot_panel_grid([left, right]; layout=(1, 2), figsize=figsize, kwargs...)
 end
 
 """
-    plot_phase_portrait(result::PhasePortraitResult; x_index=1, y_index=2, show_poincare=true, kwargs...)
+    plot_phase_portrait(result::PhasePortraitResult; x_index=1, y_index=2, show_poincare=true,
+                        kwargs...) -> Plots.Plot
 
-Plot a continuous-time phase portrait with optional Poincaré section markers.
+Plot two state variables of a trajectory against each other, with its Poincaré section crossings.
 """
 function plot_phase_portrait(result::PhasePortraitResult;
                              x_index::Int=1,
@@ -1083,9 +1029,9 @@ function plot_phase_portrait(result::PhasePortraitResult;
 end
 
 """
-    plot_power_spectrum(result::PowerSpectrumResult; layout=:row, kwargs...)
+    plot_power_spectrum(result::PowerSpectrumResult; kwargs...) -> Plots.Plot
 
-Plot the retained time-domain tail beside its one-sided power spectrum.
+Plot the time series and its one-sided power spectrum side by side.
 """
 function plot_power_spectrum(result::PowerSpectrumResult;
                              figsize=(1000,420),
@@ -1131,22 +1077,70 @@ function plot_power_spectrum(result::PowerSpectrumResult;
 end
 
 # --- Public trace-data helpers ---
-# The data-building helpers behind the Plots recipes, published so consumers (the workbench, custom
-# plotting) can assemble their own trace payloads. Their internal helpers (`_contiguous_runs`,
-# `_phase_state_sqdistance`, `_resolve_continuous_params`) stay private — only these call them.
-"""    branch_plot_traces(sys, br::BranchResult; orbital=1, params, linked_param_indices) — per-phase plot traces."""
+"""
+    branch_plot_traces(sys, br::BranchResult; orbital=1, params=Float64[], kwargs...) -> Vector{<:NamedTuple}
+    branch_plot_traces(br::BranchResult; orbital=1) -> Vector{<:NamedTuple}
+
+Return the curves that `plot_branches` draws, one per point of the cycle.
+
+Each has the fields `params`, `values`, `stable` and `breaks`. `breaks` holds the indices after which the line must
+be interrupted. Without `sys` there is one curve per branch, see `plot_branches`.
+"""
 const branch_plot_traces = _branch_plot_traces
-"""    resolve_plot_params(sys, params::Vector{Float64}) -> Vector{Float64}"""
+
+"""
+    resolve_plot_params(sys, params::Vector{Float64}) -> Vector{Float64}
+
+Return the full parameter vector for a branch plot, with the defaults of the system if `params` is empty.
+
+A map has no defaults: an empty `params` gives a zero vector if the map has one parameter and an error otherwise.
+"""
 const resolve_plot_params = _resolve_plot_params
-"""    branch_point_state(point, dim::Int) -> Vector{Float64}"""
+
+"""
+    branch_point_state(point, dim::Int) -> Vector{Float64}
+
+Return the state stored at a point of a continuation branch.
+"""
 const branch_point_state = _branch_point_state
-"""    orbit_phase_alignment_shift(previous_orbit, orbit) -> Int — phase shift aligning an orbit to its predecessor."""
+
+"""
+    orbit_phase_alignment_shift(previous_orbit, orbit) -> Int
+
+Return the cyclic shift that brings the points of `orbit` closest to those of `previous_orbit`.
+
+Point `i` of the previous orbit then corresponds to point `mod1(i + shift, period)`. The shift is 0 if there is no
+previous orbit or the periods differ.
+"""
 const orbit_phase_alignment_shift = _orbit_phase_alignment_shift
-"""    phase_jump_break_indices(values_per_dim; ...) -> Set{Int} — indices where a phase trace should break."""
+
+"""
+    phase_jump_break_indices(values_per_dim; kwargs...) -> Set{Int}
+
+Return the indices after which a branch jumps to another orbit, given one vector of values per state variable.
+
+A step is a jump if it exceeds both a multiple of the lower quartile of all steps (`multiplier`) and a fraction of
+the extent of the branch (`range_fraction`). Steps to or from `NaN` are ignored.
+"""
 const phase_jump_break_indices = _phase_jump_break_indices
-"""    trace_breaks(trace) -> Set{Int} — break indices carried on a trace (empty when absent)."""
+
+"""
+    trace_breaks(trace) -> Set{Int}
+
+Return the `breaks` of a curve from `branch_plot_traces`, or an empty set if it has none.
+"""
 const trace_breaks = _trace_breaks
-"""    codim2_curve_label(result::Codim2CurveResult) -> String"""
+
+"""
+    codim2_curve_label(result) -> String
+
+Return the legend entry of a two-parameter bifurcation curve: its kind and period.
+"""
 const codim2_curve_label = _codim2_curve_label
-"""    codim2_valid_runs(result::Codim2CurveResult) — the valid runs of a codim-2 curve."""
+
+"""
+    codim2_valid_runs(result) -> Vector{UnitRange{Int}}
+
+Return the index ranges of a two-parameter bifurcation curve that are drawn as connected lines.
+"""
 const codim2_valid_runs = _codim2_valid_runs

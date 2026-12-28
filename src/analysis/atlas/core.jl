@@ -1,10 +1,21 @@
-"""
-Automatic continuation atlas: a best-effort workflow that uses reconnaissance sweeps to
-detect likely periodic windows, derives local seed points from the observed orbit clouds,
-launches targeted continuation attempts, and adaptively refines unresolved high-confidence
-gaps.
-"""
+# Automatic continuation atlas: result types, cache, budgets and configuration.
 
+"""
+    AtlasReconSample
+
+Orbit sampled at one parameter value by the reconnaissance sweep of `continuation_atlas`.
+
+# Fields
+- `param`: parameter value.
+- `classification`, `best_period`: `:periodic` with the period, or `:nonperiodic` or `:insufficient` (no points)
+  with period `0`.
+- `confidence`: 1 for an orbit that closes exactly, falling to 0 at the closure tolerance; 0 if not periodic.
+- `closure_errors`: mean distance between points `T` steps apart, for `T = 1, 2, ...`; `Inf` if there are too few
+  points.
+- `support_points`: the sampled points.
+- `orbit_center`, `orbit_span`: their mean and their extent in each coordinate.
+- `diagnostics`: closure tolerance, origin of the sample and further details.
+"""
 struct AtlasReconSample
     param::Float64
     classification::Symbol
@@ -17,6 +28,22 @@ struct AtlasReconSample
     diagnostics::Dict{String, Any}
 end
 
+"""
+    AtlasWindow
+
+Parameter interval in which `continuation_atlas` expects an orbit of one period.
+
+# Fields
+- `id`, `period`, `param_min`, `param_max`: name, period and interval.
+- `support`: number of samples that show the period.
+- `mean_confidence`: mean confidence of these samples, shrunk towards 0.5 if there are few.
+- `classification`: `:periodic`, or `:probe_hidden_period` if the period closes in samples classified otherwise.
+- `sample_indices`: positions in `AtlasResult.recon_samples`.
+- `priority_score`: windows with a higher score are searched first.
+- `status`: `:recovered` (branches cover at least `coverage_threshold` of the window), `:partial`, `:failed` (no
+  coverage) or `:unattempted` (a budget ended the run before).
+- `diagnostics`: search attempts and coverage.
+"""
 struct AtlasWindow
     id::String
     period::Int
@@ -31,6 +58,14 @@ struct AtlasWindow
     diagnostics::Dict{String, Any}
 end
 
+"""
+    AtlasBranchRecord
+
+Continuation branch found by `continuation_atlas`, with its origin.
+
+`coverage_score` is the fraction of the window `window_id` covered by the branch, multiplied by its agreement with
+the sampled orbits (both 0 to 1). `seed_param` is the parameter value at which the continuation started.
+"""
 struct AtlasBranchRecord
     id::String
     branch::BranchResult
@@ -42,6 +77,21 @@ struct AtlasBranchRecord
     diagnostics::Dict{String, Any}
 end
 
+"""
+    AtlasGap
+
+Part of an `AtlasWindow` for which `continuation_atlas` found no sufficient branch.
+
+# Fields
+- `id`, `period`, `param_min`, `param_max`: name, period and interval.
+- `confidence`: `mean_confidence` of the window in which the gap lies.
+- `reason`: `:insufficient_coverage` (branches found, but not for this part), `:continuation_failed` (no branch
+  found), `:no_seed` (no sample to start from), `:low_confidence` (a finer sweep did not show the period) or
+  `:budget_exhausted`.
+- `depth`: number of refinements that led to this gap.
+- `retryable`: whether the run could still refine the gap.
+- `diagnostics`: window and search attempts.
+"""
 struct AtlasGap
     id::String
     period::Int
@@ -54,6 +104,18 @@ struct AtlasGap
     diagnostics::Dict{String, Any}
 end
 
+"""
+    AtlasResult
+
+Result of `continuation_atlas`.
+
+`windows` lists the intervals searched, `branch_records` the branches found in them and `gaps` the parts left
+without a sufficient branch. `coverage_summary` counts the windows by outcome. `diagnostics["reproducible"]` is
+`false` if the time budget cut the search.
+
+Windows beyond `max_total_windows` are dropped without a gap. If the calibration of the closure tolerance was refused,
+no window is searched; see `diagnostics["reconCalibration"]`.
+"""
 struct AtlasResult
     brute_force::BruteForceResult
     recon_samples::Vector{AtlasReconSample}
@@ -70,16 +132,18 @@ end
 const _AtlasSeedEntry = NamedTuple{(:param, :point, :stamp), Tuple{Float64, Vector{Float64}, Int}}
 const _AtlasSeedCache = Dict{Int, Vector{_AtlasSeedEntry}}
 
-"""Convenience accessor for the recovered continuation branches in an atlas result."""
+"""
+    atlas_branches(result::AtlasResult) -> Vector{BranchResult}
+
+The branches of `result.branch_records`.
+"""
 atlas_branches(result::AtlasResult) = [record.branch for record in result.branch_records]
 
-"""Emit a workbench/library log message when a logger callback is available."""
 function _atlas_log!(log::Union{Nothing, Function}, message::AbstractString)
     isnothing(log) || log(String(message))
     return nothing
 end
 
-"""Return an atlas result with merged diagnostic metadata updates."""
 function _atlas_with_diagnostics(result::AtlasResult, updates::AbstractDict{<:AbstractString, <:Any})
     return AtlasResult(
         result.brute_force,
@@ -95,7 +159,6 @@ function _atlas_with_diagnostics(result::AtlasResult, updates::AbstractDict{<:Ab
     )
 end
 
-"""Return the atlas library cache file path when one was explicitly supplied."""
 function _atlas_cache_path(cache_file::Union{Nothing, AbstractString})
     isnothing(cache_file) && return nothing
     path = String(cache_file)
@@ -103,7 +166,6 @@ function _atlas_cache_path(cache_file::Union{Nothing, AbstractString})
     return path
 end
 
-"""Load a cached atlas result when available and consistent with the requested cache key."""
 function _load_cached_atlas_result(cache_path::String;
                                    cache_key::Union{Nothing, AbstractString}=nothing,
                                    log::Union{Nothing, Function}=nothing)
@@ -133,7 +195,6 @@ function _load_cached_atlas_result(cache_path::String;
     ))
 end
 
-"""Persist an atlas result to a library cache file when requested."""
 function _store_cached_atlas_result(result::AtlasResult,
                                     cache_path::String;
                                     cache_key::Union{Nothing, AbstractString}=nothing,
@@ -160,22 +221,16 @@ function _store_cached_atlas_result(result::AtlasResult,
     return cache_path
 end
 
-"""Return elapsed wall-clock seconds since `started_at`."""
 _atlas_elapsed_seconds(started_at::Float64) = max(0.0, time() - started_at)
 
-"""Return whether the atlas wall-clock budget has been exhausted."""
 function _atlas_time_budget_exhausted(config::AtlasConfig, started_at::Float64)
     isnothing(config.time_budget_s) && return false
     return _atlas_elapsed_seconds(started_at) >= config.time_budget_s
 end
 
-"""
-Budget state for one atlas run: the wall-clock start, the number of window-recovery searches
-made so far, and whether either budget refused a search that would otherwise have run. One
-attempt is one window-recovery search, whether for a reconnaissance window or for a local
-window inside a gap refinement. Attempts advance in the atlas's serial window and gap order,
-so the work budget stops a run at the same point whatever the machine or thread count.
-"""
+# One attempt is one search for the branches of a window, from the reconnaissance or from a refinement. Attempts are
+# counted in the serial order of the run, so the limit stops it at the same point on every machine. The `refused`
+# flags are set only if a search was left out.
 mutable struct _AtlasBudget
     started_at::Float64
     attempts::Int
@@ -188,17 +243,11 @@ _atlas_elapsed_seconds(budget::_AtlasBudget) = _atlas_elapsed_seconds(budget.sta
 _atlas_time_budget_exhausted(config::AtlasConfig, budget::_AtlasBudget) =
     _atlas_time_budget_exhausted(config, budget.started_at)
 
-"""Return whether the deterministic recovery-attempt budget has been spent."""
 function _atlas_work_budget_exhausted(config::AtlasConfig, budget::_AtlasBudget)
     isnothing(config.max_recovery_attempts) && return false
     return budget.attempts >= config.max_recovery_attempts
 end
 
-"""
-Return which budget refuses the next recovery search (`:time_budget`, `:work_budget`), or
-`nothing` when it may run. A refusal is recorded on the budget, so the result flags a budget only
-when it actually cut work.
-"""
 function _atlas_budget_refusal!(config::AtlasConfig, budget::_AtlasBudget)
     if _atlas_time_budget_exhausted(config, budget)
         budget.time_refused = true
@@ -210,37 +259,31 @@ function _atlas_budget_refusal!(config::AtlasConfig, budget::_AtlasBudget)
     return nothing
 end
 
-"""Take one recovery attempt from the budget; returns the refusal reason, or `nothing` when taken."""
 function _atlas_take_attempt!(config::AtlasConfig, budget::_AtlasBudget)
     refusal = _atlas_budget_refusal!(config, budget)
     isnothing(refusal) && (budget.attempts += 1)
     return refusal
 end
 
-"""Return a stable unique identifier for atlas branch/gap records."""
 function _atlas_next_id!(counter::Base.RefValue{Int}, prefix::AbstractString)
     id = "$(prefix)-$(counter[])"
     counter[] += 1
     return id
 end
 
-"""Return the span of a parameter interval, guarded away from zero."""
 _atlas_interval_span(param_min::Float64, param_max::Float64) = max(abs(param_max - param_min), eps(Float64))
 
-"""Normalize the requested periods, defaulting to `1:max_period` when none are supplied."""
 function _atlas_requested_periods(config::AtlasConfig)
     periods = isempty(config.periods) ? collect(1:max(config.max_period, 1)) : sort(unique(filter(>(0), config.periods)))
     isempty(periods) && error("AtlasConfig must target at least one positive period.")
     return periods
 end
 
-"""Resolve the brute-force configuration for an atlas run."""
 function _atlas_bruteforce_config(config::AtlasConfig, periods::AbstractVector{Int})
     !isnothing(config.brute_force) && return config.brute_force
     error("AtlasConfig.brute_force must be provided in the current continuation_atlas implementation.")
 end
 
-"""Resolve the continuation configuration for an atlas run."""
 function _atlas_continuation_config(config::AtlasConfig, bf_config::BruteForceConfig)
     if !isnothing(config.continuation)
         return config.continuation
@@ -253,7 +296,6 @@ function _atlas_continuation_config(config::AtlasConfig, bf_config::BruteForceCo
     )
 end
 
-"""Resolve the base parameter vector used for atlas sampling and continuation."""
 function _atlas_base_params(sys::DynamicalSystem,
                             params::Vector{Float64},
                             bf_config::BruteForceConfig,

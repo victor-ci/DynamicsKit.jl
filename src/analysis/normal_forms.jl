@@ -182,6 +182,7 @@ function _stable_fd_window(results, coefficient_tol::Float64)
     return nothing
 end
 
+# ForwardDiff accepts real directions only, so complex ones are expanded into real and imaginary parts.
 function _complex_bilinear(B, u, v)
     ur, ui = real.(u), imag.(u)
     vr, vi = real.(v), imag.(v)
@@ -344,28 +345,32 @@ end
 
 """
     map_normal_form(sys, kind, state, params; period=1, kwargs...) -> MapNormalForm
+    map_normal_form(sys, point::MapSpecialPoint, params; kwargs...) -> MapNormalForm
 
-Compute the Kuznetsov/MATCONT map normal-form coefficient of `G = F^period` at
-`state`. Right eigenvectors have Euclidean norm one and left eigenvectors are scaled
-so `dot(p, q) == 1` (the Hermitian inner product). Complex multilinear forms are
-evaluated through their real/imaginary multilinear expansion because ForwardDiff
-accepts real directions only.
+Compute the normal-form coefficient of a fold (`:fold`), flip (`:pd`) or Neimark-Sacker point (`:ns`) of a map or
+Poincaré map.
 
-For folds, `b = 1/2 <p,B(q,q)>`; its sign depends on the real eigenvector orientation,
-so only nondegenerate/degenerate is reported. For flips,
-`c = 1/6 <p,C(q,q,q)> + <p,B(q,h20)>`, with
-`h20 = (I-A)^-1 B(q,q)/2`; `c > 0` is supercritical/soft and `c < 0` is
-subcritical/hard. For Neimark-Sacker points the returned `d` uses
-`h11 = -(A-I)^-1 B(q,qbar)`, `h20 = -(A-lambda^2 I)^-1 B(q,q)`, and
-`d = Re(conj(lambda)/2 * (<p,C(q,q,qbar)> + <p,B(h20,qbar)> +
-2<p,B(h11,q)>))`; `d < 0` is supercritical and `d > 0` subcritical.
+`A`, `B`, `C` are the first three derivatives of the `period`-fold map, `A q = λ q` with `|q| = 1`, and `p` is the
+left eigenvector with `⟨p, q⟩ = 1`:
 
-Discrete maps use nested ForwardDiff directional derivatives. Continuous systems use
-centered finite differences of the Poincare return map at an adaptive sequence of steps
-starting around `normal_form_fd_step`. A coefficient is returned only when three
-successive steps agree in sign, classification, and scale. Resonances, ill-conditioned
-solves, noncritical inputs, unstable finite differences, and degenerate coefficients
-return an explicit status and never a fabricated coefficient.
+    :fold   b = ⟨p, B(q,q)⟩/2                              the sign depends on the orientation of q
+    :pd     c = ⟨p, C(q,q,q)⟩/6 + ⟨p, B(q,h)⟩              c > 0 supercritical, c < 0 subcritical
+            h = (I - A)⁻¹ B(q,q)/2
+    :ns     d = Re(λ̄ (⟨p, C(q,q,q̄)⟩ + ⟨p, B(h20,q̄)⟩ + 2⟨p, B(h11,q)⟩)/2)
+            h11 = (I - A)⁻¹ B(q,q̄)                         d < 0 supercritical, d > 0 subcritical
+            h20 = (λ² I - A)⁻¹ B(q,q)
+
+Maps are differentiated automatically. For flows, central differences of the Poincaré map are repeated with doubled
+steps, beginning at `normal_form_fd_step/2`, until three successive coefficients agree within 20 %.
+
+`coefficient` is given for status `:ok` and for `:degenerate` (within `coefficient_tol` of zero). Otherwise it is
+`nothing` and the status names the reason, for example `:not_critical` (`λ` is more than `critical_tol` from its
+critical value), `:strong_resonance` (`λᵏ = 1` for some `k ≤ 4`), `:multiple_critical_pairs` or `:near_singular`. For
+flows, `:fd_step_unstable` means that no three steps agreed, which includes the case `:not_critical`.
+
+# References
+- Yu. A. Kuznetsov, "Elements of Applied Bifurcation Theory", 3rd ed., Springer (2004),
+  https://doi.org/10.1007/978-1-4757-3978-7
 """
 function map_normal_form(sys::DynamicalSystem, kind::Symbol, state::AbstractVector,
                          params::AbstractVector; period::Int=1,
@@ -414,12 +419,6 @@ function map_normal_form(sys::DynamicalSystem, kind::Symbol, state::AbstractVect
     return _normal_form_result(kind, nothing, :unclassified, :fd_step_unstable)
 end
 
-"""
-    map_normal_form(sys, point::MapSpecialPoint, params; kwargs...) -> MapNormalForm
-
-Compute the normal form for a located special point using the supplied full parameter
-vector at that point.
-"""
 function map_normal_form(sys::DynamicalSystem, point::MapSpecialPoint,
                          params::AbstractVector; kwargs...)
     result = map_normal_form(
@@ -472,6 +471,7 @@ function _poly_compose(outer::Vector{Float64}, inner::Vector{Float64}, degree::I
     return out
 end
 
+# Removes the x² and x⁴ terms with the coordinate change x = y + A y² + C y⁴; `hinv` is its inverse up to y⁵.
 function _scalar_flip_reduced_fifth(a2::Float64, a3::Float64, a4::Float64, a5::Float64)
     degree = 5
     fcoeff = [0.0, -1.0, a2, a3, a4, a5]
@@ -606,11 +606,8 @@ function _codim2_bautin_quantity(G, x, q, step::Float64, lambda_modulus::Float64
             y = G(x .+ r .* direction) .- gx
             all(isfinite, y) || continue
             amplitude_ratio = norm(y) / r
-            # Subtract the *actual* critical-multiplier modulus (not the idealized 1)
-            # before extracting the r^2 term: lambda_modulus deviates from 1 by up to
-            # critical_tol at a numerically-located point, and that deviation would
-            # otherwise be amplified by 1/r^2 into a spurious (and sign-flipping)
-            # leading-order term.
+            # |λ| can differ from 1 by up to `critical_tol`. Subtracting 1 would leave that error, which the division
+            # by r² amplifies enough to change the sign of the result.
             push!(estimates, (amplitude_ratio - lambda_modulus) / r^2)
         end
         length(estimates) == length(radii) || return nothing
@@ -696,11 +693,23 @@ function _codim2_resonance_normal_form(kind::Symbol, multipliers::AbstractVector
 end
 
 """
-    codim2_normal_form(sys, kind, state, params; kwargs...) -> Codim2NormalForm
+    codim2_normal_form(sys, kind, state, params; period=1, multipliers=ComplexF64[], kwargs...) -> Codim2NormalForm
+    codim2_normal_form(sys, point::Codim2SpecialPoint, params; kwargs...) -> Codim2NormalForm
 
-Compute a plain-data codimension-two map normal-form classification at a located
-organising point. Coefficients are returned only when the relevant reduced
-quantity can be evaluated; otherwise `status` records the reason.
+Classify a codimension-two point of a map or Poincaré map.
+
+- `:cusp`: cubic coefficient by projection on the critical eigenvector.
+- `:generalized_flip`: fifth-order coefficient, for one-dimensional maps only; otherwise `:reduction_unavailable`.
+- `:bautin`: radial fourth-order coefficient, fitted to map values in four directions around the point. If the
+  directions differ by more than 5 %, the status is `:reduction_unavailable`.
+- `:fold_flip`, `:resonance_1_1`, `:resonance_1_2`: no normal form is computed. `coefficients` holds the distances of
+  the given `multipliers` from their critical values, and `:ok` means only that these are within `critical_tol`.
+
+The first three need a point where the coefficient of `map_normal_form` vanishes to within `coefficient_tol`,
+otherwise the status is `:not_codim2`. Points from `codim2_special_points` are not corrected and often fail this.
+`:degenerate` means that the computed coefficient is itself within `coefficient_tol` of zero or, for the last three
+kinds, that the distances are too large; without `multipliers` these kinds give `:multipliers_unavailable`. For the
+other statuses see `map_normal_form`.
 """
 function codim2_normal_form(sys::DynamicalSystem, kind::Symbol, state::AbstractVector,
                             params::AbstractVector; period::Int=1,
@@ -730,8 +739,6 @@ function codim2_normal_form(sys::DynamicalSystem, kind::Symbol, state::AbstractV
                                              critical_tol=critical_tol,
                                              coefficient_tol=coefficient_tol)
     elseif kind in (:resonance_1_1, :resonance_1_2)
-        # Resonance records are multiplier-gap checks; eigenvector_tol applies to
-        # the reduction-based codim-2 normal forms below.
         return _codim2_resonance_normal_form(kind, multipliers;
                                              critical_tol=critical_tol)
     end
@@ -758,12 +765,6 @@ function codim2_normal_form(sys::DynamicalSystem, kind::Symbol, state::AbstractV
         eigenvector_tol=eigenvector_tol, kwargs...)
 end
 
-"""
-    codim2_normal_form(sys, point::Codim2SpecialPoint, params; kwargs...)
-
-Compute the codimension-two normal form for a located codim-2 point using the
-full parameter vector at that point.
-"""
 function codim2_normal_form(sys::DynamicalSystem, point::Codim2SpecialPoint,
                             params::AbstractVector; kwargs...)
     return codim2_normal_form(

@@ -1,16 +1,3 @@
-"""
-Full Lyapunov spectra via the Benettin/QR (tangent-space) method.
-
-Complements the two-trajectory largest-exponent estimators in `lyapunov.jl`: those
-sweep a parameter and report only the leading exponent, while `lyapunov_spectrum`
-evolves an orthonormal tangent frame at one operating point and recovers the whole
-ordered spectrum. Discrete maps propagate the frame with the analytic (AD) Jacobian
-of the map; continuous flows integrate the first variational equation
-`dQ/dt = J(u(t)) Q` alongside the state and reorthonormalize on a fixed time grid.
-The exponents are the time-averaged logarithms of the QR stretching factors.
-"""
-
-# Resolve the requested number of exponents (0 selects the full state dimension).
 function _lyapunov_spectrum_k(dim::Int, k::Int)
     kk = k <= 0 ? dim : k
     1 <= kk <= dim || throw(ArgumentError(
@@ -33,17 +20,13 @@ function _lyapunov_spectrum_failure(k::Int, status::Symbol, kind::Symbol,
     )
 end
 
-# One QR reorthonormalization of the evolved tangent block `Y` (dim × k). Returns the
-# sign-corrected orthonormal frame and the log-magnitudes of the R diagonal (the local
-# per-interval stretching exponents). The thin orthonormal factor is formed in economy
-# size (dim × k) rather than materializing the full dim × dim Q factor. Column signs are
-# fixed so the R diagonal is positive, keeping the frame a consistent Gram-Schmidt basis
-# across intervals.
+# Builds only the first `k` columns of Q. The column signs make the diagonal of R positive, which keeps the frame
+# continuous from one interval to the next.
 function _lyapunov_qr_step(Y::AbstractMatrix, k::Int)
     dim = size(Y, 1)
     factorization = qr(Y)
     frame = Matrix{Float64}(I, dim, k)
-    lmul!(factorization.Q, frame)   # frame ← first k columns of Q, without forming full Q
+    lmul!(factorization.Q, frame)
     R = factorization.R
     log_stretch = Vector{Float64}(undef, k)
     ok = true
@@ -64,15 +47,23 @@ function _lyapunov_qr_step(Y::AbstractMatrix, k::Int)
 end
 
 """
-    lyapunov_spectrum(sys::DiscreteMap, config::LyapunovSpectrumConfig; kwargs...) -> LyapunovSpectrumResult
+    lyapunov_spectrum(sys, config::LyapunovSpectrumConfig; params=Float64[], initial_point=nothing, kwargs...)
+        -> LyapunovSpectrumResult
 
-Estimate the full Lyapunov spectrum of a discrete map at a single operating point by
-propagating an orthonormal tangent frame with the map's automatic-differentiation
-Jacobian and reorthonormalizing (QR) at every iteration.
+Estimate all Lyapunov exponents, or the `config.k` largest, at one operating point.
 
-Keyword arguments:
-- `params`: Parameter vector; defaults to a zero vector of the system's parameter arity.
-- `initial_point`: Seed state; defaults to the origin.
+Orthonormal tangent vectors are propagated with the Jacobian of the map or the variational equation of the flow and
+orthonormalised again by QR. The exponents are the averaged logarithms of the stretching factors, per iteration for
+a map and per unit of time for a flow. A bounded flow that does not approach an equilibrium has one exponent near
+zero, which is a check of the result.
+
+The equations must accept dual numbers. Empty `params` mean zeros for a map and `sys.default_params` for a flow. If
+`estimation_status` is not `:ok`, all exponents are `NaN`; `:collapsed` means that a tangent vector shrank to zero.
+
+# References
+- G. Benettin, L. Galgani, A. Giorgilli, J.-M. Strelcyn, "Lyapunov Characteristic Exponents for smooth dynamical
+  systems and for hamiltonian systems; A method for computing all of them. Part 2: Numerical application",
+  Meccanica 15 (1980), https://doi.org/10.1007/BF02128237
 """
 function lyapunov_spectrum(sys::DiscreteMap, config::LyapunovSpectrumConfig;
                            params::AbstractVector=Float64[],
@@ -88,7 +79,6 @@ function lyapunov_spectrum(sys::DiscreteMap, config::LyapunovSpectrumConfig;
     convergence = Matrix{Float64}(undef, config.steps, k)
     accumulated = 0
 
-    # Reused Jacobian work buffers + AD config (single-threaded loop, so sharing is safe).
     state_buffer = Vector{Float64}(undef, dim)
     jacobian = Matrix{Float64}(undef, dim, dim)
     evolved = Matrix{Float64}(undef, dim, k)
@@ -129,24 +119,6 @@ function lyapunov_spectrum(sys::DiscreteMap, config::LyapunovSpectrumConfig;
     )
 end
 
-"""
-    lyapunov_spectrum(sys::ContinuousODE, config::LyapunovSpectrumConfig; kwargs...) -> LyapunovSpectrumResult
-
-Estimate the full Lyapunov spectrum of a continuous flow at a single operating point.
-The state and an orthonormal tangent frame are integrated together through the first
-variational equation and the frame is reorthonormalized (QR) every `config.renorm_dt`
-of flow time; exponents are the time-averaged logarithms of the QR stretching factors.
-For a bounded, non-equilibrium flow one exponent is (numerically) zero — the direction
-along the trajectory — which is a built-in consistency check.
-
-Keyword arguments:
-- `params`: Parameter vector; falls back to the system's `default_params`.
-- `initial_point`: Seed state; falls back to the system's `default_initial_state`.
-- `solver`, `reltol`, `abstol`: ODE integration controls. Non-stiff solvers run on a
-  preallocated fast path; stiff/auto-switching solvers (e.g. `select_ode_solver("auto")`)
-  are supported through an element-type-generic fallback. Flow time is continuous across
-  reorthonormalization windows, so nonautonomous right-hand sides see the true `t`.
-"""
 function lyapunov_spectrum(sys::ContinuousODE, config::LyapunovSpectrumConfig;
                            params::AbstractVector=Float64[],
                            initial_point::Union{Nothing, AbstractVector}=nothing,
@@ -170,8 +142,6 @@ function lyapunov_spectrum(sys::ContinuousODE, config::LyapunovSpectrumConfig;
     accumulated = 0
     accumulated_time = 0.0
 
-    # One integrator advanced over each renormalization window via reinit!, avoiding a
-    # fresh ODEProblem/solve setup per interval.
     problem = ODEProblem(rhs!, z, (0.0, config.renorm_dt), pv)
     integrator = init(problem, solver; reltol=reltol, abstol=abstol,
                       save_everystep=false, save_start=false, save_end=false)
@@ -200,8 +170,7 @@ function lyapunov_spectrum(sys::ContinuousODE, config::LyapunovSpectrumConfig;
         if interval < total_intervals
             copyto!(z, 1, integrator.u, 1, dim)
             copyto!(z, dim + 1, vec(frame), 1, dim * k)
-            # Keep flow time continuous across windows so nonautonomous
-            # right-hand sides see the true t rather than a per-window reset.
+            # Time continues across the windows, for right-hand sides that depend on `t`.
             window_start = interval * config.renorm_dt
             reinit!(integrator, z; t0=window_start, tf=window_start + config.renorm_dt)
         end

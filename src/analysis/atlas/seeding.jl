@@ -1,4 +1,3 @@
-"""Build a padded local search box from sampled orbit points."""
 function _atlas_search_box(points::Vector{Vector{Float64}}, padding::Float64)
     geometry = _orbit_geometry_summary(points)
     isempty(geometry.center) && return Float64[], Float64[]
@@ -6,21 +5,10 @@ function _atlas_search_box(points::Vector{Vector{Float64}}, padding::Float64)
     return geometry.minima .- base_padding, geometry.maxima .+ base_padding
 end
 
-"""
-Derive search-box bounds from the entire reconnaissance sweep when no window-local
-cloud is available. Avoids the hardcoded `[-3, 3]` fallback that silently
-mis-seeded atlas searches on systems whose attractors live outside that box
-(Colpitts oscillators, for instance, have section states well above 3).
-
-Returns the hardcoded `[-3, 3]` only as a true last resort — when no sample
-across the whole reconnaissance produced any support points at all.
-"""
+# The fixed box is the last resort when no sample has any points, because attractors can lie far outside it.
 function _atlas_global_fallback_bounds(samples::Vector{AtlasReconSample},
                                        fallback_dim::Int,
                                        padding::Float64)
-    # Incremental append! instead of reduce(vcat, [comprehension]; init=...)
-    # avoids allocating an intermediate vector-of-vectors plus the
-    # concatenations on long reconnaissance runs.
     all_points = Vector{Vector{Float64}}()
     for sample in samples
         append!(all_points, sample.support_points)
@@ -32,7 +20,6 @@ function _atlas_global_fallback_bounds(samples::Vector{AtlasReconSample},
     return fill(-3.0, fallback_dim), fill(3.0, fallback_dim)
 end
 
-"""Extract local seed points and a search box for a candidate window."""
 function _extract_window_seed_data(window::AtlasWindow,
                                    samples::Vector{AtlasReconSample},
                                    atlas_config::AtlasConfig,
@@ -70,10 +57,8 @@ function _extract_window_seed_data(window::AtlasWindow,
     )
 end
 
-"""Create the per-period atlas neighbor-seed cache."""
 _atlas_seed_cache() = _AtlasSeedCache()
 
-"""Maximum parameter distance allowed for atlas seed reuse around one target window."""
 function _atlas_neighbor_seed_max_distance(window::AtlasWindow,
                                            cont_config::ContinuationConfig,
                                            atlas_config::AtlasConfig)
@@ -83,7 +68,6 @@ function _atlas_neighbor_seed_max_distance(window::AtlasWindow,
     return max(window_span, range_span * frac)
 end
 
-"""Return cached same-period seed hints near a recovery parameter."""
 function _atlas_cached_seed_points(seed_cache::Union{Nothing, _AtlasSeedCache},
                                   window::AtlasWindow,
                                   skeleton_param::Float64,
@@ -131,7 +115,6 @@ function _atlas_cached_seed_points(seed_cache::Union{Nothing, _AtlasSeedCache},
     )
 end
 
-"""Merge cached warm starts ahead of reconnaissance-derived seed hints."""
 function _atlas_merge_recovery_seed_points(cached_points::Union{Nothing, AbstractVector},
                                            local_points::AbstractVector,
                                            search_min::AbstractVector,
@@ -147,7 +130,6 @@ function _atlas_merge_recovery_seed_points(cached_points::Union{Nothing, Abstrac
     return _prepare_seed_points(ordered, search_min, search_max, max(4, max_points); max_points=max(8, max_points))
 end
 
-"""Append successful skeleton seeds to the atlas neighbor-seed cache."""
 function _atlas_update_seed_cache!(seed_cache::Union{Nothing, _AtlasSeedCache},
                                   period::Int,
                                   skeleton_param::Float64,
@@ -181,7 +163,6 @@ function _atlas_update_seed_cache!(seed_cache::Union{Nothing, _AtlasSeedCache},
     )
 end
 
-"""Combine lookup/store diagnostics for one atlas seed-reuse attempt."""
 function _atlas_seed_reuse_event(lookup_diag::AbstractDict{<:AbstractString, <:Any},
                                  store_diag::AbstractDict{<:AbstractString, <:Any})
     return merge(Dict{String, Any}(String(k) => v for (k, v) in pairs(lookup_diag)),
@@ -191,47 +172,30 @@ function _atlas_seed_reuse_event(lookup_diag::AbstractDict{<:AbstractString, <:A
         ))
 end
 
-"""Build a set of localized continuation retries for one window-recovery attempt."""
 function _atlas_continuation_retry_configs(cont_config::ContinuationConfig,
                                            param_min::Float64,
                                            param_max::Float64,
                                            retry_budget::Int)
     budget = max(retry_budget, 1)
     span = _atlas_interval_span(param_min, param_max)
-    # Each branch is traced across the full user-requested parameter window so the bifurcation
-    # diagram includes the unstable continuations of each orbit (e.g. the period-1 fixed point
-    # continued through its period-doubling). The trim step downstream still removes points
-    # whose minimal period collapses to a divisor.
+    # The whole requested range is traced, so that the branch includes the unstable parts of the orbit outside the
+    # window.
     local_p_min = cont_config.p_min
     local_p_max = cont_config.p_max
     configs = ContinuationConfig[]
 
-    # Global span over which continuation traces (branches are not clamped to the
-    # window). The window-relative scaling below adapts step size for narrow windows
-    # but is *floored* at the user's nominal ds/dsmax so single-sample windows don't
-    # collapse the step into PALC's `dsmin` regime and produce thousands of tiny-step
-    # segments.
     global_span = max(local_p_max - local_p_min, abs(cont_config.ds))
     for retry_idx in 1:budget
         scale = 2.0 ^ (retry_idx - 1)
-        # Suggested ds shrinks on retry to catch missed detail; never tighter than the
-        # user's `ds / scale` and never below `dsmin * 10`. Window-aware narrowing is
-        # applied only when the window has a meaningful span.
+        # Halved on every retry and adapted to a narrow window, but at least 10 dsmin to avoid very many steps.
         suggested_ds = abs(cont_config.ds) / scale
         window_targeted = span > 0 ? span / 80 : suggested_ds
         ds_mag = max(min(suggested_ds, window_targeted), cont_config.dsmin * 10)
         dsmax_mag = max(abs(cont_config.dsmax) / scale, ds_mag)
-        # Cap `max_steps` to ~30 × steps-to-cross-the-window at this step size, so a
-        # 0.056-wide P7 window doesn't get the same 800-step budget that P1 spanning
-        # [0, 1.4] needs. Clamped to [50, cont_config.max_steps] so very narrow windows
-        # still get a workable budget and the user's explicit cap is honoured.
+        # 30 times the steps needed to cross the whole range, but at least 50 and at most the configured number.
         steps_to_cross = ceil(Int, 30 * global_span / dsmax_mag)
         local_max_steps = clamp(steps_to_cross, 50, cont_config.max_steps)
-        # Keep `dsmin` at the user's setting so PALC's adapter has full freedom to
-        # follow unstable continuations through sub-bifurcations; squeezing the
-        # adapter instead drops high-period unstable extensions. Over-counting from
-        # PALC's tiny-step regime is handled downstream by `_trim_branch_to_period`
-        # (drops lower-period stretches).
+        # Not raised together with `ds`: a larger dsmin loses unstable parts of high-period branches.
         local_dsmin = cont_config.dsmin
         push!(configs, ContinuationConfig(
             p_min=local_p_min,

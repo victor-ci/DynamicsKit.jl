@@ -1,11 +1,5 @@
-"""
-Continuous-time phase portrait generation.
-"""
-
-"""Default state labels used by static plots and serialized phase portraits."""
 _default_state_names(dim::Int) = [Symbol(:x, i) for i in 1:dim]
 
-"""Convert a vector of state vectors into an `n × dim` matrix."""
 function _state_matrix(states::AbstractVector, dim::Int)
     mat = Matrix{Float64}(undef, length(states), dim)
     for (idx, state) in enumerate(states)
@@ -39,10 +33,12 @@ function _kept_trajectory(sol, dim::Int, keep_fraction::Float64)
 end
 
 """
-    phase_portrait(sys::ContinuousODE, config::PhasePortraitConfig; kwargs...) -> PhasePortraitResult
+    phase_portrait(sys::ContinuousODE, config::PhasePortraitConfig; params=Float64[], initial_point=nothing,
+                   kwargs...) -> PhasePortraitResult
 
-Integrate a continuous-time system and return the retained full-state trajectory plus
-Poincaré section crossings.
+Integrate a flow and return the last part of its trajectory together with Poincaré section crossings.
+
+See `PhasePortraitResult` for the parts that are kept.
 """
 function phase_portrait(sys::ContinuousODE, config::PhasePortraitConfig;
                         params::Vector{Float64}=Float64[],

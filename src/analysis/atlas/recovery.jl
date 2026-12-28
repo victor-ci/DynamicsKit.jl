@@ -1,4 +1,3 @@
-"""Recover candidate branches for one discrete candidate window."""
 function _recover_window_branches(sys::DiscreteMap,
                                   window::AtlasWindow,
                                   samples::Vector{AtlasReconSample},
@@ -144,7 +143,6 @@ function _recover_window_branches(sys::DiscreteMap,
     )
 end
 
-"""Recover candidate branches for one continuous candidate window."""
 function _recover_window_branches(sys::ContinuousODE,
                                   window::AtlasWindow,
                                   samples::Vector{AtlasReconSample},
@@ -231,8 +229,7 @@ function _recover_window_branches(sys::ContinuousODE,
             "ds" => retry_config.ds,
             "searchMin" => copy(seed_data.search_min),
             "searchMax" => copy(seed_data.search_max),
-            # Threaded searches report in arrival order; sorting gives the
-            # diagnostics one canonical order, so identical runs serialize identically.
+            # Threads report in any order; sorting gives equal runs equal diagnostics.
             "errors" => sort(retry_errors)
         ))
         isempty(search.branches) || break
@@ -288,7 +285,6 @@ function _recover_window_branches(sys::ContinuousODE,
     )
 end
 
-"""Return the parameter support interval of a branch."""
 function _atlas_branch_param_support(branch::BranchResult)
     points = _branch_points(branch)
     isempty(points) && return (NaN, NaN)
@@ -296,7 +292,6 @@ function _atlas_branch_param_support(branch::BranchResult)
     return (minimum(params), maximum(params))
 end
 
-"""Compute the fraction of a window covered by a branch support interval."""
 function _atlas_branch_coverage(branch::BranchResult, window::AtlasWindow)
     lo, hi = _atlas_branch_param_support(branch)
     isfinite(lo) && isfinite(hi) || return 0.0
@@ -306,12 +301,6 @@ function _atlas_branch_coverage(branch::BranchResult, window::AtlasWindow)
     return max(0.0, overlap_hi - overlap_lo) / span
 end
 
-"""Uniform auto-refine diagnostics payload.
-
-Every `_atlas_maybe_auto_refine_branch` return path emits the same key set so downstream consumers
-never have to guard for missing fields. Point counts default to the branch's current size and
-`autoRefineIntervalsDetected` to `0` for the skipped / early-exit paths.
-"""
 function _atlas_auto_refine_diag(branch::BranchResult, reason::AbstractString;
                                  applied::Bool=false,
                                  intervals::Int=0,
@@ -327,7 +316,6 @@ function _atlas_auto_refine_diag(branch::BranchResult, reason::AbstractString;
     )
 end
 
-"""Optionally densify under-resolved atlas branches before coverage is scored."""
 function _atlas_maybe_auto_refine_branch(sys::DynamicalSystem,
                                          branch::BranchResult,
                                          base_params::Vector{Float64},
@@ -339,10 +327,7 @@ function _atlas_maybe_auto_refine_branch(sys::DynamicalSystem,
     !config.auto_refine_sparse_branches && return branch, _atlas_auto_refine_diag(branch, "disabled")
     config.auto_refine_max_passes <= 0 && return branch, _atlas_auto_refine_diag(branch, "zero_pass_budget")
 
-    # Note: period-1 (fixed-point) discrete branches are intentionally NOT skipped here — sparse
-    # tails and coarse short branches occur for fixed points too, and refining them keeps coverage
-    # scoring consistent. Phase canonicalization (the genuinely period>1 step) is guarded inside
-    # `_canonicalize_branch_representatives` / `auto_refine_branch`, so it stays a no-op for period 1.
+    # Period 1 is included, because fixed-point branches also have sparse tails and coarse short parts.
     before_points = length(_branch_points(branch))
     before_intervals = if sys isa ContinuousODE
         _continuous_branch_refinement_intervals(branch, cont_config)
@@ -351,10 +336,7 @@ function _atlas_maybe_auto_refine_branch(sys::DynamicalSystem,
     end
     isempty(before_intervals) && return branch, _atlas_auto_refine_diag(branch, "well_resolved")
 
-    # Auto-refine is a best-effort densification of an already-recovered branch.
-    # If it fails (e.g. Newton cannot relocate a fixed point at the start of a
-    # refinement sub-interval), keep the un-refined branch and let the atlas
-    # continue to other windows rather than aborting the whole run.
+    # Refinement is optional: if it fails, the branch is kept as it is and the run goes on.
     refined = try
         if sys isa ContinuousODE
             auto_refine_branch(
@@ -396,17 +378,14 @@ function _atlas_maybe_auto_refine_branch(sys::DynamicalSystem,
     )
 end
 
-"""Extract a branch-point state with an explicit coordinate count."""
 function _atlas_branch_point_state(point, dim::Int)
     return [Float64(getproperty(point, Symbol(:x, idx))) for idx in 1:dim]
 end
 
-"""Resolve the parameter index traced by an atlas branch."""
 function _atlas_branch_param_index(sys::DynamicalSystem, branch::BranchResult)
     return something(findfirst(==(branch.param_name), sys.param_names), 1)
 end
 
-"""Build the local parameter vector for one branch point."""
 function _atlas_branch_local_params(sys::DynamicalSystem,
                                     branch::BranchResult,
                                     point,
@@ -416,7 +395,6 @@ function _atlas_branch_local_params(sys::DynamicalSystem,
     return inject_param(base_params, param_index, Float64(point.param), linked_param_indices)
 end
 
-"""Return phase-expanded orbit points for a discrete-map continuation point."""
 function _atlas_branch_orbit_points(sys::DiscreteMap,
                                     branch::BranchResult,
                                     point,
@@ -439,7 +417,6 @@ function _atlas_branch_orbit_points(sys::DiscreteMap,
     return orbit, true
 end
 
-"""Return phase-expanded Poincaré-section points for a continuous branch point."""
 function _atlas_branch_orbit_points(sys::ContinuousODE,
                                     branch::BranchResult,
                                     point,
@@ -477,7 +454,6 @@ function _atlas_branch_orbit_points(sys::ContinuousODE,
     return orbit, true
 end
 
-"""Return the branch point nearest to a reconnaissance parameter value."""
 function _atlas_nearest_branch_point(branch::BranchResult, param::Float64)
     points = _branch_points(branch)
     isempty(points) && return nothing, 0, Inf
@@ -494,7 +470,6 @@ function _atlas_nearest_branch_point(branch::BranchResult, param::Float64)
     return points[best_idx], best_idx, best_dist
 end
 
-"""Return a robust state scale for comparing reconnaissance and branch point clouds."""
 function _atlas_geometry_state_scale(sample::AtlasReconSample, branch_points::Vector{Vector{Float64}})
     scale = 1.0
     for cloud in (sample.support_points, branch_points)
@@ -513,7 +488,6 @@ function _atlas_geometry_state_scale(sample::AtlasReconSample, branch_points::Ve
     return max(scale, eps(Float64))
 end
 
-"""Return Euclidean distance between same-dimensional finite state points."""
 function _atlas_state_distance(a::AbstractVector, b::AbstractVector)
     length(a) == length(b) || return Inf
     total = 0.0
@@ -526,7 +500,6 @@ function _atlas_state_distance(a::AbstractVector, b::AbstractVector)
     return sqrt(total)
 end
 
-"""Return the mean nearest-neighbor distance from one point cloud to another."""
 function _atlas_mean_nearest_distance(from_points::Vector{Vector{Float64}}, to_points::Vector{Vector{Float64}})
     isempty(from_points) && return Inf
     isempty(to_points) && return Inf
@@ -539,12 +512,10 @@ function _atlas_mean_nearest_distance(from_points::Vector{Vector{Float64}}, to_p
     return total / length(from_points)
 end
 
-"""Return a symmetric point-cloud mismatch distance."""
 function _atlas_symmetric_cloud_distance(a::Vector{Vector{Float64}}, b::Vector{Vector{Float64}})
     return max(_atlas_mean_nearest_distance(a, b), _atlas_mean_nearest_distance(b, a))
 end
 
-"""Score one reconnaissance sample against nearby branch orbit phases."""
 function _atlas_geometry_sample_diagnostics(sample::AtlasReconSample,
                                            branch_orbit::Vector{Vector{Float64}},
                                            branch_point_index::Int,
@@ -582,7 +553,6 @@ function _atlas_geometry_sample_diagnostics(sample::AtlasReconSample,
     )
 end
 
-"""Compare one recovered branch with the reconnaissance orbit cloud for its window."""
 function _atlas_branch_geometry_diagnostics(sys::DynamicalSystem,
                                             branch::BranchResult,
                                             window::AtlasWindow,
@@ -695,7 +665,6 @@ function _atlas_branch_geometry_diagnostics(sys::DynamicalSystem,
     )
 end
 
-"""Return the geometric confidence weight used for interval coverage accounting."""
 function _atlas_record_geometry_score(record::AtlasBranchRecord)
     raw = get(record.diagnostics, "geometryCoverageScore", 1.0)
     raw isa Real || return 1.0
@@ -704,7 +673,6 @@ function _atlas_record_geometry_score(record::AtlasBranchRecord)
     return clamp(score, 0.0, 1.0)
 end
 
-"""Detect a local switched probe that merely retraces an existing branch segment."""
 function _atlas_branch_overlap_duplicate(candidate::BranchResult,
                                          existing::Vector{BranchResult},
                                          param_tol::Float64,
@@ -736,7 +704,6 @@ function _atlas_branch_overlap_duplicate(candidate::BranchResult,
     return false
 end
 
-"""Return weighted branch support segments that overlap a requested parameter interval."""
 function _atlas_interval_coverage_segments(param_min::Float64,
                                            param_max::Float64,
                                            branch_records::Vector{AtlasBranchRecord},
@@ -759,7 +726,6 @@ function _atlas_interval_coverage_segments(param_min::Float64,
     return segments
 end
 
-"""Return the branch support intervals that overlap a requested parameter interval."""
 function _atlas_interval_coverage_intervals(param_min::Float64,
                                             param_max::Float64,
                                             branch_records::Vector{AtlasBranchRecord},
@@ -779,7 +745,6 @@ function _atlas_interval_coverage_intervals(param_min::Float64,
     return _merge_param_intervals(intervals)
 end
 
-"""Trim recovered period-N branches before atlas coverage accounting."""
 function _atlas_trim_recovered_branches(sys::DynamicalSystem,
                                         branches::Vector{BranchResult},
                                         base_params::Vector{Float64},
@@ -821,7 +786,6 @@ function _atlas_trim_recovered_branches(sys::DynamicalSystem,
     return trimmed, diagnostics
 end
 
-"""Compute the union-based coverage fraction for one parameter interval."""
 function _atlas_interval_coverage_fraction(param_min::Float64,
                                            param_max::Float64,
                                            branch_records::Vector{AtlasBranchRecord},
@@ -857,7 +821,6 @@ function _atlas_interval_coverage_fraction(param_min::Float64,
     return clamp(covered / span, 0.0, 1.0)
 end
 
-"""Compute uncovered sub-intervals after subtracting covered intervals from one parameter interval."""
 function _atlas_uncovered_intervals(param_min::Float64,
                                     param_max::Float64,
                                     covered_intervals::Vector{Tuple{Float64, Float64}})
@@ -881,7 +844,6 @@ function _atlas_uncovered_intervals(param_min::Float64,
     return gaps
 end
 
-"""Return the union-based coverage fraction for one atlas window."""
 function _atlas_window_coverage_fraction(window::AtlasWindow, branch_records::Vector{AtlasBranchRecord})
     return _atlas_interval_coverage_fraction(window.param_min, window.param_max, branch_records, window.id, window.period)
 end

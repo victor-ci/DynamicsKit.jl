@@ -1,11 +1,25 @@
 """
     HardwareAcceptanceMismatch
 
-One measured-route observation that does not directly support a certified
-hardware-acceptance claim. `required_shift` is the smallest observed-parameter
-shift found from the computed route or certificate bounds; `margin` is the
-available local tolerance/boundary margin in the same coordinate when one can
-be read from the supplied margin field.
+A measured point whose mode differs from the computed one or that lies outside the certified range, from
+`hardware_acceptance_test`.
+
+# Fields
+- `observation_index`, `measured_parameter`, `aligned_parameter`: the point, as measured and on the computed axis.
+- `measured_mode`, `predicted_mode`: modes; `predicted_mode` is `nothing` outside the computed route.
+- `observation_status`: see `ModeSequenceAlignment`.
+- `required_shift`: change of the parameter that would remove the disagreement, in the unit of the computed axis;
+  `nothing` if the measured mode does not occur on the route.
+- `margin`, `margin_axis`: distance to the nearest regime boundary and the axis (`:a` or `:b`) along which the point
+  moves; `nothing` if not available.
+- `tolerance_probability`: probability of the nominal regime in the tolerance map, for information only; `nothing`
+  if not available.
+- `margin_status`: comparison of `required_shift` with `margin` plus `margin_slack`.
+  - `:inside_margin`, `:outside_margin`: the shift is within the margin or exceeds it.
+  - `:no_compatible_mode`: the measured mode does not occur on the route.
+  - `:outside_margin_domain`: the point lies outside the boundary map.
+  - `:margin_unavailable`, `:unresolved_margin`: no boundary map fits the parameters, or it has no distance there.
+- `message`: the disagreement as text.
 """
 struct HardwareAcceptanceMismatch
     observation_index::Int
@@ -25,17 +39,22 @@ end
 """
     HardwareAcceptanceResult
 
-Accept/reject/refuse verdict for a measured mode route checked against a
-robust-chaos certificate and optional tolerance or boundary-margin fields.
+Result of `hardware_acceptance_test`.
 
-Verdicts:
-- `:accepted`: all contrary observations are either absent or within supplied
-  margins and the certificate verdict is accepted by the configuration.
-- `:rejected`: at least one observation falsifies the certified claim, or the
-  certificate itself is explicitly fragile.
-- `:inconclusive`: evidence is insufficient but not falsifying.
-- `:refused`: the requested axis calibration or input combination is
-  underdetermined.
+# Fields
+- `verdict`: outcome of the test.
+  - `:accepted`: the certificate is accepted and every mismatch lies inside its margin.
+  - `:rejected`: the certificate is `:fragile`, a score is below its limit, or a mismatch cannot be explained by the
+    margin.
+  - `:inconclusive`: the certificate has another verdict that is not accepted, or a margin is missing.
+  - `:refused`: the parameter axes could not be calibrated.
+- `alignment`: `ModeSequenceAlignment` used; `nothing` if refused.
+- `certificate_kind`: `:band` for `RobustChaosCertificate` or `:region_result` for `RobustChaosRegionResult`.
+- `certificate_verdict`, `accepted_certificate_verdicts`: verdict of the certificate and those that are accepted.
+- `mismatches`: the disagreements, as `HardwareAcceptanceMismatch`.
+- `score`: `overall_score` of the alignment; `nothing` if refused.
+- `certificate_items`: the individual checks as dictionaries.
+- `timestamp`: time of the test.
 """
 struct HardwareAcceptanceResult
     alignment::Union{Nothing, ModeSequenceAlignment}
@@ -377,12 +396,26 @@ function _acceptance_refused(certificate::_HARDWARE_CERTIFICATE,
 end
 
 """
-    hardware_acceptance_test(alignment, certificate; boundary=nothing,
-                             tolerance=nothing, config=HardwareAcceptanceConfig())
+    hardware_acceptance_test(alignment::ModeSequenceAlignment, certificate; boundary=nothing, tolerance=nothing,
+                             config=HardwareAcceptanceConfig()) -> HardwareAcceptanceResult
+    hardware_acceptance_test(experimental::ModeSequence, predicted::OperatingMapCrossSection, certificate;
+                             assimilation_config=nothing, kwargs...) -> HardwareAcceptanceResult
 
-Compose a mode-sequence alignment with robust-chaos certificate evidence and
-optional tolerance/margin fields. Mismatched observations are named and scored
-against the local margin at their operating point.
+Check whether measured modes agree with a computed route, the modes along one line of a two-parameter map, and support
+a robust-chaos certificate.
+
+Every measured point must show the computed mode and lie in the certified range. A point that does not can still be
+accepted if a parameter shift smaller than its distance to the nearest regime boundary explains the difference.
+The range is not checked if a region certificate has other parameters than the route. The second method first aligns
+the two sequences, with the axis calibration selected in `config`. The system is not simulated.
+
+# Keyword arguments
+Selected keywords:
+- `boundary`: `RegimeBoundaryResult` that supplies the distances. Without it, a mismatch larger than `margin_slack`
+  gives `:inconclusive` or `:rejected`.
+- `tolerance`: `ToleranceMapResult`; its probabilities are reported and do not affect the verdict.
+- `assimilation_config`: `ModeAssimilationConfig` of the alignment, required with `axis_calibration=:provided`. The
+  other calibrations replace its scale and offset.
 """
 function hardware_acceptance_test(alignment::ModeSequenceAlignment,
                                   certificate::_HARDWARE_CERTIFICATE;
@@ -405,13 +438,6 @@ function hardware_acceptance_test(alignment::ModeSequenceAlignment,
     )
 end
 
-"""
-    hardware_acceptance_test(experimental, predicted, certificate; ...)
-
-Calibrate (or refuse to calibrate) a measured mode sequence, align it to a
-computed operating-map route, then run `hardware_acceptance_test` on the
-resulting alignment.
-"""
 function hardware_acceptance_test(experimental::ModeSequence,
                                   predicted::OperatingMapCrossSection,
                                   certificate::_HARDWARE_CERTIFICATE;
@@ -443,6 +469,11 @@ function hardware_acceptance_test(experimental::ModeSequence,
     )
 end
 
+"""
+    hardware_acceptance_summary(result::HardwareAcceptanceResult) -> NamedTuple
+
+Return the verdicts, the score and the number of mismatches inside, outside and without a margin.
+"""
 function hardware_acceptance_summary(result::HardwareAcceptanceResult)
     return (
         verdict=result.verdict,

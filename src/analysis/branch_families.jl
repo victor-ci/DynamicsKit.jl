@@ -6,9 +6,10 @@ const _BASIN_PARAM_TOLERANCE_GRID_FRACTION = 0.55
 """
     BranchFamilyAssignment
 
-Conservative geometric family assignment for a continuation branch. `family_id`
-is stable within one assignment pass and groups branches whose sampled
-Poincaré-orbit geometry overlaps within tolerance.
+Family of one continuation branch, from `branch_family_assignments`.
+
+`family_index` and `family_id` are comparable only within one call. `confidence` falls from 1 for matching
+branches at zero distance to 0 at the tolerance; it is also 1 for a branch without a match.
 """
 struct BranchFamilyAssignment
     branch_index::Int
@@ -22,10 +23,10 @@ end
 """
     BranchBasinAssignment
 
-Classification of a continuation branch against an observed brute-force
-attractor cloud. `basin_id == "observed"` means sampled branch orbits are
-geometrically represented in the supplied brute-force result; `unobserved`
-means the branch was continued but was not reached by that brute-force seed.
+Whether one continuation branch appears in a brute-force sweep, from `branch_basin_assignments`.
+
+`basin_index` is 1 and `basin_id` is `"observed"` if it does, otherwise 0 and `"unobserved"`. `confidence` falls
+from 1 at zero distance to 0 at the tolerance.
 """
 struct BranchBasinAssignment
     branch_index::Int
@@ -211,11 +212,13 @@ end
 """
     branch_family_assignments(sys, branches; kwargs...) -> Vector{BranchFamilyAssignment}
 
-Infer conservative attractor-family IDs for continuation branches from sampled
-orbit geometry. Branches are only compared when they share the same minimal
-period by default; this avoids scientifically unsafe claims that a period-doubled
-child is the same attractor as its parent unless explicit lineage is supplied by
-a caller. The returned vector is ordered like `branches`.
+Group continuation branches whose orbits lie close together into families, in the order of `branches`.
+
+Each branch is sampled at up to `sample_count` points. Two branches match if their parameter ranges overlap
+by at least `min_overlap_fraction` of the shorter range and the median distance between their orbits is at most
+`distance_tolerance`. This is the root-mean-square distance divided by the span of the orbit, or by 1 if the span
+is smaller. Branches of different period never match, even with `same_period_only=false`. `params` is required for
+a map.
 """
 function branch_family_assignments(sys::DynamicalSystem,
                                    branches::AbstractVector{<:BranchResult};
@@ -303,8 +306,7 @@ function _basin_param_tolerance(params::AbstractVector{<:Real})
     gaps = diff(unique_params)
     finite_gaps = [gap for gap in gaps if isfinite(gap) && gap > 0]
     isempty(finite_gaps) && return Inf
-    # Slightly more than half a grid step captures the nearest brute-force slice
-    # despite roundoff while avoiding accidental matches to neighbouring slices.
+    # Slightly more than half a step finds the nearest sweep value despite rounding, without reaching further ones.
     return _BASIN_PARAM_TOLERANCE_GRID_FRACTION * median(finite_gaps)
 end
 
@@ -355,12 +357,16 @@ function _basin_sample_distance(sample::_BranchFamilySample,
 end
 
 """
-    branch_basin_assignments(sys, branches, brute_force; kwargs...) -> Vector{BranchBasinAssignment}
+    branch_basin_assignments(sys, branches, brute_force::BruteForceResult; kwargs...) -> Vector{BranchBasinAssignment}
 
-Classify branches by whether their sampled orbits match the attractor cloud
-observed by a supplied brute-force run. This does **not** infer every basin of
-the dynamical system; it identifies the basin reached by that brute-force seed
-versus continued branches that are not represented in that observed trajectory.
+Check for each branch whether its orbits appear among the points of a brute-force sweep, in the order of
+`branches`.
+
+A branch is observed if the median distance of its sampled orbits to the sweep is at most `distance_tolerance`,
+in units of the orbit span or 1 if the span is smaller. An unobserved branch was not reached from the start point
+of this sweep or lies outside its parameter range; other basins are not examined. `param_tolerance` limits the
+parameter distance to the sweep values used, by default to slightly more than half a step. `params` is required
+for a map.
 """
 function branch_basin_assignments(sys::DynamicalSystem,
                                   branches::AbstractVector{<:BranchResult},

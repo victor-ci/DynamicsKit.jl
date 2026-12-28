@@ -1,7 +1,3 @@
-"""
-Largest-Lyapunov-Exponent diagnostics promoted to public library APIs.
-"""
-
 function _lyapunov_params(sys::DiscreteMap, config::LyapunovConfig, varied_value::Float64)
     required_len = max(
         length(sys.param_names),
@@ -44,17 +40,6 @@ function _lyapunov_params(sys::ContinuousODE, config::LyapunovConfig, varied_val
     return params
 end
 
-"""
-Classify a Lyapunov estimate purely in terms of the estimation-status code space
-(`_MAP_LYAPUNOV_ESTIMATION_STATUS_CODE_BY_SYMBOL`) and the classification code space
-(`_MAP_LYAPUNOV_STATUS_CODE_BY_SYMBOL`, the return value) — no `Symbol` in or out, so this is safe to
-call from inside a `@kernel` body (the direct-field GPU kernel in `gpu_kernels.jl`). CPU-only callers
-convert their `Symbol` estimation status to a code with `_map_lyapunov_estimation_status_code` first,
-and the returned code back to a `Symbol` with `_map_lyapunov_status_symbol` if a `Symbol` is needed.
-Built from the same named code constants as `_map_lyapunov_classification` (`map_diagnostics.jl`), the
-single source of truth for this code space (see the constants block above
-`_MAP_LYAPUNOV_STATUS_CODE_BY_SYMBOL`).
-"""
 @inline function _lyapunov_point_classification(exponent::Float64, estimation_status_code::Int, neutral_tolerance::Float64)
     estimation_status_code == _LYAPUNOV_ESTIMATION_STATUS_COLLAPSED && return _LYAPUNOV_STATUS_PERIODIC
     estimation_status_code == _LYAPUNOV_ESTIMATION_STATUS_OK || return _LYAPUNOV_STATUS_UNRESOLVED
@@ -64,21 +49,20 @@ single source of truth for this code space (see the constants block above
     return _LYAPUNOV_STATUS_PERIODIC
 end
 
-"""
-Exponent method a `lyapunov_diagram` of a `DiscreteMap` runs with `config`, resolved once at the
-first sweep value and the initial point. Certificates call this too, so they record the method the
-diagram used.
-"""
+# Resolved at the first sweep value. Certificates call this too, so that they record the method of the diagram.
 _lyapunov_diagram_method(sys::DiscreteMap, config::LyapunovConfig, x0::SVector) =
     _resolve_map_lyapunov_method(sys, config.method, _lyapunov_params(sys, config, config.param_min), x0)
 
 """
-    lyapunov_diagram(sys, config::LyapunovConfig; kwargs...) -> LyapunovDiagramResult
+    lyapunov_diagram(sys, config::LyapunovConfig; initial_point=nothing, kwargs...) -> LyapunovDiagramResult
 
-Sweep one bifurcation parameter and estimate the largest Lyapunov exponent at each sample. For a
-`DiscreteMap` the estimator follows `config.method`: with `:auto` it is the tangent map through the
-forward-mode Jacobian when the map accepts dual numbers, and the two-trajectory estimator otherwise.
-For a `ContinuousODE` it is the two-trajectory Poincaré-return estimator.
+Estimate the largest Lyapunov exponent along a one-parameter sweep.
+
+The exponent is per iteration for a map and per Poincaré return for a flow. `LyapunovConfig` describes the methods;
+`:auto` is resolved at the first parameter value and then used for the whole sweep.
+
+An exponent of `-Inf` has the status `:collapsed`: the orbit is superstable, or the two trajectories merged to
+rounding error. With any status except `:ok` and `:collapsed` it is `NaN` or an average over fewer samples.
 """
 function lyapunov_diagram(sys::DiscreteMap, config::LyapunovConfig;
                           initial_point::Union{Nothing, AbstractVector}=nothing)
@@ -176,31 +160,6 @@ function lyapunov_diagram(sys::ContinuousODE, config::LyapunovConfig;
     )
 end
 
-"""
-    lyapunov_field(sys, config::BifurcationMapConfig; kwargs...) -> LyapunovFieldResult
-    lyapunov_field(result::LyapunovFieldResult) -> LyapunovFieldResult
-    lyapunov_field(result::BifurcationMapResult) -> LyapunovFieldResult
-
-Estimate a direct 2D largest-Lyapunov-exponent field over the parameter plane, or
-return the first-class Lyapunov layer carried by a 2D bifurcation-map result.
-
-For `sys::DiscreteMap`, `backend` optionally runs the (always cell-independent) sweep on a GPU; see
-[`ComputeBackend`](@ref). The result's `compute_backend` field records what actually ran. The
-estimator follows `config.lyapunov_method`: with `:auto` it is the tangent map through the
-forward-mode Jacobian when the map accepts dual numbers and a short check against the
-two-trajectory estimator agrees at the first cell, and the two-trajectory estimator otherwise.
-The method is resolved once for the whole field and recorded in `lyapunov_method`.
-
-For `sys::ContinuousODE`, the default method (`:auto`) is the **variational** estimator: each cell
-integrates one augmented trajectory through the first variational equation and applies the return-time
-correction at each Poincaré section return, normalizing the accumulated log-stretch by physical flow
-time. The result is the largest transverse Lyapunov exponent, directly comparable to
-`lyapunov_spectrum`'s leading transverse exponent. Pass `lyapunov_method=:two_trajectory` in
-`config` (via [`BifurcationMapConfig`](@ref)) to use the legacy cheap-screen estimator instead.
-GPU acceleration of the variational path is available for built-in systems that provide an
-out-of-place `SVector` RHS and a constant section normal; `AutoBackend()` falls back to CPU when
-these are absent (e.g. imported user systems). The explicit `:two_trajectory` method is always CPU-only.
-"""
 function _validate_direct_lyapunov_field_config(config::BifurcationMapConfig)
     config.a_index != config.b_index || throw(ArgumentError(
         "lyapunov_field requires two distinct parameter axes; got a_index=$(config.a_index) and b_index=$(config.b_index)."
@@ -231,16 +190,15 @@ end
 """
     LyapunovCellGrid(na, nb)
 
-In/out per-cell state for a direct `lyapunov_field` sweep (sweep cache hook): exponent / status /
-sample arrays + a `known` mask. Pre-seed cached cells, pass via `lyapunov_field(...; cells=grid)`;
-the sweep fills the not-`known` cells in place and you read the grid back (e.g. to store a cache entry).
+Grid that `lyapunov_field` fills in place when it is passed as `cells`. Cells already marked in `known` are skipped
+and keep their values.
 """
 mutable struct LyapunovCellGrid
     exponents::Matrix{Float64}
     status_codes::Matrix{Int}
     estimation_status_codes::Matrix{Int}
     sample_counts::Matrix{Int}
-    known::Matrix{Bool}   # Matrix{Bool}, not BitMatrix: threaded sweeps write distinct cells concurrently
+    known::Matrix{Bool}   # see `BasinsCellGrid`
 end
 
 function LyapunovCellGrid(na::Int, nb::Int)
@@ -255,6 +213,22 @@ function _lyapunov_field_storage(cells::Union{Nothing, LyapunovCellGrid}, na::In
     return cells
 end
 
+"""
+    lyapunov_field(sys, config::BifurcationMapConfig; kwargs...) -> LyapunovFieldResult
+    lyapunov_field(result) -> LyapunovFieldResult
+
+Estimate the largest Lyapunov exponent at every point of a two-parameter grid, or return the field already
+stored in `result`.
+
+The exponent is per iteration for a map. For a flow it is per unit of time with the variational method and per
+Poincaré return with `:two_trajectory`. The variational method removes the neutral direction along the
+trajectory, so its result is the largest transverse exponent: the largest one of `lyapunov_spectrum` apart from the
+zero along the flow. The choice of method is described at `BifurcationMapConfig`; the result stores the method and
+the normalisation used.
+
+`backend` runs the sweep on a GPU, see `ComputeBackend`. A flow needs an out-of-place right-hand side and a
+constant section normal for that, and `:two_trajectory` always runs on the CPU.
+"""
 function lyapunov_field(sys::DiscreteMap, config::BifurcationMapConfig;
                         initial_point::Union{Nothing, AbstractVector}=nothing,
                         cells::Union{Nothing, LyapunovCellGrid}=nothing,
@@ -302,7 +276,7 @@ function lyapunov_field(sys::DiscreteMap, config::BifurcationMapConfig;
             for idx in chunks[chunk_idx]
                 i = ((idx - 1) % length(a_vals)) + 1
                 j = ((idx - 1) ÷ length(a_vals)) + 1
-                (cells !== nothing && cells.known[i, j]) && continue   # cache hook: skip pre-seeded cells
+                (cells !== nothing && cells.known[i, j]) && continue
                 params = map_params_from_buffer!(param_buffer, param_template, a_indices, b_indices, a_vals[i], b_vals[j])
                 estimate = _estimate_discrete_map_largest_lyapunov(
                     sys,
@@ -353,13 +327,10 @@ function lyapunov_field(sys::ContinuousODE, config::BifurcationMapConfig;
             "PoincareSection.constant_normal must contain only finite values."))
     end
 
-    # Resolve effective method: :auto → :variational for ContinuousODE.
     method = config.lyapunov_method === :auto ? :variational : config.lyapunov_method
     method in (:variational, :two_trajectory) || throw(ArgumentError(
         "Unknown lyapunov_method $(repr(method)) for ContinuousODE; use :auto, :variational, or :two_trajectory."))
 
-    # GPU is only available for the variational path (independent per-cell augmented trajectories).
-    # The two-trajectory method is coupled and always runs on the CPU.
     if method === :two_trajectory
         isa(backend, GPUBackend) && throw(ArgumentError(
             "lyapunov_field with lyapunov_method=:two_trajectory uses coupled trajectories and is " *
@@ -368,7 +339,6 @@ function lyapunov_field(sys::ContinuousODE, config::BifurcationMapConfig;
         return _lyapunov_field_continuous_two_trajectory(sys, config, initial_point, solver, reltol, abstol, cells)
     end
 
-    # Variational path: check GPU eligibility and dispatch.
     ka_backend, vendor = _resolve_variational_lyapunov_gpu_backend(backend, sys, "lyapunov_field (variational)")
     if ka_backend !== nothing
         return _lyapunov_field_continuous_variational_gpu(
@@ -471,7 +441,7 @@ function _lyapunov_field_continuous_variational_gpu(sys::ContinuousODE, config::
         "lyapunov_field (variational GPU): sys.section.constant_normal is a zero vector."))
     dim = sys.dim
 
-    # Compute a canonical initial tangent vector in the section's tangent plane.
+    # Same start vector as in `_estimate_variational_continuous_lyapunov`.
     v0 = zeros(Float64, dim)
     for k in 1:dim
         v0[k] = 1.0
@@ -487,7 +457,6 @@ function _lyapunov_field_continuous_variational_gpu(sys::ContinuousODE, config::
     all(iszero, v0) && throw(ArgumentError(
         "lyapunov_field (variational GPU): could not find a tangent vector orthogonal to the section normal."))
 
-    # Collect uncached cells, solve ensemble on GPU, write back results.
     na = length(a_vals); nb = length(b_vals)
     cell_indices = Vector{Tuple{Int,Int}}()
     for j in 1:nb, i in 1:na

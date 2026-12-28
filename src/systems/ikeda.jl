@@ -1,41 +1,22 @@
 """
-Ikeda map: a 2D discrete-time iteration that models the field amplitude in an
-optical ring cavity. In the (x, y) real-part / imaginary-part formulation:
-
-    t_n     = a - b / (1 + x_n^2 + y_n^2)
-    x_{n+1} = 1 + u * (x_n * cos(t_n) - y_n * sin(t_n))
-    y_{n+1} = u * (x_n * sin(t_n) + y_n * cos(t_n))
-
-Standard "chaotic" parameter set: `a = 0.4`, `b = 6.0`, `u = 0.9`.
-Standard "regular" set: same `(a, b)` with `u ≈ 0.5–0.7`.
-
-Original optical-cavity reference:
-    K. Ikeda, "Multiple-valued stationary state and its instability of the
-    transmitted light by a ring cavity system", Opt. Commun. 30 (1979) 257–261.
-    K. Ikeda, H. Daido, O. Akimoto, "Optical turbulence: chaotic behavior of
-    transmitted light from a ring cavity", Phys. Rev. Lett. 45 (1980) 709–712.
-
-The discrete real-amplitude form used here follows:
-    S. M. Hammel, C. K. R. T. Jones, J. V. Moloney, "Global dynamical behavior
-    of the optical field in a ring cavity", J. Opt. Soc. Am. B 2 (1985) 552–564.
-    https://doi.org/10.1364/JOSAB.2.000552
-"""
-
-"""
     ikeda_map(; a=0.4, b=6.0) -> DiscreteMap
 
-Create an Ikeda map with the two phase-law constants held fixed by the
-constructor. The bifurcation parameter is the loss/feedback magnitude `u`.
+Create the Ikeda map of the light field in an optical ring cavity. The state `[x, y]` is the complex field
+amplitude.
 
-`u` is the primary parameter swept in the literature: the trivial fixed point
-loses stability through a period-doubling cascade as `u` is increased from
-about `0.5` toward `≈ 0.9` (chaos), with documented periodic windows in
-between.
+    t  = a - b/(1 + x² + y²)
+    x' = 1 + u (x cos t - y sin t)
+    y' = u (x sin t + y cos t)
 
-To enable 2-D parameter maps and continuation in either of the phase-law
-constants, all three of `(u, a, b)` are exposed as bifurcation parameters in
-the returned `DiscreteMap` (the constructor's `a`, `b` just set their default
-values).
+The parameters are `[u, a, b]`: the feedback per round trip and two phase constants, which can be left out and
+then take the values of the keywords.
+
+At the default constants the fixed point, `(1, 0)` at `u = 0`, doubles its period near `u = 0.40`. The cascade
+ends in chaos near 0.65, and `u = 0.9` gives the well-known chaotic attractor.
+
+# References
+- S. M. Hammel, C. K. R. T. Jones, J. V. Moloney, "Global dynamical behavior of the optical field in a ring
+  cavity", J. Opt. Soc. Am. B 2 (1985), https://doi.org/10.1364/JOSAB.2.000552
 """
 function ikeda_map(; a::Float64=0.4, b::Float64=6.0)
     f = function(x, p)

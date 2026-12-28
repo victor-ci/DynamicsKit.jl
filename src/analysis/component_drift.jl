@@ -14,8 +14,6 @@ Result of `component_drift`.
 - `follow`: whether each circuit was also started from its states at the previous condition.
 - `refinement`: number of conditions and of surviving circuits before the steps were halved and after
   each halving.
-
-`surviving_fraction` and `first_failures` evaluate the result.
 """
 struct ComponentDriftResult
     at_reference::ComponentMonteCarloResult
@@ -144,34 +142,29 @@ end
 """
     component_drift(build, parts, conditions, config=OperatingPointConfig(); accept,
                     reference=first(conditions), n=1000, seed=1, follow=true, max_halvings=3, kwargs...)
+        -> ComponentDriftResult
     component_drift(build, values, conditions, config=OperatingPointConfig(); accept, kwargs...)
         -> ComponentDriftResult
 
-Follow the circuits accepted at the `reference` condition while the condition, for example the temperature or
-the operating hours, changes, and record where each one is first rejected.
+Follow circuits through a changing condition, such as the temperature or the operating hours, and record where each
+one is first rejected.
 
-`build(v, condition)` receives the part values and the condition and returns `(system, parameters)`; the
-dependence of the parts on the condition is written there. `conditions` are numbers, and `reference` must
-be one of them. `parts`, `values`, `n`, `seed` and the remaining keywords are those of
-`component_monte_carlo`, except `circuits_per_lot`: every circuit is built from different lots. `accept` is
-the rule described in `accepted_fraction`.
+`build(v, condition)` receives the part values and the condition and returns `(system, parameters)`. `parts` and
+`values` are those of `component_monte_carlo`. All circuits are classified at `reference`. Those accepted there are
+followed towards smaller and larger conditions until they are rejected.
 
-All circuits are classified at the reference. Each accepted circuit is then followed from there towards
-smaller and larger conditions until it is rejected for the first time. At every condition it is started from
-its initial states, like a circuit switched on at that condition. With `follow=true` it is also started from
-its final states at the previous condition, like a circuit that stays switched on. It must be accepted from
-every start. The carried-over states are displaced by a hundredth of the closure tolerance, because noise
-would move a real circuit away from an orbit that has become unstable.
+A circuit that is rejected only between two conditions, for example in a narrow periodic window, is missed. Too
+large a step can also reject a circuit that would follow its regime in smaller steps. The steps are therefore
+halved until the fraction of survivors changes by less than half the width of its 95 % interval.
 
-A circuit that is rejected only between two conditions, for example in a narrow periodic window, is missed.
-With `follow=true`, a step that is too large can also reject a circuit, because the carried-over state then
-lies in the basin of another regime. The steps are therefore halved, at most `max_halvings` times. Halving
-stops earlier when the change in the number of survivors plus the number of circuits rejected only from a
-carried-over state, divided by the number accepted at the reference, is less than half the width of the
-95 % interval.
-
-Without halving, up to `2n` operating points are classified per condition with one initial state. Three
-halvings take up to 12 times as many, so try a small `n` and `max_halvings=0` first.
+# Keyword arguments
+Selected keywords:
+- `accept`: rule described in `accepted_fraction`. It must hold for every start.
+- `reference`: one of the `conditions`.
+- `follow`: start each circuit also from its final states at the previous condition, like a circuit that stays
+  switched on. These states are displaced slightly, as noise would do. `false` starts only from the initial states.
+- `max_halvings`: limit of the halvings. Three can take 12 times as long as none, so try `0` and a small `n` first.
+- `kwargs`: those of `component_monte_carlo`, except `circuits_per_lot`; every circuit is built from different lots.
 
 # Example
 ```julia
@@ -223,6 +216,8 @@ function _component_drift(build, drawn, conditions, config; accept, reference::R
         drawn.source; initial_points=initial_points, label=label, settings...)
     result = _drift_at_reference(accept, at_reference, grid, Float64(reference), follow)
     _follow_circuits!(result, accept, build_at, starts, config; settings...)
+    # Stops when the change of the survivors plus the circuits rejected only from a carried-over state is less than
+    # half the width of the interval.
     for _ in 1:max_halvings
         before = surviving_fraction(result)
         before.survived + _undecided(result) == 0 && break
@@ -238,7 +233,7 @@ end
 """
     surviving_fraction(result::ComponentDriftResult; confidence=0.95) -> NamedTuple
 
-Fraction of the circuits accepted at the reference that stay accepted at every condition tested.
+Compute the fraction of the circuits accepted at the reference that stay accepted at every condition tested.
 
 A circuit that is rejected only between two tested conditions is counted as surviving, so the true fraction
 can be smaller. It can be larger if circuits were rejected only from a carried-over state (`from_previous`
@@ -270,7 +265,7 @@ end
 """
     first_failures(result::ComponentDriftResult) -> Vector{NamedTuple}
 
-First rejection of each circuit on either side of the reference. A circuit rejected on both sides has two
+List the first rejection of each circuit on either side of the reference. A circuit rejected on both sides has two
 entries.
 
 The parameters at which a circuit fails are `build(part_values(result.at_reference, circuit), first_rejected)`.

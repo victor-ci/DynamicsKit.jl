@@ -1,19 +1,6 @@
-# Projection primitives for connecting-orbit continuation.
-#
-# The endpoints of a truncated connecting orbit are pinned to the linear
-# stable/unstable subspaces of the source and target saddles. These helpers
-# solve the saddle equilibria, build real orthonormal bases of the invariant
-# subspaces (frozen to `Float64` because `eigen`/`schur` do not accept
-# `ForwardDiff.Dual` matrices), and evaluate the standard HomCont eigenvalue
-# test functions from the saddle spectrum.
+# Equilibria, invariant subspaces and eigenvalue test functions for connecting orbits.
 
-"""
-    _ode_field(sys) -> (u, p) -> du
-
-Wrap an in-place `ContinuousODE` right-hand side as an out-of-place, autonomous
-field usable under ForwardDiff. The wrapped closure promotes the element type so
-it can be differentiated with respect to either the state or the parameters.
-"""
+# The field is evaluated at t = 0, so only autonomous systems are supported.
 function _ode_field(sys::ContinuousODE)
     f! = sys.f
     return function (u::AbstractVector, p::AbstractVector)
@@ -24,20 +11,9 @@ function _ode_field(sys::ContinuousODE)
     end
 end
 
-"""
-    _field_jacobian(field, x, p) -> Matrix
-
-State Jacobian `∂field/∂x` at `(x, p)` via ForwardDiff.
-"""
 _field_jacobian(field, x::AbstractVector, p::AbstractVector) =
     ForwardDiff.jacobian(u -> field(u, p), x)
 
-"""
-    _solve_saddle(field, x0, p; tol, maxiter) -> (x, converged, residual)
-
-Damped Newton solve of `field(x, p) = 0` seeded at `x0`. Returns the refined
-equilibrium, a convergence flag, and the final residual norm.
-"""
 function _solve_saddle(field, x0::AbstractVector, p::AbstractVector;
                        tol::Float64=1e-11, maxiter::Int=100)
     x = collect(float.(x0))
@@ -70,13 +46,6 @@ function _solve_saddle(field, x0::AbstractVector, p::AbstractVector;
     return x, converged, rnorm
 end
 
-"""
-    _hyperbolic_split(A; tol) -> (n_stable, n_unstable, spectral_gap)
-
-Count stable/unstable eigenvalues of `A` and report the smallest `|Re λ|`
-(the distance to non-hyperbolicity). Throws when an eigenvalue sits on the
-imaginary axis within `tol`.
-"""
 function _hyperbolic_split(A::AbstractMatrix; tol::Float64=1e-8)
     vals = eigvals(Matrix{Float64}(A))
     reparts = real.(vals)
@@ -91,16 +60,9 @@ function _hyperbolic_split(A::AbstractMatrix; tol::Float64=1e-8)
     return ns, nu, gap
 end
 
-"""
-    _left_invariant_bases(A; tol) -> (Ws, Wu, ns, nu)
-
-Real orthonormal bases of the stable (`Ws`) and unstable (`Wu`) *left* invariant
-subspaces of `A`, i.e. the invariant subspaces of `Aᵀ`. Because the stable-left
-subspace is orthogonal to the unstable-right subspace, the boundary condition
-`Wsᵀ (u − x) = 0` forces `u − x` into the unstable subspace of `A`, and
-`Wuᵀ (u − x) = 0` forces it into the stable subspace. Real Schur ordering keeps
-the bases real even for saddle-focus spectra.
-"""
+# Orthonormal bases of the stable (Ws) and unstable (Wu) invariant subspaces of Aᵀ. Wsᵀ(u - x) = 0 puts u - x into
+# the unstable subspace of A, Wuᵀ(u - x) = 0 into the stable one. The ordered real Schur form keeps the bases real
+# for complex eigenvalues.
 function _left_invariant_bases(A::AbstractMatrix; tol::Float64=1e-8)
     Af = Matrix{Float64}(A)
     ns, nu, _ = _hyperbolic_split(Af; tol=tol)
@@ -114,20 +76,13 @@ function _left_invariant_bases(A::AbstractMatrix; tol::Float64=1e-8)
     return Ws, Wu, ns, nu
 end
 
-"""
-    _leading_eigen(A) -> NamedTuple
-
-Sorted eigen-decomposition of `A` with the leading (closest to the imaginary
-axis) stable and unstable eigenvalues/eigenvectors extracted, plus strong
-(farthest) eigenvectors used by the flip test functions.
-"""
 function _leading_eigen(A::AbstractMatrix)
     E = eigen(Matrix{Float64}(A))
     vals = E.values
     vecs = E.vectors
     stable_idx = findall(<(0), real.(vals))
     unstable_idx = findall(>(0), real.(vals))
-    # Leading = closest to axis; strong = farthest.
+    # Nearest to the imaginary axis first.
     sort!(stable_idx; by=i -> real(vals[i]), rev=true)
     sort!(unstable_idx; by=i -> real(vals[i]))
     leading_stable = isempty(stable_idx) ? nothing : vals[stable_idx[1]]
@@ -142,26 +97,10 @@ function _leading_eigen(A::AbstractMatrix)
     )
 end
 
-# Real part helper tolerant of real or complex eigenvalues.
 _re(x) = real(x)
 
-"""
-    _eigen_test_functions(A) -> Dict{Symbol, Tuple{Float64, Symbol}}
-
-Evaluate the HomCont saddle-quantity test functions from the source Jacobian
-spectrum. `μ₁` is the leading stable eigenvalue and `λ₁` the leading unstable
-eigenvalue. Sign changes of these smooth functions along the locus mark the
-corresponding codimension-two homoclinic events.
-
-Each entry maps a test-function code to `(value, status)` where `status` is
-`:available` for well-defined tests, `:degenerate` when the computation is
-meaningful but the geometry is complex (focus spectrum for an eigenvalue test
-that assumes real parts only), or `:unavailable` when the spectrum cannot
-support the test. Double-real tests (`:drs`, `:dru`, `:tls`, `:tlu`) are only
-computed for real eigenvalues; complex conjugate pairs in the
-relevant half-plane make the test `:unavailable` because equal real parts of a
-conjugate pair do not constitute a double-real degeneracy.
-"""
+# Returns code => (value, status); the functions are listed at `homoclinic_special_point_label`. The status is
+# `:available`, or `:unavailable` with NaN if a double-eigenvalue test finds fewer than two real eigenvalues.
 function _eigen_test_functions(A::AbstractMatrix)
     info = _leading_eigen(A)
     tests = Dict{Symbol, Tuple{Float64, Symbol}}()
@@ -178,14 +117,11 @@ function _eigen_test_functions(A::AbstractMatrix)
     else
         tests[:nns] = (reμ1 + reλ1, :available)
     end
-    # Shilnikov saddle quantity and Bogdanov-Takens degeneration.
     μ1_focus && (tests[:sh] = (reμ1 + reλ1, :available))
     tests[:bt] = (reμ1 * reλ1, :available)
     tests[:nch] = (reμ1, :available)
 
-    # Double-real tests are only valid for genuinely real eigenvalues.
-    # A complex conjugate pair has the same real part but is not a double-real
-    # degeneracy — computing the difference would give 0 and trigger a false event.
+    # The real parts of a complex pair are equal, so their difference of 0 would give a false event.
     _is_real_eig(v) = abs(imag(v)) <= 1e-9
     stable_vals = info.values[info.stable_idx]
     unstable_vals = info.values[info.unstable_idx]

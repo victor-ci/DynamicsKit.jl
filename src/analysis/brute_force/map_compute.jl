@@ -146,14 +146,8 @@ function _process_continuous_map_tile!(periodicity::AbstractMatrix{Int},
     return (resets=reset_count, invalid_resets=invalid_reset_count)
 end
 
-"""
-Per-chunk body of the fixed-seed CPU sweep for `_bifurcation_map(::ContinuousODE, ...)`, called once
-per `Threads.@threads` task from a dedicated function barrier. Each call gets its own local
-`param_buffer`: a plain function local is never boxed across separate invocations, unlike a variable
-that is merely assigned inside a `Threads.@threads` loop body sharing a lexical scope with a sibling
-branch's assignment to a same-named variable (see the GPU-host branch immediately above the call site,
-which now uses a distinctly-named buffer for exactly this reason).
-"""
+# A separate function gives each task its own `param_buffer`. Inside `_bifurcation_map`, a name that another branch
+# also assigns would be captured as one `Core.Box` shared by all tasks, which is a data race.
 function _process_continuous_map_fixed_chunk!(periodicity::AbstractMatrix{Int},
                                                status_codes::AbstractMatrix{Int},
                                                closure_errors::AbstractMatrix{Float64},
@@ -178,13 +172,13 @@ function _process_continuous_map_fixed_chunk!(periodicity::AbstractMatrix{Int},
                                                abstol::Float64,
                                                multistability_enabled::Bool,
                                                multistability_seeds,
-                                               cells,   # Union{Nothing, MapCellGrid}; untyped here since MapCellGrid is declared later in this file
+                                               cells,   # `MapCellGrid` is defined further down
                                                chunk::UnitRange{Int})
     param_buffer = copy(param_template)
     for idx in chunk
         i = ((idx - 1) % na) + 1
         j = ((idx - 1) ÷ na) + 1
-        (cells !== nothing && cells.known[i, j]) && continue   # cache hook: skip pre-seeded (cached) cells
+        (cells !== nothing && cells.known[i, j]) && continue
         p = map_params_from_buffer!(param_buffer, param_template, a_indices, b_indices, a_vals[i], b_vals[j])
         result = if multistability_enabled
             seed_results = [
@@ -261,14 +255,7 @@ function _closure_period(base, candidate, period::Int, precision::Float64, base_
     return closure.error < closure.threshold ? period : 0
 end
 
-"""
-Non-allocating numeric core of discrete-map period detection: transient-then-closure search, shared
-verbatim by the CPU sweep and the GPU kernel (`gpu_kernels.jl`) so the two never drift apart. Takes the
-bare map function `f` (not `sys`) and returns only plain numbers/`SVector` — no `Dict`, `String`, or
-`Symbol`, and no heap allocation — so the whole return value is `isbits` and safe to call from inside a
-`KernelAbstractions.@kernel`. `status` is an integer code in `_MAP_STATUS_CODE_BY_SYMBOL`'s space;
-convert to the public `Symbol` with `_map_status_symbol` at a CPU host boundary.
-"""
+# Called by the CPU sweep and by the GPU kernels, so it must not allocate and returns integer codes.
 @inline function _detect_discrete_map_period_core(f::F,
                                                    params,
                                                    x0::SVector{D, Float64},
@@ -537,13 +524,8 @@ function _detect_continuous_poincare_period(sys::ContinuousODE, params::Abstract
     cb = CallbackSet(section_cb, state_cb)
     prob = ODEProblem(sys.f, u0, (0.0, local_tmax), collect(Float64, params))
 
-    # save_*=false is intentional: this detector never reads states from `sol`.
-    # final_point and final_time are captured in `on_crossing!` (on every Poincaré
-    # crossing) and in the state-termination callback (on divergence), so they hold
-    # the last *section crossing* — the on-section point neighbor seeding and the
-    # Lyapunov estimator need — not the off-section solver endpoint at local_tmax.
-    # If no crossing ever fires, final_point stays at the warmed-up start (u0), which
-    # is the correct fallback when the orbit never reaches the section.
+    # Nothing is saved: the callbacks keep the last section crossing in `final_point`. Neighbour seeding and the
+    # Lyapunov estimate need a point on the section, and the end point of the integration is not.
     sol = try
         solve(
             prob,
@@ -590,11 +572,8 @@ function _detect_continuous_poincare_period(sys::ContinuousODE, params::Abstract
         ) : result
     end
     solver_retcode[] = Symbol(sol.retcode)
-    # final_time is captured per crossing (and by the state-termination callback on
-    # divergence), so it is only still NaN when no crossing ever fired and the orbit
-    # did not diverge. Prefer the integration horizon only when the solver genuinely
-    # reached it; for an early/failed exit (MaxIters, DtLessThanMin, …) leave the time
-    # unknown rather than misreporting a full-horizon end time.
+    # Still `NaN` if there was no crossing and no divergence. A solver that stopped early did not reach `local_tmax`,
+    # so the time stays unknown.
     final_time[] = isfinite(final_time[]) ? final_time[] :
         (SciMLBase.successful_retcode(sol.retcode) ? local_tmax : NaN)
 
@@ -650,10 +629,12 @@ end
 """
     MapCellGrid(na, nb; lyapunov=false)
 
-In/out per-cell state for a 2-D bifurcation-map sweep (sweep cache hook). Allocate it,
-optionally pre-seed cells and mark them in `known`, pass to `bifurcation_map(...; cells=grid)`; the
-sweep computes the not-`known` cells in place and you read the grid back (e.g. to store a cache
-entry). The `known` mask is only consulted in the `:fixed` seed mode (the cacheable path).
+Grid that `bifurcation_map_kernel` and `adaptive_bifurcation_map` fill in place when it is passed as `cells`. A cell
+is one parameter point.
+
+Cells already marked in `known` are skipped and keep their values. A sweep with `reuse_neighbor_seeds=true` ignores
+`known` and computes every cell. `lyapunov` must equal `config.lyapunov_enabled`. `map_status_label` translates the
+status codes.
 """
 mutable struct MapCellGrid
     periodicity::Matrix{Int}
@@ -663,7 +644,7 @@ mutable struct MapCellGrid
     observed_points::Matrix{Int}
     closure_confidence::Matrix{Float64}
     lyapunov::Union{Nothing, NamedTuple}
-    known::Matrix{Bool}   # Matrix{Bool}, not BitMatrix: threaded sweeps write distinct cells concurrently
+    known::Matrix{Bool}   # see `BasinsCellGrid`
 end
 
 function MapCellGrid(na::Int, nb::Int; lyapunov::Bool=false)
@@ -679,11 +660,6 @@ function MapCellGrid(na::Int, nb::Int; lyapunov::Bool=false)
     )
 end
 
-"""
-Return `config` with its Lyapunov method resolved for `sys` at the sweep's first cell and `x0`, so
-the sweep runs one method on every cell and backend. A config without the Lyapunov layer is
-returned unchanged.
-"""
 function _map_config_with_resolved_lyapunov(sys::DiscreteMap, config::BifurcationMapConfig, x0::SVector)
     _map_lyapunov_enabled(config) || return config
     return Setfield.@set config.lyapunov_method = _map_field_lyapunov_method(sys, config, x0)
@@ -803,7 +779,7 @@ function _bifurcation_map_resolved(sys::DiscreteMap, config::BifurcationMapConfi
             for idx in chunks[chunk_idx]
                 i = ((idx - 1) % na) + 1
                 j = ((idx - 1) ÷ na) + 1
-                (cells !== nothing && cells.known[i, j]) && continue   # cache hook: skip pre-seeded (cached) cells
+                (cells !== nothing && cells.known[i, j]) && continue
                 p = map_params_from_buffer!(param_buffer, param_template, a_indices, b_indices, a_vals[i], b_vals[j])
                 detection = if multistability_enabled
                     seed_results = [
@@ -1017,10 +993,6 @@ function _bifurcation_map(sys::ContinuousODE, config::BifurcationMapConfig;
             push!(cells_to_do, (i, j))
         end
         if !isempty(cells_to_do)
-            # Named distinctly from the CPU fixed-seed branch's per-chunk `param_buffer` (in
-            # `_process_continuous_map_fixed_chunk!`) so the two are never the same lexical binding —
-            # sharing a name across this branch and a `Threads.@threads` closure below would make Julia
-            # box the variable into a single `Core.Box` shared by every worker task.
             gpu_param_buffer = copy(param_template)
             u0_list = [copy(u0) for _ in cells_to_do]
             p_list = [copy(map_params_from_buffer!(gpu_param_buffer, param_template, a_indices, b_indices,
@@ -1042,9 +1014,6 @@ function _bifurcation_map(sys::ContinuousODE, config::BifurcationMapConfig;
         end
     elseif seed_mode == :fixed
         chunks = _balanced_index_chunks(na * nb, Threads.nthreads())
-        # Each chunk is processed by a dedicated function barrier (`_process_continuous_map_fixed_chunk!`)
-        # so every `Threads.@threads` task gets its own unboxed local `param_buffer`; see that function's
-        # docstring for why sharing a lexical `param_buffer` here previously caused a threaded data race.
         Threads.@threads for chunk_idx in eachindex(chunks)
             _process_continuous_map_fixed_chunk!(
                 periodicity,
@@ -1189,16 +1158,21 @@ function _bifurcation_map(sys::ContinuousODE, config::BifurcationMapConfig;
 end
 
 """
-    bifurcation_map(sys::DiscreteMap, config::BifurcationMapConfig;
-                    initial_point=nothing, backend=CPUBackend()) -> BifurcationMapResult
+    bifurcation_map(sys, config::BifurcationMapConfig; initial_point=nothing, backend=CPUBackend(), kwargs...)
+        -> BifurcationMapResult
 
-Generate a 2D bifurcation map by sweeping two parameters simultaneously.
-For each (a, b) grid point, the map is iterated from `initial_point` and the
-periodicity of the resulting attractor is determined.
+Detect the period of the attractor at every point of a two-parameter grid. For a flow the period is counted in
+Poincaré returns.
 
-`backend` optionally runs the fixed-seed sweep (`reuse_neighbor_seeds=false`, no switching events, no
-`multistability_initial_points`, no linked parameter indices) on a GPU; see [`ComputeBackend`](@ref).
-The result's `compute_backend` field records what actually ran (`:cpu` unless a GPU was used).
+Period `0` means that no period up to `config.max_period` was found, that the orbit diverged, or for a flow that
+the integration failed or gave too few section crossings. `bifurcation_map_kernel` also returns the status that
+separates these cases. With `multistability_initial_points` the map stores the period that most initial points
+reach.
+
+`lyapunov_enabled=true` adds a layer that `lyapunov_field(result)` returns. For a flow this layer is always the
+two-trajectory estimate per Poincaré return, regardless of `lyapunov_method`.
+
+`backend` runs the sweep on a GPU, see `ComputeBackend`.
 """
 function bifurcation_map(sys::DiscreteMap, config::BifurcationMapConfig;
                          initial_point::Union{Nothing, AbstractVector}=nothing,
@@ -1207,25 +1181,6 @@ function bifurcation_map(sys::DiscreteMap, config::BifurcationMapConfig;
     return result
 end
 
-"""
-    bifurcation_map(sys::ContinuousODE, config::BifurcationMapConfig;
-                    initial_point=nothing, solver=Tsit5(), reltol=1e-8, abstol=1e-8,
-                    backend=CPUBackend()) -> BifurcationMapResult
-
-Generate a 2D bifurcation map for a continuous-time system by sweeping two parameters
-and detecting the periodicity of the resulting Poincaré map orbit.
-
-`backend` optionally runs the fixed-seed sweep on a GPU via DiffEqGPU's `EnsembleGPUKernel` — the
-*same* adaptive Poincaré-return method (GPU `Tsit5`, directional section `ContinuousCallback`,
-Float64 closure-based period detection), distributed over an ensemble of independent per-cell
-trajectories. Eligibility: `reuse_neighbor_seeds=false`, no switching events, no
-`multistability_initial_points`, no linked parameter indices, Lyapunov diagnostics disabled, the
-system carries a GPU out-of-place RHS (built-in continuous systems do), and `precision` is no tighter
-than the GPU section-crossing localization floor. `AutoBackend()` runs on the GPU when available and
-falls back to the CPU otherwise; an explicit `GPUBackend` on an ineligible call raises a clear
-`ArgumentError`. The result's `compute_backend` field records what actually ran. See
-[`ComputeBackend`](@ref) and "Optional GPU acceleration" in `docs/julia-package.md`.
-"""
 function bifurcation_map(sys::ContinuousODE, config::BifurcationMapConfig;
                          initial_point::Union{Nothing, AbstractVector}=nothing,
                          solver=Tsit5(),

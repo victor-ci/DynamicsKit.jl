@@ -1,8 +1,5 @@
-# Named map-status codes: the single compile-time source of truth for this code space. Every literal
-# comparison against a map-status code (`_gpu_map_status_code`, `_map_status_code_from_state_code`, the
-# Dict below) is built from these constants instead of repeating bare integers, so the code space can
-# only drift by editing this block — the isbits `Int`/`@inline` hot paths reachable from `@kernel`
-# bodies (`gpu_kernels.jl`) are unaffected: these are still plain `Int` constants, not `Symbol`s.
+# Status codes of a map cell. Results and saved payloads contain these numbers and the Lyapunov codes further down, so
+# existing values must not change.
 const _MAP_STATUS_UNKNOWN = 0
 const _MAP_STATUS_PERIODIC = 1
 const _MAP_STATUS_APERIODIC_OR_HIGH_PERIOD = 2
@@ -29,11 +26,6 @@ _map_status_code(status::Symbol) = get(_MAP_STATUS_CODE_BY_SYMBOL, status, _MAP_
 _map_status_label(code::Integer) = get(_MAP_STATUS_LABEL_BY_CODE, Int(code), "unknown")
 _map_status_symbol(code::Integer) = Symbol(_map_status_label(code))
 
-# Dict-free mirror of `_map_status_code`, kept in lockstep with `_MAP_STATUS_CODE_BY_SYMBOL` (both are
-# built from the same named constants above) and asserted equal to it by test for every known status.
-# `Symbol` is not `isbits` and must not flow through GPU-kernel-compiled code (see `gpu_kernels.jl`), so
-# the numeric cores below never build one — this conversion is only needed at a CPU host boundary that
-# still has a `Symbol` status in hand.
 @inline function _gpu_map_status_code(status::Symbol)
     status === :periodic && return _MAP_STATUS_PERIODIC
     status === :aperiodic_or_high_period && return _MAP_STATUS_APERIODIC_OR_HIGH_PERIOD
@@ -51,15 +43,8 @@ function _map_seed_semantics_label(seed_mode::Symbol)
     return "unknown"
 end
 
-# GPU-safe (isbits) state-status codes: the *only* representation the numeric cores below use
-# internally for "is this state still usable" (as opposed to the public per-cell map-status codes in
-# `_MAP_STATUS_CODE_BY_SYMBOL`, which have a different, larger code space). `Symbol` is not `isbits`
-# (see `isbits(:ok) === false`) and GPUCompiler requires device-reachable values/return types to be
-# `isbits`; even though `KernelAbstractions.CPU()` tolerates a boxed `Symbol` happily, a real GPU vendor
-# backend is not guaranteed to. Every function reachable from a `@kernel` body (`_detect_discrete_map_period_core`,
-# `_estimate_discrete_map_largest_lyapunov_core`, `_map_lyapunov_classification`, `_lyapunov_point_classification`)
-# is built on these codes end-to-end; conversion to/from the public `Symbol` statuses happens only at
-# the CPU host-wrapper boundary (`_detect_discrete_map_period`, `_estimate_discrete_map_largest_lyapunov`, …).
+# State codes used inside the numerical cores. Values in a GPU kernel must be `isbits`, which `Symbol` is not, so
+# everything a kernel reaches works with integer codes. The host functions convert them to symbols.
 const _STATE_CODE_OK = 0
 const _STATE_CODE_DIVERGED = 1
 const _STATE_CODE_INVALID = 2
@@ -69,19 +54,13 @@ const _STATE_CODE_INVALID = 2
     return isfinite(cutoff) && any(abs(value) > cutoff for value in state) ? _STATE_CODE_DIVERGED : _STATE_CODE_OK
 end
 
-# Translate the 3-value internal state code into the map-status code space (`_MAP_STATUS_CODE_BY_SYMBOL`),
-# used only for a non-`:ok` state.
+# The next two conversions expect a code other than `_STATE_CODE_OK`.
 @inline _map_status_code_from_state_code(state_code::Int) =
     state_code == _STATE_CODE_DIVERGED ? _MAP_STATUS_DIVERGED : _MAP_STATUS_INVALID_STATE
 
-# Translate the 3-value internal state code into the Lyapunov estimation-status code space
-# (`_MAP_LYAPUNOV_ESTIMATION_STATUS_CODE_BY_SYMBOL`), used only for a non-`:ok` state.
 @inline _lyapunov_estimation_code_from_state_code(state_code::Int) =
     state_code == _STATE_CODE_DIVERGED ? _LYAPUNOV_ESTIMATION_STATUS_DIVERGED : _LYAPUNOV_ESTIMATION_STATUS_INVALID_STATE
 
-# CPU-only Symbol view of `_map_state_status_code`, used by every non-GPU-reachable call site (the
-# switching-events branch of `_detect_discrete_map_period`, the continuous-ODE state-termination
-# callback, `lyapunov_spectrum.jl`, and the pure-CPU continuous Lyapunov estimator).
 function _map_state_status(state, cutoff::Float64)
     code = _map_state_status_code(state, cutoff)
     code == _STATE_CODE_DIVERGED && return :diverged
@@ -118,19 +97,9 @@ function _closure_measure(base, candidate, precision::Float64, base_norm::Float6
     return (error=norm(base .- candidate), threshold=threshold)
 end
 
-"""
-Detect the period and closure quality of an orbit from a window of iterates.
-
-`orbit` must contain at least `max_period + 1` entries to be able to detect period exactly equal
-to `max_period`. The loop bound is `min(max_period, length(orbit) - 1)` so that callers that pass
-a shorter window (e.g. atlas reconnaissance passing `length(orbit_tail)` as `max_period`) still
-get an exhaustive in-window comparison without an out-of-bounds access.
-
-`precision` is treated as an amplitude-relative tolerance, scaled *per pair* by
-`max(norm(orbit[1]), norm(orbit[T + 1]), 1)`. Using both endpoints of the comparison avoids
-mis-classification when an orbit hasn't fully settled (one endpoint small, the other large) and
-keeps an absolute floor of `precision` for orbits living near the origin.
-"""
+# Period T needs T + 1 points, so callers pass `max_period + 1` points to find `max_period` itself. `precision` is
+# relative to the larger of the two compared points, and absolute for amplitudes below 1. Both points count because
+# an orbit that has not settled can have a small one and a large one.
 function _detect_period_diagnostics(orbit, max_period, precision)
     length(orbit) >= 2 || return _period_detection_result(0, :insufficient_crossings, Inf, 0, length(orbit), Inf)
     upper = min(max_period, length(orbit) - 1)
@@ -153,14 +122,9 @@ function _detect_period_diagnostics(orbit, max_period, precision)
     return _period_detection_result(0, :aperiodic_or_high_period, min_error, min_period, length(orbit), min_threshold)
 end
 
-"""Detect only the period, preserving the historical public classification behavior."""
 function _detect_period(orbit, max_period, precision)
     return _detect_period_diagnostics(orbit, max_period, precision).period
 end
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# 2D Bifurcation Map (Two-Parameter Periodicity Sweep)
-# ═══════════════════════════════════════════════════════════════════════════════
 
 _map_orbit_window(config::BifurcationMapConfig) = config.max_period + 1
 
@@ -318,12 +282,6 @@ const _LYAPUNOV_ESTIMATION_STATUS_INTEGRATION_FAILED = 6
 const _LYAPUNOV_ESTIMATION_STATUS_INSUFFICIENT_SAMPLES = 7
 const _LYAPUNOV_ESTIMATION_STATUS_DEGENERATE_SECTION = 8
 
-# As with `_MAP_STATUS_*` above, these named constants are the single compile-time source of truth for
-# the Lyapunov classification / estimation-status code spaces: the Dicts below, both Dict-free GPU
-# mirrors, and every classifier reachable from a `@kernel` body (`_map_lyapunov_classification` here,
-# `_lyapunov_point_classification` in `lyapunov.jl`) are built from the same constants, so the numeric
-# code space can only drift by editing this block. Still plain `Int` constants — zero overhead on the
-# isbits hot paths.
 const _MAP_LYAPUNOV_STATUS_CODE_BY_SYMBOL = Dict{Symbol, Int}(
     :uncomputed => _LYAPUNOV_STATUS_UNCOMPUTED,
     :periodic => _LYAPUNOV_STATUS_PERIODIC,
@@ -364,10 +322,6 @@ _map_lyapunov_estimation_status_label(code::Integer) = get(_MAP_LYAPUNOV_ESTIMAT
 _map_lyapunov_status_symbol(code::Integer) = Symbol(_map_lyapunov_status_label(code))
 _map_lyapunov_estimation_status_symbol(code::Integer) = Symbol(_map_lyapunov_estimation_status_label(code))
 
-# Dict-free mirrors, kept in lockstep with the Dicts above (both built from the same named constants)
-# and asserted equal to them by test for every known status. No longer called from inside a `@kernel`
-# body (the numeric cores below emit these exact codes directly); retained as a standalone
-# Symbol->code utility.
 @inline function _gpu_map_lyapunov_status_code(status::Symbol)
     status === :periodic && return _LYAPUNOV_STATUS_PERIODIC
     status === :chaotic_candidate && return _LYAPUNOV_STATUS_CHAOTIC_CANDIDATE
@@ -406,15 +360,6 @@ function _matrix_label_counts(codes::AbstractMatrix{<:Integer}, label_fn::Functi
     return counts
 end
 
-"""
-Classify a Lyapunov estimate into a map-cell verdict, purely in terms of the map-status code space
-(`_MAP_STATUS_CODE_BY_SYMBOL`), the Lyapunov estimation-status code space
-(`_MAP_LYAPUNOV_ESTIMATION_STATUS_CODE_BY_SYMBOL`), and the Lyapunov classification code space
-(`_MAP_LYAPUNOV_STATUS_CODE_BY_SYMBOL`, the return value) — no `Symbol` in or out, so this is safe to
-call from inside a `@kernel` body (`gpu_kernels.jl`). CPU-only callers (`_record_map_lyapunov!`)
-convert their `Symbol` statuses to codes with `_map_status_code` / `_map_lyapunov_estimation_status_code`
-before calling this, and use the returned code directly (it already is the final `statusCodes` value).
-"""
 @inline function _map_lyapunov_classification(detection_period::Int, detection_status_code::Int,
                                               exponent::Float64, estimation_status_code::Int,
                                               neutral_tolerance::Float64)
@@ -422,17 +367,12 @@ before calling this, and use the returned code directly (it already is the final
     detection_status_code == _MAP_STATUS_APERIODIC_OR_HIGH_PERIOD || return _LYAPUNOV_STATUS_UNRESOLVED
     (estimation_status_code == _LYAPUNOV_ESTIMATION_STATUS_OK ||
      estimation_status_code == _LYAPUNOV_ESTIMATION_STATUS_COLLAPSED) || return _LYAPUNOV_STATUS_UNRESOLVED
-    # A collapsed trajectory pair (perturbation contracted to zero, exponent = -Inf)
-    # is the extreme case of a confidently negative largest exponent: a regular,
-    # strongly contracting regime that the period detector could not resolve to a
-    # finite period. Classify it like any other negative exponent below rather than
-    # discarding it as :unresolved on the `isfinite` check.
+    # A collapsed pair (exponent -Inf) is the limit of strong contraction, so the cell counts as periodic.
     estimation_status_code == _LYAPUNOV_ESTIMATION_STATUS_COLLAPSED && return _LYAPUNOV_STATUS_PERIODIC
     isfinite(exponent) || return _LYAPUNOV_STATUS_UNRESOLVED
     exponent > neutral_tolerance && return _LYAPUNOV_STATUS_CHAOTIC_CANDIDATE
     abs(exponent) <= neutral_tolerance && return _LYAPUNOV_STATUS_QUASIPERIODIC_NEUTRAL_CANDIDATE
-    # exponent < -neutral_tolerance: confidently contracting ⟹ regular/periodic-like
-    # dynamics (period above the detector's max_period), not an unresolved cell.
+    # Contraction without a detected period: the period lies above `max_period`.
     return _LYAPUNOV_STATUS_PERIODIC
 end
 
@@ -444,11 +384,6 @@ function _lyapunov_estimate_result(exponent::Float64, estimation_status::Symbol,
     )
 end
 
-# GPU-safe (isbits) counterpart of `_lyapunov_estimate_result`: `estimation_status` is a code in
-# `_MAP_LYAPUNOV_ESTIMATION_STATUS_CODE_BY_SYMBOL`'s space rather than a `Symbol`. This is the shape
-# `_estimate_discrete_map_largest_lyapunov_core` returns (device-safe); the CPU host wrapper
-# `_estimate_discrete_map_largest_lyapunov` converts it back to `_lyapunov_estimate_result`'s
-# `Symbol`-based shape at the boundary.
 function _lyapunov_estimate_result_code(exponent::Float64, estimation_status_code::Int, sample_count::Int)
     return (
         exponent=exponent,
@@ -464,13 +399,6 @@ function _lyapunov_initial_direction(::Val{D}) where {D}
     return SVector{D, Float64}(ntuple(idx -> idx == 1 ? 1.0 : 0.0, D))
 end
 
-"""
-Non-allocating two-trajectory Lyapunov estimator core, parameterized on the bare map function `f`
-rather than `sys` — shared verbatim by the CPU sweep and the GPU kernel. `Dict`/`String`/`Symbol`-free
-and fully `isbits`-safe, so it is safe to call from inside a `KernelAbstractions.@kernel`; the CPU host
-wrapper `_estimate_discrete_map_largest_lyapunov` converts its integer `estimation_status` code back to
-the public `Symbol` at the boundary.
-"""
 @inline function _estimate_discrete_map_largest_lyapunov_core(f::F,
                                                                params,
                                                                initial_point::SVector{D, Float64},
@@ -480,7 +408,8 @@ the public `Symbol` at the boundary.
                                                                divergence_cutoff::Float64) where {F, D}
     steps > 0 || return _lyapunov_estimate_result_code(NaN, 7, 0)   # :insufficient_samples
 
-    # A separation started fresh after the transient biases the estimate low by O(1/steps).
+    # The separation is iterated during the transient, so that it aligns with the direction of largest growth.
+    # Starting it after the transient would bias the estimate low by O(1/steps).
     point = initial_point
     direction = _lyapunov_initial_direction(Val(D))
     for _ in 1:transient
@@ -511,11 +440,8 @@ the public `Symbol` at the boundary.
 
         delta = next_perturbed - next_point
         distance = norm(delta)
-        # Treat a separation that has shrunk to within machine precision of the
-        # state magnitude as a collapse, not just an exact zero. Otherwise a
-        # tiny-but-positive distance (e.g. 1e-300 for a strongly contracting
-        # orbit) flows into log(distance / perturbation) and dominates log_sum
-        # with an unphysical large-negative term.
+        # A separation at rounding level counts as collapsed. Its logarithm would dominate the sum with a large
+        # negative value that has no physical meaning.
         collapse_floor = eps(Float64) * max(norm(next_point), 1.0)
         if !isfinite(distance)
             return _lyapunov_estimate_result_code(_partial_lyapunov_exponent(log_sum, sample_count), 4, sample_count)   # :invalid_state
@@ -536,10 +462,7 @@ end
 @inline _tangent_partial(y::ForwardDiff.Dual) = ForwardDiff.partials(y, 1)
 @inline _tangent_partial(y::Real) = zero(Float64)
 
-"""
-One tangent-map step: evaluates `f` once on dual numbers seeded with the tangent vector, so the
-value is the next point and the single partial is the Jacobian-vector product `J(x) v`.
-"""
+# One evaluation of `f` on dual numbers gives the next point and the product `J(x) v`.
 @inline function _map_tangent_step(f::F, params, point::SVector{D, Float64},
                                    tangent::SVector{D, Float64}) where {F, D}
     seeded = SVector{D}(ntuple(i -> ForwardDiff.Dual{Nothing}(point[i], tangent[i]), Val(D)))
@@ -549,16 +472,9 @@ value is the next point and the single partial is the Jacobian-vector product `J
     return next_point, stretched
 end
 
-"""
-Non-allocating tangent-map Lyapunov estimator core. Propagates a unit tangent vector through the
-map's Jacobian, `v ← J(x) v / ‖J(x) v‖`, and averages `log ‖J(x) v‖`. Each step evaluates `f`
-once on dual numbers, which yields both the next point and `J(x) v`. On a piecewise-smooth map the
-derivative is that of the branch the evaluation takes. Where it is not finite although the next
-point is (the wrap point of `mod`, for example, where the derivative rule divides by zero), that
-one step falls back to the finite-difference directional derivative `(f(x + h v) - f(x)) / h`
-with `h = perturbation`. Like the two-trajectory core it is `isbits`-safe, so the CPU sweep and
-the GPU kernels share it.
-"""
+# Averages `log ‖J(x) v‖` along the orbit. On a piecewise-smooth map the derivative is that of the branch taken. Where
+# it is not finite although the next point is (the wrap point of `mod`), a finite difference with step `perturbation`
+# replaces it.
 @inline function _estimate_discrete_map_largest_lyapunov_variational_core(f::F,
                                                                            params,
                                                                            initial_point::SVector{D, Float64},
@@ -600,8 +516,7 @@ the GPU kernels share it.
         if !isfinite(growth)
             return _lyapunov_estimate_result_code(_partial_lyapunov_exponent(log_sum, sample_count), 4, sample_count)   # :invalid_state
         elseif growth <= floatmin(Float64)
-            # A tangent vector annihilated by the Jacobian (a superstable point) has no finite
-            # logarithm; report it as the same collapse the two-trajectory estimator reports.
+            # The Jacobian maps the tangent vector to zero (superstable point); same status as a collapsed pair.
             return _lyapunov_estimate_result_code(-Inf, 2, sample_count + 1)   # :collapsed
         end
 
@@ -614,10 +529,6 @@ the GPU kernels share it.
     return _lyapunov_estimate_result_code(log_sum / sample_count, 1, sample_count)   # :ok
 end
 
-"""
-Largest-exponent core for a resolved method, dispatched at compile time so CPU sweeps and GPU
-kernels run the same code for the same method. `perturbation` is used only by `:two_trajectory`.
-"""
 @inline _map_lyapunov_core(::Val{:two_trajectory}, f::F, params, x0, transient::Int, steps::Int,
                            perturbation::Float64, divergence_cutoff::Float64) where {F} =
     _estimate_discrete_map_largest_lyapunov_core(f, params, x0, transient, steps, perturbation, divergence_cutoff)
@@ -639,12 +550,8 @@ function _estimate_discrete_map_largest_lyapunov(sys::DiscreteMap,
     return _lyapunov_estimate_result(core.exponent, _map_lyapunov_estimation_status_symbol(core.estimation_status), core.sample_count)
 end
 
-"""
-Return whether the map function accepts dual numbers at `x`, that is, whether evaluating
-it on a dual-seeded state completes without error. A map written against concrete `Float64` buffers cannot, and fails
-here with a conversion or method error. The derivative itself is not required to be finite at
-`x`; the tangent core handles non-finite steps.
-"""
+# A map written for `Float64` buffers fails with one of the caught errors. A derivative that is not finite is
+# accepted, because the tangent core handles it.
 function _map_accepts_duals(sys::DiscreteMap, params::AbstractVector, x::SVector{D, Float64}) where {D}
     try
         _map_tangent_step(sys.f, params, x, _lyapunov_initial_direction(Val(D)))
@@ -655,10 +562,9 @@ function _map_accepts_duals(sys::DiscreteMap, params::AbstractVector, x::SVector
     end
 end
 
-# The `:auto` cross-check: a map can accept dual numbers and still differentiate wrongly, for
-# example through an iterative solver whose iterations the dual numbers do not see. At the probe,
-# a short tangent run and a short two-trajectory run on the same orbit must agree; they differ
-# only by finite-difference error when the derivative is right.
+# A map can accept dual numbers and still differentiate wrongly, for example through an iterative solver whose
+# iterations the dual numbers do not see. `:auto` therefore compares a short tangent run with a short two-trajectory
+# run; for a correct derivative they differ only by the finite-difference error.
 const _AUTO_CROSSCHECK_TRANSIENT = 200
 const _AUTO_CROSSCHECK_STEPS = 500
 const _AUTO_CROSSCHECK_TOL = 1e-2
@@ -668,22 +574,14 @@ function _map_tangent_agrees_with_screen(sys::DiscreteMap, params::AbstractVecto
         _AUTO_CROSSCHECK_TRANSIENT, _AUTO_CROSSCHECK_STEPS, 1e-8, Inf)
     screen = _estimate_discrete_map_largest_lyapunov_core(sys.f, params, x,
         _AUTO_CROSSCHECK_TRANSIENT, _AUTO_CROSSCHECK_STEPS, 1e-8, Inf)
-    # The screen is the reference: when it does not resolve (a collapse onto a superstable orbit,
-    # a divergence), nothing can be said about the derivative. When it does, the tangent run must
-    # resolve too and agree with it; a tangent collapse against a resolved screen is the signature
-    # of a derivative the map's evaluation dropped.
+    # Without a resolved two-trajectory run nothing can be said about the derivative. A tangent run that collapses
+    # against a resolved one shows that the derivative was lost.
     (screen.estimation_status == 1 && isfinite(screen.exponent)) || return true
     (tangent.estimation_status == 1 && isfinite(tangent.exponent)) || return false
     return abs(tangent.exponent - screen.exponent) <= _AUTO_CROSSCHECK_TOL * max(1.0, abs(screen.exponent))
 end
 
-"""
-Resolve a requested exponent method for a `DiscreteMap` to the one that will run, once per
-analysis so that every cell uses the same method. `:two_trajectory` stays as given.
-`:variational` needs the map function to accept dual numbers and throws otherwise. `:auto` takes
-`:variational` when the map accepts dual numbers and a short tangent run agrees with a short
-two-trajectory run at the probe point, and `:two_trajectory` otherwise.
-"""
+# Called once per analysis, so that every cell uses the same method.
 function _resolve_map_lyapunov_method(sys::DiscreteMap, requested::Symbol,
                                       params::AbstractVector, x::SVector{D, Float64}) where {D}
     requested in (:auto, :variational, :two_trajectory) || throw(ArgumentError(
@@ -699,11 +597,8 @@ function _resolve_map_lyapunov_method(sys::DiscreteMap, requested::Symbol,
     return accepts && _map_tangent_agrees_with_screen(sys, params, x) ? :variational : :two_trajectory
 end
 
-"""
-Exponent method a two-parameter map sweep (`bifurcation_map`, `lyapunov_field`) runs with `config`,
-resolved at the grid's first cell `(a_min, b_min)` and `x0`. Region certificates call this for their
-basin seeds, so the seeds use the method the field used.
-"""
+# Resolved at the first cell. Region certificates call this too, so that their basin seeds use the same
+# method.
 function _map_field_lyapunov_method(sys::DiscreteMap, config::BifurcationMapConfig, x0::SVector)
     template = map_param_template(config)
     probe = map_params_from_buffer!(copy(template), template, map_a_write_indices(config),
@@ -752,14 +647,7 @@ function _poincare_next_full_state(sys::ContinuousODE,
     return (point=copy(collect(Float64, state)), status=status)
 end
 
-"""
-Project a full-state perturbation `direction` onto the Poincaré section's tangent
-plane at `state`, returning a unit tangent direction. This keeps a perturbed seed
-`state + perturbation * direction` on the section (to first order), so the
-reference and perturbed trajectories are compared as iterates of the same Poincaré
-return map rather than mixing in a section-normal offset. Falls back to the
-(normalized) input direction when the section gradient is unavailable or degenerate.
-"""
+# Keeps the perturbed start on the section to first order, so that both trajectories are iterates of one return map.
 function _project_direction_onto_section(sys::ContinuousODE, state::AbstractVector, direction::AbstractVector)
     raw_norm = norm(direction)
     raw_norm > 0 || return direction
@@ -857,9 +745,6 @@ function _estimate_continuous_poincare_largest_lyapunov(sys::ContinuousODE,
 
         delta = next_perturbed.point .- next_state.point
         distance = norm(delta)
-        # See the discrete estimator: floor collapse at machine precision relative
-        # to the state magnitude so a tiny-but-positive separation does not feed an
-        # unphysical large-negative term into log(distance / perturbation).
         collapse_floor = eps(Float64) * max(norm(next_state.point), 1.0)
         if !isfinite(distance)
             return _lyapunov_estimate_result(_partial_lyapunov_exponent(log_sum, sample_count), :invalid_state, sample_count)
@@ -877,21 +762,10 @@ function _estimate_continuous_poincare_largest_lyapunov(sys::ContinuousODE,
     return _lyapunov_estimate_result(log_sum / sample_count, :ok, sample_count)
 end
 
-"""
-Tangent-space largest transverse Lyapunov exponent estimator for continuous flows. Integrates one
-augmented trajectory `[u; v]` through the first variational equation. At each accepted Poincaré
-section return the return-time correction
-
-    v_new = v - f_event * (n'v) / (n'f_event)
-
-projects out the along-flow component (the neutral zero exponent), where `f_event` is the vector field
-at the crossing state and `n` is the section normal. The corrected stretch `||v_new||` accumulates as a
-log sum; the exponent is normalized by total accumulated physical flow time so values are directly
-comparable to `lyapunov_spectrum`'s leading transverse exponent.
-
-`n` is resolved from `sys.section.constant_normal` when provided (required for the GPU path and for
-systems with non-differentiable conditions), or via automatic differentiation of the section condition.
-"""
+# Integrates the state and one tangent vector `v`. At a return the event-time correction
+#     v_new = v - f (n'v) / (n'f),    f: vector field at the crossing, n: section normal
+# removes the neutral component along the flow. The sum of `log ‖v_new‖` over the flow time is the largest transverse
+# exponent, comparable to `lyapunov_spectrum`.
 function _estimate_variational_continuous_lyapunov(sys::ContinuousODE,
                                                    params::AbstractVector,
                                                    initial_state::AbstractVector,
@@ -911,7 +785,7 @@ function _estimate_variational_continuous_lyapunov(sys::ContinuousODE,
     dim = length(state)
     dim >= 1 || return _lyapunov_estimate_result(NaN, :insufficient_samples, 0)
 
-    # Resolve the initial section normal. Nonconstant normals are differentiated again at each return.
+    # A normal that is not constant is evaluated again at each return.
     has_constant_normal = !isempty(sys.section.constant_normal)
     n_initial = if has_constant_normal
         collect(Float64, sys.section.constant_normal)
@@ -930,7 +804,7 @@ function _estimate_variational_continuous_lyapunov(sys::ContinuousODE,
     nn = dot(n_initial, n_initial)
     nn > 0 || return _lyapunov_estimate_result(NaN, :degenerate_section, 0)
 
-    # Initial tangent: first unit vector in the section tangent plane (projected off n).
+    # First unit vector with a component in the section plane, projected onto it.
     v0 = zeros(Float64, dim)
     for k in 1:dim
         v0[k] = 1.0
@@ -949,7 +823,6 @@ function _estimate_variational_continuous_lyapunov(sys::ContinuousODE,
     rhs! = _flow_variational_rhs(sys, dim, 1, pv)
     z0 = vcat(state, v0)
 
-    # Running accumulators — all captured by the callback closure.
     log_sum          = Ref(0.0)
     accumulated_time = Ref(0.0)
     sample_count     = Ref(0)
@@ -1020,7 +893,7 @@ function _estimate_variational_continuous_lyapunov(sys::ContinuousODE,
             last_t[] = t
         end
 
-        # Transient returns are renormalized but excluded from the accumulated exponent.
+        # Also during the transient, which does not enter the sum.
         @view(integrator.u[dim+1:2dim]) .= v_corr ./ stretch
         cc >= total_crossings && terminate!(integrator)
     end
@@ -1029,7 +902,6 @@ function _estimate_variational_continuous_lyapunov(sys::ContinuousODE,
     local_tmax = sys.tspan_hint * max(total_crossings + 2, 4) * 4
     prob = ODEProblem(rhs!, z0, (0.0, local_tmax), pv)
 
-    # State-divergence callback: detect non-finite/out-of-bounds state between crossings.
     div_status = Ref{Union{Nothing, Symbol}}(nothing)
     div_cb = let cutoff = divergence_cutoff, ds = div_status, d = dim
         DiscreteCallback(
@@ -1047,7 +919,6 @@ function _estimate_variational_continuous_lyapunov(sys::ContinuousODE,
                 save_everystep=false, save_start=false, save_end=true,
                 maxiters=10_000_000, dt=initial_dt)
 
-    # Helper: partial time-normalized exponent for error returns.
     partial_exp = accumulated_time[] > 0.0 ? log_sum[] / accumulated_time[] : NaN
 
     if early_status[] === :collapsed
@@ -1216,8 +1087,7 @@ function _map_crossing_summary_storage(na::Int, nb::Int, crossings_requested::In
         final_times=fill(NaN, na, nb),
         termination_reasons=fill(:unknown, na, nb),
         solver_retcodes=fill(:unknown, na, nb),
-        # Matrix{Bool}, not BitMatrix: cells are written concurrently by distinct threaded tasks, and
-        # BitMatrix packs 64 bools per word, so unrelated cells sharing a word race on read-modify-write.
+        # `falses` would race here, see `BasinsCellGrid`.
         divergence_callback_activated=fill(false, na, nb),
         state_callback_activated=fill(false, na, nb),
         populated=fill(false, na, nb)

@@ -1,18 +1,7 @@
-# Adaptive bifurcation-map refinement via dyadic (quadtree) subdivision.
-#
-# Integer-lattice design: at max subdivision depth D, each coarse axis step spans
-# 2^D lattice units.  Every dyadic rational subdivision lands on an integer lattice
-# coordinate, so shared edge midpoints between adjacent cells have identical integer
-# keys and deduplication is exact with no floating-point comparisons.
-#
-# Refinement priority: corner/status/confidence-triggered cells are processed
-# first.  Cells not activated by those triggers are subsequently classified and,
-# when their corner classifications are uniform, center-screened in deterministic
-# source order (column-major for coarse cells, SW/SE/NW/NE for child cells).
-# If budget runs out (or max depth is reached) before center-screening completes,
-# unscreened cells are recorded as uninspected in the result.
+# Coordinates are integers: a coarse cell spans `2^max_depth` units, so every subdivision point has an exact key and
+# points shared by neighbouring cells are found without comparing floating-point numbers.
 
-# ─── Integer-lattice helpers ────────────────────────────────────────────────────
+# --- integer lattice ---
 
 @inline function _adaptive_lattice_scale(max_depth::Int)
     (0 <= max_depth <= _ADAPTIVE_MAP_MAX_DEPTH) || throw(ArgumentError(
@@ -42,7 +31,7 @@ end
 @inline _adaptive_class_key(status_code::Int, period::Int) = (status_code, period)
 @inline _adaptive_sample_key(s::AdaptiveMapSample) = _adaptive_class_key(s.status_code, s.period)
 
-# ─── Refinement trigger ─────────────────────────────────────────────────────────
+# --- refinement trigger ---
 
 function _adaptive_cell_trigger(sw::AdaptiveMapSample, se::AdaptiveMapSample,
                                  nw::AdaptiveMapSample, ne::AdaptiveMapSample,
@@ -81,7 +70,7 @@ function _adaptive_cell_trigger(sw::AdaptiveMapSample, se::AdaptiveMapSample,
     return (!isempty(reasons), reasons)
 end
 
-# ─── Sample evaluation ──────────────────────────────────────────────────────────
+# --- sample evaluation ---
 
 function _adaptive_eval_or_lookup!(samples::Vector{AdaptiveMapSample},
                                     lookup::Dict{Tuple{Int,Int},Int},
@@ -91,7 +80,7 @@ function _adaptive_eval_or_lookup!(samples::Vector{AdaptiveMapSample},
                                     detection_fn)
     key = (ia, ib)
     idx = get(lookup, key, 0)
-    idx > 0 && return idx     # already evaluated — free deduplication
+    idx > 0 && return idx
 
     budget_remaining[] <= 0 && return 0
 
@@ -106,28 +95,21 @@ function _adaptive_eval_or_lookup!(samples::Vector{AdaptiveMapSample},
     return idx
 end
 
-# ─── Boundary-segment extraction (categorical marching-squares) ─────────────────
+# --- boundary segments ---
 #
-# Each leaf cell is processed independently.  Segment geometry:
+# Each leaf cell is processed separately. Corners, edge midpoints and centre:
 #
-#   Corner layout:  NW=(ia0,ib1)  NE=(ia1,ib1)
-#                   SW=(ia0,ib0)  SE=(ia1,ib0)
+#   NW=(ia0,ib1)      N=(ia_mid,ib1)       NE=(ia1,ib1)
+#   W=(ia0,ib_mid)    C=(ia_mid,ib_mid)    E=(ia1,ib_mid)
+#   SW=(ia0,ib0)      S=(ia_mid,ib0)       SE=(ia1,ib0)
 #
-# Edge midpoints (integer lattice):
-#   S = (ia_mid, ib0),  N = (ia_mid, ib1)
-#   W = (ia0, ib_mid),  E = (ia1, ib_mid)
-#   C = (ia_mid, ib_mid)  ← physical cell center
+# An edge is crossed if the (status, period) classes of its corners differ:
 #
-# Connectivity rules by crossing count and distinct-key count:
-#   n_cross == 0              → no segments (uniform).
-#   n_cross == 2, 2 keys      → connect the two crossing midpoints (:resolved).
-#   n_cross == 4, 2 keys      → checkerboard: use center key to choose the two
-#                               correct pairings (:resolved); if center absent,
-#                               connect all four midpoints to C (:ambiguous).
-#   otherwise (3+ keys, or
-#     1/3 crossings)          → connect each crossing midpoint to C (:multi_region).
-#
-# Period values are not interpolated; key pairs identify the regime boundary.
+#   2 crossings, 2 classes    connect the two midpoints                      :resolved
+#   4 crossings, 2 classes    the class of C selects the midpoint pairs      :resolved
+#                             C has a third class: connect midpoints to C    :multi_region
+#                             C is not known: connect midpoints to C         :ambiguous
+#   otherwise                 connect midpoints to C                         :multi_region
 
 struct _AdaptiveCrossing
     ia::Int; ib::Int
@@ -143,7 +125,7 @@ function _emit_segment!(segments::Vector{AdaptiveMapSegment},
                         key_c1::Tuple{Int,Int}, key_c2::Tuple{Int,Int},
                         ambiguity::Symbol)
     ka, kb = key_c1 <= key_c2 ? (key_c1, key_c2) : (key_c2, key_c1)
-    # Canonical endpoint order: smaller lattice coordinate first.
+    # Fixed order of the end points, so that equal segments have equal signatures.
     if (ia_p, ib_p) > (ia_q, ib_q)
         ia_p, ib_p, ia_q, ib_q = ia_q, ib_q, ia_p, ib_p
         a_p, b_p, a_q, b_q = a_q, b_q, a_p, b_p
@@ -181,12 +163,10 @@ function _adaptive_cell_segments!(segments::Vector{AdaptiveMapSegment},
     cross_w && push!(crossings, _AdaptiveCrossing(ia0, ib_mid, a0, b_mid, k_sw, k_nw))
     cross_e && push!(crossings, _AdaptiveCrossing(ia1, ib_mid, a1, b_mid, k_se, k_ne))
 
-    # Distinct corner keys
     all_keys = (k_sw, k_se, k_nw, k_ne)
     n_distinct = length(unique(all_keys))
 
     if n_distinct == 2 && n_cross == 2
-        # Standard two-key two-crossing case: connect the two crossing midpoints.
         c1, c2 = crossings[1], crossings[2]
         k1 = c1.key_left <= c1.key_right ? c1.key_left : c1.key_right
         k2 = c1.key_left <= c1.key_right ? c1.key_right : c1.key_left
@@ -198,12 +178,9 @@ function _adaptive_cell_segments!(segments::Vector{AdaptiveMapSegment},
     end
 
     if n_distinct == 2 && n_cross == 4
-        # Checkerboard: SW/NE share one key, SE/NW share the other.
-        # Use center key to determine which diagonal pair is "dominant".
         k1, k2 = k_sw, k_se   # k_sw == k_ne, k_se == k_nw by checkerboard structure
         if cell.si_center > 0
             k_ctr = _adaptive_sample_key(samples[cell.si_center])
-            # Find crossing midpoints by their lattice coordinates.
             c_s  = findfirst(c -> c.ib == ib0, crossings)
             c_n  = findfirst(c -> c.ib == ib1, crossings)
             c_w  = findfirst(c -> c.ia == ia0, crossings)
@@ -230,7 +207,6 @@ function _adaptive_cell_segments!(segments::Vector{AdaptiveMapSegment},
                                    n.a, n.b, w.a, w.b,
                                    k1, k2, :resolved)
                 else
-                    # Third center key: a third regime is present; route through multi_region.
                     for c in crossings
                         _emit_segment!(segments, seg_set,
                                        c.ia, c.ib, ia_mid, ib_mid,
@@ -241,7 +217,6 @@ function _adaptive_cell_segments!(segments::Vector{AdaptiveMapSegment},
                 return
             end
         end
-        # No center available: conservative spokes to cell center.
         for c in crossings
             _emit_segment!(segments, seg_set,
                            c.ia, c.ib, ia_mid, ib_mid,
@@ -251,7 +226,6 @@ function _adaptive_cell_segments!(segments::Vector{AdaptiveMapSegment},
         return
     end
 
-    # Multi-region or odd crossing count: connect each crossing midpoint to cell center.
     for c in crossings
         _emit_segment!(segments, seg_set,
                        c.ia, c.ib, ia_mid, ib_mid,
@@ -260,7 +234,7 @@ function _adaptive_cell_segments!(segments::Vector{AdaptiveMapSegment},
     end
 end
 
-# ─── Core adaptive refinement ───────────────────────────────────────────────────
+# --- refinement ---
 
 struct _AdaptiveWorkItem
     ia0::Int; ia1::Int; ib0::Int; ib1::Int
@@ -280,13 +254,6 @@ end
                              si_sw, si_se, si_nw, si_ne, si_center, depth, reasons)
 end
 
-"""
-Internal driver for adaptive quadtree refinement.  Called after the coarse grid
-has already been evaluated and stored in `samples` / `lookup`.
-
-`detection_fn(a, b)` returns a named-tuple with `.status::Symbol`, `.period::Int`,
-`.closure_confidence::Float64`.
-"""
 function _run_adaptive_refinement(coarse_result::BifurcationMapResult,
                                    adaptive::AdaptiveMapConfig,
                                    samples::Vector{AdaptiveMapSample},
@@ -305,11 +272,8 @@ function _run_adaptive_refinement(coarse_result::BifurcationMapResult,
     split_cells  = Ref(0)
     flagged_cells = Ref(0)
     uninspected  = Ref(0)
-    budget_limited = Ref(false)   # tracks budget_exhausted semantics
+    budget_limited = Ref(false)
 
-    # Build initial queues from coarse cells.
-    # Triggered cells → refine_queue (priority).
-    # Uniform cells   → center_queue (screened after triggered work drains).
     refine_queue = _AdaptiveWorkItem[]
     center_queue = _AdaptiveWorkItem[]
 
@@ -330,7 +294,6 @@ function _run_adaptive_refinement(coarse_result::BifurcationMapResult,
                 coarse_result.b_grid[j], coarse_result.b_grid[j + 1],
                 si_sw, si_se, si_nw, si_ne, 0, 0, reasons))
         elseif should_refine
-            # max_depth == 0: cannot refine further; boundary leaf at depth 0.
             flagged_cells[] += 1
             push!(leaf_cells, AdaptiveMapLeafCell(
                 coarse_result.a_grid[i], coarse_result.a_grid[i + 1],
@@ -346,11 +309,8 @@ function _run_adaptive_refinement(coarse_result::BifurcationMapResult,
         end
     end
 
-    # Iterative refinement: drain refine_queue (priority), then center_queue.
-    # Center-checked cells that disagree are promoted into the next refine_queue.
+    # Triggered cells have priority. Uniform cells follow; one whose centre disagrees returns to `refine_queue`.
     while !isempty(refine_queue) || !isempty(center_queue)
-
-        # ── Phase A: process all triggered (refine) cells ──────────────────────
         head = 1
         while head <= length(refine_queue)
             item = refine_queue[head]; head += 1
@@ -385,7 +345,6 @@ function _run_adaptive_refinement(coarse_result::BifurcationMapResult,
             n_new = sum(pos -> !haskey(lookup, (pos[1], pos[2])), new_positions)
 
             if budget_remaining[] < n_new
-                # Cannot afford all required evaluations; record as budget-limited.
                 budget_limited[] = true
                 push!(leaf_cells, AdaptiveMapLeafCell(
                     a0, a1, b0, b1,
@@ -405,7 +364,6 @@ function _run_adaptive_refinement(coarse_result::BifurcationMapResult,
             end
 
             if any(==(0), evaluated)
-                # Budget exhausted mid-evaluation; mark budget-limited.
                 budget_limited[] = true
                 push!(leaf_cells, AdaptiveMapLeafCell(
                     a0, a1, b0, b1,
@@ -451,7 +409,6 @@ function _run_adaptive_refinement(coarse_result::BifurcationMapResult,
                         child.si_sw, child.si_se, child.si_nw, child.si_ne,
                         0, next_depth, child_reasons))
                 elseif should_refine
-                    # Boundary leaf at max_depth.
                     flagged_cells[] += 1
                     push!(leaf_cells, AdaptiveMapLeafCell(
                         child.a0, child.a1, child.b0, child.b1,
@@ -459,7 +416,6 @@ function _run_adaptive_refinement(coarse_result::BifurcationMapResult,
                         child.si_sw, child.si_se, child.si_nw, child.si_ne,
                         0, :boundary, child_reasons))
                 else
-                    # Uniform child: enqueue for center screening.
                     push!(center_queue, _adaptive_work_item(
                         child.ia0, child.ia1, child.ib0, child.ib1,
                         child.a0, child.a1, child.b0, child.b1,
@@ -470,7 +426,7 @@ function _run_adaptive_refinement(coarse_result::BifurcationMapResult,
         end
         empty!(refine_queue)
 
-        # ── Phase B: center-screen uniform cells ───────────────────────────────
+        # Evaluating the centre finds regions that lie inside the cell and touch no corner.
         new_refine = _AdaptiveWorkItem[]
 
         for item in center_queue
@@ -485,8 +441,8 @@ function _run_adaptive_refinement(coarse_result::BifurcationMapResult,
             corners_uniform = all(==(corner_keys[1]), corner_keys)
 
             if !corners_uniform
-                # Classification-disagreement triggers may be disabled. Preserve
-                # the observed boundary without spending budget on island screening.
+                # Only possible if a disagreement trigger is off. The boundary is kept without spending budget on the
+                # centre.
                 push!(leaf_cells, AdaptiveMapLeafCell(
                     item.a0, item.a1, item.b0, item.b1,
                     ia0, ia1, ib0, ib1, depth,
@@ -500,7 +456,7 @@ function _run_adaptive_refinement(coarse_result::BifurcationMapResult,
             has_distinct_center = ia0 < ia_cc < ia1 && ib0 < ib_cc < ib1
 
             if !has_distinct_center
-                # No distinct integer-lattice center exists for this cell at the configured max depth.
+                # At `max_depth` a cell spans one lattice unit and has no centre point.
                 uninspected[] += 1
                 push!(leaf_cells, AdaptiveMapLeafCell(
                     item.a0, item.a1, item.b0, item.b1,
@@ -510,8 +466,7 @@ function _run_adaptive_refinement(coarse_result::BifurcationMapResult,
                 continue
             end
 
-            # Free reuse: if the center key is already in the lookup, classify without
-            # spending budget, regardless of budget_remaining or depth.
+            # A centre that is already evaluated costs no budget.
             si_existing = get(lookup, (ia_cc, ib_cc), 0)
             if si_existing > 0
                 corner_key = corner_keys[1]
@@ -542,7 +497,6 @@ function _run_adaptive_refinement(coarse_result::BifurcationMapResult,
             end
 
             if depth >= max_depth || budget_remaining[] <= 0
-                # Cannot center-screen.
                 uninspected[] += 1
                 (depth < max_depth && budget_remaining[] <= 0) && (budget_limited[] = true)
                 push!(leaf_cells, AdaptiveMapLeafCell(
@@ -558,7 +512,6 @@ function _run_adaptive_refinement(coarse_result::BifurcationMapResult,
                 ia_cc, ib_cc, depth + 1, a_cc, b_cc, detection_fn)
 
             if si_cc == 0
-                # Budget ran out during center evaluation.
                 uninspected[] += 1
                 budget_limited[] = true
                 push!(leaf_cells, AdaptiveMapLeafCell(
@@ -573,7 +526,6 @@ function _run_adaptive_refinement(coarse_result::BifurcationMapResult,
             center_key = _adaptive_sample_key(samples[si_cc])
 
             if center_key != corner_key && depth < max_depth
-                # Center disagrees → promote to refinement.
                 flagged_cells[] += 1
                 push!(new_refine, _adaptive_work_item(
                     ia0, ia1, ib0, ib1,
@@ -590,13 +542,10 @@ function _run_adaptive_refinement(coarse_result::BifurcationMapResult,
         end
         empty!(center_queue)
 
-        # Promoted center-disagreement cells become the next refine_queue.
         append!(refine_queue, new_refine)
     end
 
-    # ── Boundary segment extraction ─────────────────────────────────────────────
     segments = AdaptiveMapSegment[]
-    # Deduplication key: (ia_p, ib_p, ia_q, ib_q, encoded_ka, encoded_kb)
     seg_set = Set{NTuple{8,Int}}()
     for cell in leaf_cells
         _adaptive_cell_segments!(segments, seg_set, samples, cell)
@@ -606,11 +555,7 @@ function _run_adaptive_refinement(coarse_result::BifurcationMapResult,
            flagged_cells[], uninspected[], budget_limited[]
 end
 
-# ─── Detection helpers ──────────────────────────────────────────────────────────
-
-# Single-parameter-point detection for the adaptive refinement loop.
-# Returns a named-tuple with `.status`, `.period`, `.closure_confidence` — the
-# same shape as `_detect_discrete_map_period` / `_detect_continuous_poincare_period`.
+# --- detection at one parameter point ---
 function _map_adaptive_detection(sys::DiscreteMap,
                                   config::BifurcationMapConfig,
                                   params::AbstractVector,
@@ -671,8 +616,6 @@ function _map_adaptive_detection(sys::ContinuousODE,
     )
 end
 
-# ─── Detection adapters ─────────────────────────────────────────────────────────
-
 function _adaptive_detection_fn(sys::DiscreteMap,
                                  coarse_config::BifurcationMapConfig,
                                  param_template::Vector{Float64},
@@ -709,34 +652,20 @@ function _adaptive_detection_fn(sys::ContinuousODE,
     end
 end
 
-# ─── Public function ────────────────────────────────────────────────────────────
+# --- entry points ---
 
 """
-    adaptive_bifurcation_map(sys::DynamicalSystem, coarse_config::BifurcationMapConfig,
-                              adaptive::AdaptiveMapConfig;
-                              initial_point=nothing,
-                              cells=nothing,
-                              backend=CPUBackend(),
-                              solver=Tsit5(),
-                              reltol=1e-8,
-                              abstol=1e-8) -> AdaptiveMapResult
+    adaptive_bifurcation_map(sys, coarse_config::BifurcationMapConfig, adaptive::AdaptiveMapConfig;
+                             initial_point=nothing, cells=nothing, backend=CPUBackend(), kwargs...)
+        -> AdaptiveMapResult
 
-Generate an adaptive 2D bifurcation map by first running a uniform coarse sweep
-(`bifurcation_map`) then applying dyadic (quadtree) subdivision to cells that
-contain classification boundaries or low-confidence samples, subject to a strict
-total evaluation budget.
+Run a bifurcation map on a coarse grid, then divide cells whose corners or centre differ in period, status or
+confidence into quarters until the budget or the maximum depth is reached. A cell is the rectangle between four
+neighbouring grid points.
 
-`coarse_config` must have `reuse_neighbor_seeds=false`.  Traversal-dependent
-neighbor modes produce thread-scheduling-dependent coarse results and are rejected.
-
-`adaptive.total_budget` must be at least `(a_steps+1)*(b_steps+1)` — the number of
-evaluations required for the coarse grid alone.  Any remaining budget is available
-for refinement.
-
-The optional `cells::MapCellGrid` hook follows the same contract as
-`bifurcation_map(...; cells=)`.
-
-The adaptive refinement samples are always evaluated on the CPU.
+`coarse_config` needs `reuse_neighbor_seeds=false`. `adaptive.total_budget` counts all parameter points and must
+cover the coarse grid. `cells` takes a `MapCellGrid` for the coarse grid. `backend` applies to the coarse grid; all
+further points are computed on the CPU.
 """
 function adaptive_bifurcation_map(sys::DiscreteMap,
                                     coarse_config::BifurcationMapConfig,
@@ -791,8 +720,6 @@ function adaptive_bifurcation_map(sys::ContinuousODE,
                                initial_point=initial_point, backend=backend,
                                solver=solver, reltol=reltol, abstol=abstol)
 end
-
-# ─── Shared post-coarse entry point ─────────────────────────────────────────────
 
 function _run_adaptive_from_coarse(sys::DynamicalSystem,
                                     coarse_config::BifurcationMapConfig,
@@ -882,7 +809,7 @@ function _run_adaptive_from_coarse(sys::DynamicalSystem,
         budget_used,
         coarse_evals,
         ref_evals,
-        any_limited,   # budget_exhausted: true only when budget prevented eligible work
+        any_limited,
         uninspected,
         depth_reached,
         adaptive.max_depth,
@@ -895,28 +822,16 @@ function _run_adaptive_from_coarse(sys::DynamicalSystem,
     )
 end
 
-# ─── Public accessors ───────────────────────────────────────────────────────────
+# --- summary ---
 
 """
     adaptive_map_summary(result::AdaptiveMapResult) -> NamedTuple
 
-Return a concise provenance summary for an `AdaptiveMapResult`.
+Summarise the budget, the refinement and the boundary segments of an adaptive map.
 
-Fields:
-- `system_name`, `param_names`
-- `coarse_a_steps`, `coarse_b_steps`
-- `total_budget`, `budget_used`
-- `coarse_evaluations`, `refinement_evaluations`
-- `budget_exhausted` — true when budget prevented at least one eligible refinement or
-  center-screening step
-- `uninspected_cell_count` — uniform-corner leaf cells whose center was not evaluated
-  (`terminal == :uninspected`) due to budget or max-depth limits
-- `max_depth_reached`, `max_depth_allowed`
-- `flagged_cells`, `split_cells`
-- `leaf_cell_count`, `boundary_segment_count`
-- `boundary_length` — sum of Euclidean lengths of all boundary segments
-- `resolved_segments`, `ambiguous_segments`, `multi_region_segments`
-- `compute_backend`
+`budget_exhausted` is true if the budget stopped a division or the evaluation of a cell centre.
+`uninspected_cell_count` counts cells with four equal corners whose centre was not evaluated.
+`boundary_length` is the total segment length in the (a, b) plane and combines the units of both parameters.
 """
 function adaptive_map_summary(result::AdaptiveMapResult)
     segs = result.boundary_segments
@@ -949,10 +864,9 @@ function adaptive_map_summary(result::AdaptiveMapResult)
     )
 end
 
-# ─── Serialization: adaptive-map-v3 (exact columnar format) ─────────────────────
-#
-# Closed sets for integer encoding — adding a new trigger/terminal/ambiguity value
-# requires updating these constants and the format version string.
+# --- serialisation ---
+
+# Codes of the saved format. A new symbol needs an entry here and a new format version.
 const _ADAPTIVE_REASON_BITS = (
     (:period_disagreement, 1),
     (:status_disagreement, 2),
@@ -1039,10 +953,7 @@ end
 """
     serialize_adaptive_map_result(result::AdaptiveMapResult) -> Dict{String, Any}
 
-Produce a versioned exact columnar (JSON-compatible) representation of an
-`AdaptiveMapResult`.  Format string: `"adaptive-map-v3"`.
-
-Roundtrip: `deserialize_adaptive_map_result(serialize_adaptive_map_result(result))`.
+Convert an adaptive map to a dictionary of plain values in the column format `"adaptive-map-v3"`.
 """
 function serialize_adaptive_map_result(result::AdaptiveMapResult)
     n_c   = length(result.leaf_cells)
@@ -1120,10 +1031,8 @@ end
 """
     deserialize_adaptive_map_result(data::AbstractDict) -> AdaptiveMapResult
 
-Reconstruct an `AdaptiveMapResult` from a plain-data dict produced by
-`serialize_adaptive_map_result`.  Validates format version, column presence,
-equal lengths, numeric ranges, enum encodings, and canonical key ordering.
-Rejects malformed payloads with an `ArgumentError`.
+Rebuild an adaptive map from the dictionary of `serialize_adaptive_map_result`. Format, columns, value ranges and
+codes are checked; invalid data throw an `ArgumentError`.
 """
 function deserialize_adaptive_map_result(data::AbstractDict)
     fmt = get(data, "format", "")
@@ -1144,7 +1053,6 @@ function deserialize_adaptive_map_result(data::AbstractDict)
 
     coarse = deserialize_bifurcation_map_result(data["coarseResult"])
 
-    # ── Samples ──────────────────────────────────────────────────────────────────
     sc = data["samples"]
     _require_adaptive_columns(sc, ("a","b","period","statusCode","confidence","depth"), "samples")
     sa      = Float64.(sc["a"])
@@ -1178,7 +1086,6 @@ function deserialize_adaptive_map_result(data::AbstractDict)
         samples[i] = AdaptiveMapSample(sa[i], sb[i], speriod[i], sstatus[i], sconf[i], sdepth[i])
     end
 
-    # ── Leaf cells ───────────────────────────────────────────────────────────────
     cc = data["leafCells"]
     _require_adaptive_columns(cc, ("a0","a1","b0","b1","ia0","ia1","ib0","ib1","depth",
                                     "siSw","siSe","siNw","siNe","siCenter",
@@ -1228,7 +1135,6 @@ function deserialize_adaptive_map_result(data::AbstractDict)
         )
     end
 
-    # ── Boundary segments ─────────────────────────────────────────────────────────
     sg = data["boundarySegments"]
     _require_adaptive_columns(sg, ("a0","b0","a1","b1","keyAStatus","keyAPeriod",
                                     "keyBStatus","keyBPeriod","ambiguity"), "boundarySegments")
@@ -1257,7 +1163,6 @@ function deserialize_adaptive_map_result(data::AbstractDict)
         )
     end
 
-    # ── Budget & provenance ───────────────────────────────────────────────────────
     total_budget = Int(data["totalBudget"])
     budget_used  = Int(data["budgetUsed"])
     (0 <= budget_used <= total_budget) || throw(ArgumentError(

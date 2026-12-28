@@ -1,28 +1,5 @@
-# GPU-kernel implementations of the embarrassingly-parallel per-cell sweeps: the fixed-seed 2D
-# bifurcation map, the direct 2D Lyapunov field, and basins of attraction. Each kernel is written
-# against `KernelAbstractions.jl` and calls the exact same non-allocating numeric cores as the CPU
-# sweep (`_detect_discrete_map_period_core`, `_estimate_discrete_map_largest_lyapunov_core`) so the two
-# code paths cannot drift apart — this is the same math, just distributed across a device's threads
-# instead of Julia's.
-#
-# Every value flowing through these kernel bodies — the numeric cores' return NamedTuples, the
-# classification helpers, the codes written to the output arrays — is a plain `Int`/`Float64`/`SVector`,
-# never a `Symbol` (`Symbol` is not `isbits`; see the comment above `_map_state_status_code` in
-# `map_diagnostics.jl`). The cores already emit the exact integer codes the output arrays store, so no
-# Symbol<->code conversion happens inside a kernel; that conversion exists only at CPU host boundaries
-# (`_detect_discrete_map_period`, `_estimate_discrete_map_largest_lyapunov`, `lyapunov_diagram`, …).
-#
-# GPU eligibility (checked by the caller before any of these are reached):
-#   - `sys::DiscreteMap` only. Continuous-time (Poincaré-map) sweeps use an adaptive-step ODE
-#     integrator with event-based section-crossing detection — a fundamentally branchy, variable-length
-#     control flow that does not compile to a uniform GPU kernel without a fixed-step reimplementation
-#     that would itself be a different (weaker) numerical method. See docs/julia-package.md.
-#   - Fixed-seed traversal only (`reuse_neighbor_seeds=false`): the neighbour-seeded modes are
-#     traversal-dependent (each cell's initial condition is the previous cell's final state in
-#     serpentine order) and therefore not cell-independent.
-#   - No switching events, no multistability seeds, no linked parameter indices: these require
-#     per-cell `Dict`/`Vector`-of-`Dict` diagnostics or repeated multi-seed dispatch that are not (yet)
-#     written in a GPU-safe non-allocating form.
+# KernelAbstractions kernels of the discrete-map sweeps. They call the same numerical cores as the CPU sweeps.
+# Flows run as DiffEqGPU ensembles, see gpu_continuous.jl. `ComputeBackend` lists the conditions for a GPU run.
 
 @kernel function _bifurcation_map_gpu_kernel!(periodicity, status_codes, closure_errors,
                                               closure_candidate_periods, observed_points, closure_confidence,
@@ -103,15 +80,10 @@ end
     end
 end
 
-
 _gpu_known_mask(cells::Nothing, na::Int, nb::Int) = fill(false, na, nb)
 _gpu_known_mask(cells, na::Int, nb::Int) = cells.known
 
-# Upload a cache-hook grid's current contents so pre-seeded cells survive the round trip, launch
-# `kernel!` over the full (na, nb) range, then copy the results back. With no cache, `known` is false
-# everywhere and every kernel passed here must write every element of every output array. That
-# full-write invariant lets the uncached path allocate output-only device storage without uploading
-# host defaults.
+# Without `cells` the output arrays start uninitialised on the device, so a kernel must write every element.
 function _gpu_run_2d_sweep!(ka_backend, na::Int, nb::Int, host_arrays::Tuple,
                             kernel_fn, cells, extra_args...)
     known_host = _gpu_known_mask(cells, na, nb)
@@ -124,7 +96,6 @@ function _gpu_run_2d_sweep!(ka_backend, na::Int, nb::Int, host_arrays::Tuple,
     kernel_fn(ka_backend)(dev_arrays..., a_vals_dev, b_vals_dev, known_dev, extra_args[3:end]...; ndrange=(na, nb))
     KernelAbstractions.synchronize(ka_backend)
 
-    # Copy directly into existing host buffers to avoid an intermediate `Array(dev)` allocation.
     for (host, dev) in zip(host_arrays, dev_arrays)
         copyto!(host, dev)
     end

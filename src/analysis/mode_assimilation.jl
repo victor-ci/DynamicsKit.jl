@@ -1,9 +1,10 @@
 """
-    ModeSequence(parameter_name, parameter_values, modes; source="Experiment", weights=ones(...))
+    ModeSequence(parameter_name, parameter_values, modes; source="Experiment", weights=ones(length(parameter_values)))
 
-Validated observations of operating modes along one strictly increasing parameter
-axis. `modes` retain their source labels for plotting; assimilation canonicalizes
-common aliases such as `P1`, `period 1`, `chaos`, and `UPI-*` only for comparison.
+Modes observed at increasing values of one parameter, for `assimilate_mode_sequence`.
+
+At least two points are needed, with positive weights. For the comparison, `P1`, `period 1` and `1` denote the same
+mode, and `chaos`, `aperiodic`, `high period` and labels starting with `UPI` all count as aperiodic.
 """
 struct ModeSequence
     parameter_name::Symbol
@@ -41,8 +42,11 @@ end
 """
     OperatingMapCrossSection
 
-One categorical route through a `BifurcationMapResult`, including the requested
-and selected fixed-parameter values so nearest-grid selection remains explicit.
+Computed modes along one line of a two-parameter map, from `operating_map_cross_section`.
+
+`sequence` holds the modes. The line is the grid line nearest to the requested value of the other parameter, so
+compare `selected_fixed_value` with `requested_fixed_value`. `status_evidence` is `true` if status codes were used
+to tell aperiodic, diverged and unknown cells apart.
 """
 struct OperatingMapCrossSection
     sequence::ModeSequence
@@ -73,6 +77,13 @@ struct OperatingMapCrossSection
     end
 end
 
+"""
+    ModeTransition
+
+A mode transition: a change of mode between two neighbouring points of a `ModeSequence`.
+
+It occurs somewhere between `left_parameter` and `right_parameter`; `location` is the midpoint.
+"""
 struct ModeTransition
     left_parameter::Float64
     right_parameter::Float64
@@ -81,6 +92,17 @@ struct ModeTransition
     to_mode::String
 end
 
+"""
+    ModeTransitionComparison
+
+A measured mode transition and the computed one assigned to it, from `assimilate_mode_sequence`.
+
+# Fields
+- `observed`: measured `ModeTransition`.
+- `predicted`: computed `ModeTransition`; `nothing` if there is none.
+- `status`: `:matched` or `:missing`.
+- `distance`: distance between the two locations; `nothing` if missing.
+"""
 struct ModeTransitionComparison
     observed::ModeTransition
     predicted::Union{Nothing, ModeTransition}
@@ -89,15 +111,18 @@ struct ModeTransitionComparison
 end
 
 """
-    ModeAssimilationConfig(; experimental_scale=1, experimental_offset=0,
-                           transition_tolerance=0, mode_aliases=Dict(),
-                           unresolved_modes=[...])
+    ModeAssimilationConfig(; kwargs...)
 
-`experimental_scale` and `experimental_offset` map uploaded coordinates onto the
-computed parameter axis: `aligned = scale * measured + offset`.
-Experimental transitions are interval-censored between adjacent measurements; a
-predicted transition matches when it has the same ordered mode pair and lies
-inside that interval expanded by `transition_tolerance`.
+Settings of `assimilate_mode_sequence`.
+
+# Fields
+- `experimental_scale`, `experimental_offset`: convert the measured parameter to the computed axis,
+  `scale * measured + offset`.
+- `transition_tolerance`: distance by which a computed transition may lie outside the interval between the two
+  measured points, on the computed axis.
+- `mode_aliases`: further names of modes, `name => mode`.
+- `unresolved_modes`: labels that count as unknown. Points whose computed mode is unknown are not compared; a measured
+  point with such a label is a mismatch.
 """
 struct ModeAssimilationConfig
     experimental_scale::Float64
@@ -139,13 +164,23 @@ end
 """
     ModeSequenceAlignment
 
-Quantitative comparison between measured observations and a computed
-operating-map cross-section.
+Result of `assimilate_mode_sequence`.
 
-`agreement_score` uses only comparable observations; `coverage` is the weighted
-fraction that was comparable; `overall_score` conservatively uses all uploaded
-weight. Transition precision/recall/F1 compare one-to-one ordered mode changes
-inside the uploaded parameter span.
+# Fields
+- `experimental`, `predicted`, `config`, `timestamp`: what was compared.
+- `aligned_parameter_values`: measured parameter values on the computed axis.
+- `predicted_modes`: computed mode at the nearest grid point; `nothing` outside the computed range.
+- `observation_statuses`: `:matched`, `:mismatched`, `:unresolved_prediction` (computed mode unknown) or
+  `:outside_coverage` for each measured point.
+- `agreement_score`: weight of the matched points divided by that of the matched and mismatched ones; `nothing` if
+  there are none.
+- `coverage`: weight of the matched and mismatched points divided by the total weight.
+- `overall_score`: weight of the matched points divided by the total weight.
+- `transition_comparisons`: one `ModeTransitionComparison` for each measured transition.
+- `unexpected_transitions`: computed transitions in the measured range that were not measured.
+- `transition_precision`, `transition_recall`: matched transitions divided by the computed and by the measured ones;
+  `nothing` if there are none.
+- `transition_f1`: harmonic mean of both; `nothing` if undefined.
 """
 struct ModeSequenceAlignment
     experimental::ModeSequence
@@ -302,13 +337,13 @@ function _csv_cell(row, column::Symbol, row_number::Int, role::AbstractString)
 end
 
 """
-    load_mode_sequence_csv(input; parameter_column="parameter", mode_column="mode",
-                           weight_column="weight", parameter_name=nothing,
-                           source="Experiment") -> ModeSequence
+    load_mode_sequence_csv(input; parameter_column="parameter", mode_column="mode", weight_column="weight",
+                           parameter_name=nothing, source="Experiment") -> ModeSequence
 
-Read and validate a CSV path or `IO`. The required columns are `parameter` and
-`mode` by default; an optional `weight` column supplies positive observation
-weights. Column matching is case-insensitive.
+Read a `ModeSequence` from a CSV file or an `IO`.
+
+Upper and lower case are not distinguished in column names. All weights are 1 if there is no weight column. An
+`ArgumentError` is thrown for missing columns, blank cells and values that are not numbers.
 """
 function load_mode_sequence_csv(input;
                                 parameter_column::Union{Symbol, AbstractString}="parameter",
@@ -374,12 +409,14 @@ _mode_label(label::Int, resolved::Bool) =
     label == _REGIME_DIVERGED ? "diverged" : "unknown"
 
 """
-    operating_map_cross_section(map_result; varying_parameter=:a, fixed_value,
-                                cells=nothing, status_codes=nothing, source="Model")
+    operating_map_cross_section(map_result::BifurcationMapResult; varying_parameter=:a, fixed_value, cells=nothing,
+                                status_codes=nothing, source="Model") -> OperatingMapCrossSection
 
-Extract the nearest-grid categorical route from a computed operating map.
-Supplying map status evidence distinguishes aperiodic and diverged cells from
-unresolved period-zero cells.
+Take the modes along one grid line of a two-parameter map.
+
+`varying_parameter` is `:a`, `:b` or the name of a map parameter. The other parameter takes the grid value nearest to
+`fixed_value`, which must lie inside the map. Without `cells` or `status_codes`, all cells of period 0 are labelled
+`undetected`.
 """
 function operating_map_cross_section(map_result::BifurcationMapResult;
                                      varying_parameter::Symbol=:a,
@@ -423,6 +460,15 @@ function operating_map_cross_section(map_result::BifurcationMapResult;
     )
 end
 
+"""
+    mode_sequence_transitions(sequence::ModeSequence; parameter_values=sequence.parameter_values,
+                              mode_aliases=Dict()) -> Vector{ModeTransition}
+
+List the mode transitions between neighbouring points of a sequence.
+
+`parameter_values` replaces the parameter values, for example with those on a calibrated axis. Transitions to or
+from an unknown mode are included.
+"""
 function mode_sequence_transitions(sequence::ModeSequence;
                                    parameter_values::AbstractVector=sequence.parameter_values,
                                    mode_aliases::AbstractDict=Dict{String, String}())
@@ -473,6 +519,7 @@ function _transition_metrics(matched::Int, observed::Int, predicted::Int)
     return precision, recall, f1
 end
 
+# Dynamic programming over both ordered lists: as many matches as possible, then the smallest total distance.
 function _transition_assignment(observed::Vector{ModeTransition},
                                 predicted::Vector{ModeTransition},
                                 aliases::Dict{String, String},
@@ -543,10 +590,14 @@ function _transition_assignment(observed::Vector{ModeTransition},
 end
 
 """
-    assimilate_mode_sequence(experimental, predicted; config=ModeAssimilationConfig())
+    assimilate_mode_sequence(experimental::ModeSequence, predicted::OperatingMapCrossSection;
+                             config=ModeAssimilationConfig()) -> ModeSequenceAlignment
 
-Align sparse measured modes to a computed operating-map cross-section and score
-both observations and ordered mode transitions.
+Compare measured modes with the computed modes along one line of a two-parameter map.
+
+Each measured point is compared with the nearest computed one. A measured transition matches a computed one
+between the same two modes that lies between the two measured points, extended by `transition_tolerance`. Every
+transition is used at most once and the order is kept. Transitions to or from an unknown mode are left out.
 """
 function assimilate_mode_sequence(experimental::ModeSequence,
                                   predicted::OperatingMapCrossSection;
@@ -654,6 +705,11 @@ function assimilate_mode_sequence(experimental::ModeSequence,
     )
 end
 
+"""
+    mode_assimilation_summary(result::ModeSequenceAlignment) -> NamedTuple
+
+Return the scores of an alignment together with the counts of its observation and transition statuses.
+"""
 function mode_assimilation_summary(result::ModeSequenceAlignment)
     matched_observations = count(==(:matched), result.observation_statuses)
     mismatched_observations = count(==(:mismatched), result.observation_statuses)

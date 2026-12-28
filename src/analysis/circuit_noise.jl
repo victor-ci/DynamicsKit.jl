@@ -317,9 +317,9 @@ function _linearised_return(sys::ContinuousODE, params, state, noise::Vector{Cir
     return projector * transition, projector * covariance * projector'
 end
 
-# Transition matrix and noise covariance of a linear system over one step. The covariance is `C / D`, where `C` and `D`
-# solve the linear equations with the matrix [drift diffusion; 0 -drift'], integrated here by the
-# fourth-order Magnus method.
+# Transition matrix and noise covariance of a linear system over one step, from the exponential of
+# [drift diffusion; 0 -drift'] (Van Loan, https://doi.org/10.1109/TAC.1978.1101743). The fourth-order Magnus method
+# covers coefficients that change during the step.
 function _linear_step(coefficients, start, step)
     early, late = (coefficients(start + step * (1 / 2 + sign * sqrt(3) / 6)) for sign in (-1, 1))
     blocks = exp(step / 2 * (early + late) + sqrt(3) / 12 * step^2 * (late * early - early * late))

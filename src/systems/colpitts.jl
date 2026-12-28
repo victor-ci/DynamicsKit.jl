@@ -1,15 +1,3 @@
-"""
-Colpitts oscillator models used by the package's parameter-study examples.
-
-All three variants share the same state ordering:
-
-    u = [V_C1, V_C2, I_L]
-
-and use the Poincaré section `I_L = 0` with upward crossings for the
-brute-force and continuation diagrams.
-"""
-
-"""Shared Poincaré section for the Colpitts models (`I_L = 0`, upward crossing)."""
 function _colpitts_section()
     PoincareSection(
         (u, t, integrator) -> u[3];
@@ -20,18 +8,17 @@ function _colpitts_section()
     )
 end
 
-"""Numerically safe exponential collector-current law for the BJT model."""
+# The exponent is clamped, so that a trial step of the solver cannot overflow.
 function _colpitts_collector_current(vbe::Float64, IS::Float64, VT::Float64)
     return max(IS * expm1(clamp(vbe / VT, -50.0, 50.0)), 0.0)
 end
 
-"""Dynamic β approximation fitted from the 2N3904 datasheet curve."""
+# Current gain fitted to the datasheet curve of the 2N3904.
 function _colpitts_dynamic_beta(ic::Float64, a::Float64, b::Float64, c::Float64)
     scaled = ic / b
     return a * scaled / (1 + scaled + (ic / c)^2)
 end
 
-"""Shared Colpitts state equations once the transistor base/collector currents are known."""
 function _colpitts_core!(du, u, C1, C2, R1, RL, V1, V2, L1, V3, ib, ic)
     vc1, vc2, iL = u
     du[1] = (iL - ic) / C1
@@ -40,7 +27,7 @@ function _colpitts_core!(du, u, C1, C2, R1, RL, V1, V2, L1, V3, ib, ic)
     nothing
 end
 
-"""Out-of-place StaticArray form of `_colpitts_core!` for the GPU ensemble path (native, not a wrapper)."""
+# Out-of-place form for the GPU, which needs an `SVector` right-hand side.
 @inline function _colpitts_core_svector(u::SVector{S, T}, C1, C2, R1, RL, V1, V2, L1, V3, ib, ic) where {S, T}
     vc1 = u[1]; vc2 = u[2]; iL = u[3]
     return SVector{S, T}(
@@ -51,15 +38,25 @@ end
 end
 
 """
-    colpitts_simple_oscillator(; kwargs...) -> ContinuousODE
+    colpitts_simple_oscillator(; C1=40e-9, C2=40e-9, beta=265.0, R1=425.0, RL=33.0, V1=5.0, V2=5.0, L1=80e-6,
+                               RON=400.0, VTH=0.75, V3=0.0, tspan_hint=0.02) -> ContinuousODE
 
-Piecewise-linear Colpitts oscillator model using a threshold BJT approximation.
+Create a Colpitts oscillator with a piecewise-linear transistor model.
 
-Defaults mirror one of the reference C-sweep / β=265 diagram configurations:
-`C1=C2=40 nF`, `β=265`, `V1=V2=5 V`, `R1=425 Ω`, `RL=33 Ω`, `L1=80 µH`,
-`RON=400 Ω`, `VTH=0.75 V`, `V3=0 V`.
+The state is `[V_C1, V_C2, I_L]`: two capacitor voltages (V) and the inductor current (A). The parameters are
+`[C1, C2, beta, V1, V2]`: capacitances (F), current gain and supply voltages (V).
 
-Parameter vector order: `[C1, C2, beta, V1, V2]`.
+    C1 dV_C1/dt = I_L - i_C
+    C2 dV_C2/dt = (V3 - V1 - V_C2)/R1 + I_L + i_B
+    L1 dI_L/dt  = V2 + V3 - V_C1 - V_C2 - RL I_L
+    i_B = max(v_BE - VTH, 0)/RON,    i_C = beta i_B,    v_BE = V3 - V_C2
+
+The section is `I_L = 0` with upward crossings and keeps `(V_C1, V_C2)`. The default values give chaos;
+smaller `C1 = C2` lead to period 2 (20 nF) and period 1 (5 nF).
+
+# References
+- M. P. Kennedy, "Chaos in the Colpitts oscillator", IEEE Trans. Circuits Syst. I 41 (1994),
+  https://doi.org/10.1109/81.331536
 """
 function colpitts_simple_oscillator(;
     C1::Float64 = 40e-9,
@@ -108,15 +105,14 @@ function colpitts_simple_oscillator(;
 end
 
 """
-    colpitts_exponential_oscillator(; kwargs...) -> ContinuousODE
+    colpitts_exponential_oscillator(; IS=1e-15, VT=26e-3, kwargs...) -> ContinuousODE
 
-Exponential Colpitts oscillator model using an exponential BJT current law.
+Create a Colpitts oscillator with an exponential transistor model.
 
-Defaults mirror one of the reference C-sweep / β=265 diagram configurations:
-`C1=C2=40 nF`, `β=265`, `V1=V2=5 V`, `R1=425 Ω`, `RL=33 Ω`, `L1=80 µH`,
-`IS=1e-15 A`, `VT=26 mV`, `V3=0 V`.
+State, parameters, section, equations and the other keywords are those of `colpitts_simple_oscillator`, except
+for the transistor currents, with the saturation current `IS` (A) and the thermal voltage `VT` (V):
 
-Parameter vector order: `[C1, C2, beta, V1, V2]`.
+    i_C = max(IS (exp(v_BE/VT) - 1), 0),    i_B = i_C/beta
 """
 function colpitts_exponential_oscillator(;
     C1::Float64 = 40e-9,
@@ -165,17 +161,16 @@ function colpitts_exponential_oscillator(;
 end
 
 """
-    colpitts_dynamic_beta_oscillator(; kwargs...) -> ContinuousODE
+    colpitts_dynamic_beta_oscillator(; beta_a=328.82, beta_b=0.00025, beta_c=0.0034, beta_floor=1e-3, kwargs...)
+        -> ContinuousODE
 
-Exponential Colpitts oscillator model with a dynamic current-dependent transistor gain
-fitted from the 2N3904 collector-current curve.
+Create a Colpitts oscillator with an exponential transistor model whose current gain depends on the collector
+current, fitted to the datasheet curve of the 2N3904.
 
-Defaults mirror one of the reference dynamic-β C-sweep configurations:
-`C1=C2=40 nF`, `V1=V2=5 V`, `R1=425 Ω`, `RL=33 Ω`, `L1=80 µH`,
-`IS=1e-15 A`, `VT=26 mV`, `V3=0 V`, and fitted β-law coefficients
-`a=328.82`, `b=0.00025`, `c=0.0034`.
+It differs from `colpitts_exponential_oscillator` in the gain, which is not below `beta_floor`, and in the
+parameters, which are `[C1, C2, V1, V2]`:
 
-Parameter vector order: `[C1, C2, V1, V2]`.
+    beta = beta_a s/(1 + s + (i_C/beta_c)²),    s = i_C/beta_b    (beta_b and beta_c in A)
 """
 function colpitts_dynamic_beta_oscillator(;
     C1::Float64 = 40e-9,

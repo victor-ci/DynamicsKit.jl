@@ -1,4 +1,3 @@
-"""Recover all recorded section/state coordinates from a continuation point."""
 function _branch_point_state(point)
     coords = Float64[]
     for name in propertynames(point)
@@ -10,7 +9,6 @@ function _branch_point_state(point)
     return coords
 end
 
-"""Distance between two recorded continuation points in state space."""
 function _branch_point_distance(a, b)
     ax = _branch_point_state(a)
     bx = _branch_point_state(b)
@@ -19,7 +17,6 @@ function _branch_point_distance(a, b)
     return norm(ax .- bx)
 end
 
-"""Return the recorded `x1`, `x2`, … field names sorted by coordinate index."""
 function _branch_point_coordinate_fields(point)
     fields = Tuple(
         name for name in propertynames(point)
@@ -28,7 +25,6 @@ function _branch_point_coordinate_fields(point)
     return sort(collect(fields); by=name -> tryparse(Int, String(name)[2:end]))
 end
 
-"""Rebuild one continuation point with its recorded state coordinates replaced."""
 function _branch_point_with_state(point, state::AbstractVector{<:Real})
     coord_fields = _branch_point_coordinate_fields(point)
     length(coord_fields) == length(state) || return point
@@ -42,7 +38,6 @@ function _branch_point_with_state(point, state::AbstractVector{<:Real})
     return NamedTuple{fields}(values)
 end
 
-"""Return the period-`N` orbit through a discrete-map continuation point."""
 function _branch_point_orbit(sys::DiscreteMap,
                              point,
                              period::Int,
@@ -61,14 +56,11 @@ function _branch_point_orbit(sys::DiscreteMap,
     return orbit
 end
 
-"""Rotate an orbit so its first phase is deterministic across equivalent shifts."""
 function _canonical_orbit_shift(orbit::AbstractVector{<:AbstractVector{<:Real}})
     period = length(orbit)
     period <= 1 && return 0
 
-    # Lexicographically compare the rotation starting at `shift_a` against `shift_b`, walking the
-    # orbit phases and coordinates in place. This avoids materializing a rotated orbit and a
-    # flattened key per candidate shift, keeping the search allocation-free.
+    # Lexicographic comparison in place, without building the rotated orbits.
     function rotation_precedes(shift_a::Int, shift_b::Int)
         shift_a == shift_b && return false
         for phase in 1:period
@@ -89,7 +81,7 @@ function _canonical_orbit_shift(orbit::AbstractVector{<:AbstractVector{<:Real}})
     return best_shift
 end
 
-"""Canonicalize high-period discrete-map branch representatives so `x1`,`x2`,… stay phase-consistent."""
+# Records the same phase of a period-N orbit along the whole branch, so that x1, x2, ... do not jump between phases.
 function _canonicalize_branch_representatives(sys::DiscreteMap,
                                               branch::BranchResult,
                                               base_params::AbstractVector,
@@ -147,21 +139,12 @@ end
 
 _canonicalize_branch_representatives(::ContinuousODE, branch::BranchResult, _base_params::AbstractVector, _linked_param_indices::Vector{Int}) = branch
 
-# Tolerances for minimal-period classification / branch trimming. The orbit
-# closure error at a genuine period-N point is ~Newton tol (≤1e-8), while a
-# lower-period orbit point sits O(1) away after m<N applications — so these
-# thresholds have wide margin. Continuous uses the looser value because each
-# return carries the integrator's reltol. They are deliberately not the
-# signature-dedup tolerances (those compare *distinct* branches, not an orbit
-# against itself).
+# Closure limits for the minimal period, far above the error that Newton leaves at a converged point. The value for
+# flows is larger because every return carries integration error.
 const _PERIOD_TRIM_PRECISION_DISCRETE = 1e-4
 const _PERIOD_TRIM_PRECISION_CONTINUOUS = 1e-3
-# Parameter padding when carrying special points into a trimmed branch.
 const _PERIOD_TRIM_PARAM_TOL = 1e-12
-# Upper bound on per-point Poincaré classifications for a *continuous* branch:
-# above this the branch is classified on a uniform subsample and the remaining
-# points inherit the nearest classified neighbour, bounding integration cost.
-# Discrete maps are cheap and always classify every point exactly.
+# Longer branches of a flow are classified at this many points to limit the integration time.
 const _PERIOD_TRIM_MAX_CONTINUOUS_CHECKS = 400
 
 function _set_period_trim_diagnostics!(target::Union{Nothing, Base.RefValue}, diagnostics::Dict{String, Any})
@@ -266,14 +249,8 @@ function _finalize_minimal_period_trim(sys::DynamicalSystem,
     return _branch_with_recomputed_stability(sys, canonical, base_params, linked_param_indices; kwargs...)
 end
 
-"""
-Minimal period of the orbit through the recorded fixed point `state` under the
-discrete map: the smallest `m ∈ 1:period` with `Pᵐ(state) ≈ state` (relative
-tolerance). Because a period-`N` orbit is also a fixed point of `Pᴺ` at every
-divisor period, a branch continued as `Pᴺ` can silently follow a lower-period
-orbit; this lets callers detect that. Returns `period` if no earlier match (the
-point is genuinely period-`period`, or too loosely converged to judge).
-"""
+# Smallest m with f^m(x) ≈ x. A solution of f^N(x) = x can have any divisor of N as its minimal period. Returns
+# `period` if nothing closes earlier or the state cannot be judged.
 function _orbit_minimal_period(sys::DiscreteMap, state::AbstractVector, params::AbstractVector,
                                period::Int; precision::Float64=_PERIOD_TRIM_PRECISION_DISCRETE)
     period <= 1 && return 1
@@ -289,12 +266,6 @@ function _orbit_minimal_period(sys::DiscreteMap, state::AbstractVector, params::
     return period
 end
 
-"""
-Continuous analogue: iterate the Poincaré return map up to `period` times from
-the recorded section point and return the smallest `m` whose `m`-th return lands
-back on the start (so a `Pᴺ` branch that has degenerated onto a lower-period
-orbit is detected). One integration of `period` crossings per call.
-"""
 function _orbit_minimal_period(sys::ContinuousODE, state::AbstractVector, params::AbstractVector,
                                period::Int; precision::Float64=_PERIOD_TRIM_PRECISION_CONTINUOUS, solver=Tsit5(),
                                reltol::Float64=1e-8, abstol::Float64=1e-8,
@@ -316,14 +287,7 @@ function _orbit_minimal_period(sys::ContinuousODE, state::AbstractVector, params
     return period
 end
 
-"""
-Trim a continuation branch labelled period `N` to only those points whose orbit
-is *genuinely* minimal-period `N`, dropping any stretch where the `Pᴺ` fixed
-point has run onto a lower-period orbit (period `d | N`). Returns the original
-branch when nothing needs trimming, `nothing` when no genuine period-`N` point
-remains, or a rebuilt `BranchResult` otherwise. `period == 1` branches are
-returned unchanged (a period-1 orbit cannot degenerate further).
-"""
+# Returns `nothing` if no point with minimal period N remains.
 function _trim_branch_to_period(sys::DynamicalSystem, branch::BranchResult,
                                 base_params::AbstractVector, linked_param_indices::Vector{Int};
                                 precision::Union{Nothing, Float64}=nothing,
@@ -346,9 +310,7 @@ function _trim_branch_to_period(sys::DynamicalSystem, branch::BranchResult,
         )
         return branch
     end
-    # Don't trim against a guessed parameter slot: if the branch's parameter name
-    # isn't one of the system's, injecting at index 1 could misclassify every
-    # point. Leave the branch untouched instead.
+    # Any other position in the parameter vector would misclassify every point.
     param_index = findfirst(==(branch.param_name), sys.param_names)
     if isnothing(param_index)
         _set_period_trim_diagnostics!(
@@ -378,11 +340,8 @@ function _trim_branch_to_period(sys::DynamicalSystem, branch::BranchResult,
     sampled_classification = false
     evaluated_count = npts
     if sys isa ContinuousODE && npts > _PERIOD_TRIM_MAX_CONTINUOUS_CHECKS
-        # Bound integration cost: classify a uniform subsample, then assign every
-        # point the classification of its nearest checked neighbour along the
-        # continuation ordering. Do *not* use nearest parameter value here:
-        # folded branches can contain multiple distinct orbit states at the same
-        # parameter, and those states may have different minimal periods.
+        # The other points take the class of the nearest checked point in branch order. The nearest parameter value
+        # would be wrong: on a folded branch several orbits share a parameter value and can differ in period.
         check_idx = unique(round.(Int, range(1, npts, length=_PERIOD_TRIM_MAX_CONTINUOUS_CHECKS)))
         checked_periods = Int[classify(i) for i in check_idx]
         checked_is_n = Bool[p == N for p in checked_periods]
@@ -437,7 +396,6 @@ function _trim_branch_to_period(sys::DynamicalSystem, branch::BranchResult,
     return BranchResult(combined, N, branch.system_name, branch.param_name, branch.timestamp)
 end
 
-"""Merge overlapping parameter intervals after optional padding/clamping."""
 function _merge_param_intervals(intervals::Vector{Tuple{Float64, Float64}})
     isempty(intervals) && return Tuple{Float64, Float64}[]
     ordered = sort([(min(lo, hi), max(lo, hi)) for (lo, hi) in intervals]; by=first)
@@ -453,7 +411,6 @@ function _merge_param_intervals(intervals::Vector{Tuple{Float64, Float64}})
     return merged
 end
 
-"""Detect parameter intervals that are likely under-resolved for a continuous continuation branch."""
 function _continuous_branch_refinement_intervals(branch::BranchResult, config::ContinuationConfig;
                                                  gap_factor::Float64=4.0,
                                                  interval_padding_factor::Float64=0.75,
@@ -481,8 +438,8 @@ function _continuous_branch_refinement_intervals(branch::BranchResult, config::C
 
     if detect_short_branches
         span = maximum(pars) - minimum(pars)
-        # Mirror the discrete guard: only re-sweep a short branch when it is uniformly coarse, so a
-        # densely sampled branch is not discarded and re-swept beyond its real parameter support.
+        # A short but densely sampled branch is left alone: a new sweep would lose resolution and can run past the
+        # range in which the branch exists.
         uniformly_coarse = _diagnostic_median(gaps) >= short_branch_min_median_gap_factor * dsmax_scale
         if span > 0 &&
            span <= short_branch_span_factor * abs_ds &&
@@ -498,7 +455,6 @@ function _continuous_branch_refinement_intervals(branch::BranchResult, config::C
     return _merge_param_intervals(intervals)
 end
 
-"""Detect sparse-gap and short-span intervals that are likely under-resolved for a discrete branch."""
 function _discrete_branch_refinement_intervals(branch::BranchResult, config::ContinuationConfig;
                                                gap_factor::Float64=2.5,
                                                gap_dsmax_factor::Float64=0.7,
@@ -518,8 +474,7 @@ function _discrete_branch_refinement_intervals(branch::BranchResult, config::Con
     dsmax_scale = max(abs(config.dsmax), abs(config.ds), eps(Float64))
     reference_gaps = length(gaps) > tail_window ? gaps[1:max(end - tail_window, 1)] : gaps
     typical_gap = max(_diagnostic_median(reference_gaps), abs(config.ds), eps(Float64))
-    # The dsmax floor catches the sparse, dotted tails where PALC has ramped the step up toward
-    # dsmax even though the surrounding samples are dense; keep it below dsmax so those gaps land.
+    # Below dsmax, so that the wide gaps left by steps close to dsmax are found.
     max_allowed_gap = max(gap_factor * typical_gap, gap_dsmax_factor * dsmax_scale)
     intervals = Tuple{Float64, Float64}[]
 
@@ -534,10 +489,7 @@ function _discrete_branch_refinement_intervals(branch::BranchResult, config::Con
     if detect_short_branches
         span = maximum(pars) - minimum(pars)
         max_gap = maximum(gaps)
-        # Only re-sweep a short branch when it is *uniformly* coarse. A large median gap (relative
-        # to dsmax) means every sample is sparse; a small median means the branch is actually
-        # densely sampled (e.g. a fine onset cluster) and a full re-sweep would discard resolution
-        # and can push the branch past its real parameter support.
+        # See `_continuous_branch_refinement_intervals`.
         uniformly_coarse = _diagnostic_median(gaps) >= short_branch_min_median_gap_factor * dsmax_scale
         if span > 0 &&
            span <= short_branch_span_factor * dsmax_scale &&
@@ -554,19 +506,8 @@ function _discrete_branch_refinement_intervals(branch::BranchResult, config::Con
     return _merge_param_intervals(intervals)
 end
 
-"""
-Pick the best existing branch point to seed a local refinement interval.
-
-Coverage-aware: when two or more existing branch points fall inside the refine
-window, the seed is chosen near the centre of the largest gap (including the
-gaps to the window boundaries). This sends refinement effort where it is most
-needed — under-covered regions — rather than blindly to the geometric midpoint
-of the requested interval.
-
-Falls back to the closest-to-midpoint behaviour when the refine window contains
-at most one existing branch point (no meaningful coverage signal), or when no
-branch points lie inside the window at all.
-"""
+# Point next to the largest gap in the interval, where new points are needed most. Fewer than two points inside
+# define no gap; then the point nearest to the middle is taken.
 function _refinement_seed_index(branch::BranchResult, from_param::Float64, to_param::Float64)
     points = _branch_points(branch)
     pars = Float64[pt.param for pt in points]
@@ -575,8 +516,6 @@ function _refinement_seed_index(branch::BranchResult, from_param::Float64, to_pa
     in_window = findall(p -> lo - 100eps(Float64) <= p <= hi + 100eps(Float64), pars)
 
     if length(in_window) >= 2
-        # Build a sorted view of the existing coverage inside the window, then
-        # treat (lo, sorted...) and (sorted..., hi) as the gap structure.
         sorted_window = sort(in_window; by=i -> pars[i])
         sorted_pars = pars[sorted_window]
         boundaries = Float64[lo, sorted_pars..., hi]
@@ -593,16 +532,12 @@ function _refinement_seed_index(branch::BranchResult, from_param::Float64, to_pa
         return sorted_window[local_idx]
     end
 
-    # Zero or one point in the window: no useful gap signal. Fall back to the
-    # midpoint heuristic over the in-window points (or the whole branch as a
-    # last resort).
     mid = (lo + hi) / 2
     search_set = isempty(in_window) ? collect(eachindex(pars)) : in_window
     local_idx = argmin(abs.(pars[search_set] .- mid))
     return search_set[local_idx]
 end
 
-"""Deduplicate adjacent branch points while preserving continuation order."""
 function _deduplicate_branch_points(points::AbstractVector;
                                     param_tol::Float64=1e-10,
                                     state_tol::Float64=1e-7)
@@ -729,7 +664,6 @@ function _splice_refined_segment_points(points::AbstractVector,
     return _deduplicate_branch_points(merged; param_tol=param_tol, state_tol=state_tol)
 end
 
-"""Splice refined local branches back into the original branch representation."""
 function _splice_refined_branches(original::BranchResult,
                                   refined_segments::Vector{BranchResult};
                                   param_tol::Float64=1e-10,
@@ -762,10 +696,14 @@ _splice_refined_continuous_branches(original::BranchResult,
     _splice_refined_branches(original, refined_segments; param_tol=param_tol, state_tol=state_tol)
 
 """
-    refine_branch(sys::ContinuousODE, original::BranchResult, config::RefinementConfig; kwargs...) -> BranchResult
+    refine_branch(sys, original::BranchResult, config::RefinementConfig; kwargs...) -> BranchResult
 
-Refine a sub-interval of a continuous-time continuation branch by re-running continuation on that
-parameter window from the nearest existing branch point.
+Repeat the continuation of `original` between `config.from_param` and `config.to_param` with the step sizes of
+`config`.
+
+The result contains only the new branch in this interval; `auto_refine_branch` also inserts it into the original.
+A map starts at `from_param`, a flow at a recorded point next to the widest gap in the interval. Pass the `params`
+and `linked_param_indices` used for `original`, because a `BranchResult` does not store them.
 """
 function refine_branch(sys::ContinuousODE, original::BranchResult, config::RefinementConfig;
                        params::Vector{Float64}=Float64[],
@@ -836,10 +774,16 @@ function refine_branch(sys::ContinuousODE, original::BranchResult, config::Refin
 end
 
 """
-    auto_refine_branch(sys::ContinuousODE, original::BranchResult, base_config::ContinuationConfig; kwargs...) -> BranchResult
+    auto_refine_branch(sys, original::BranchResult, base_config::ContinuationConfig; kwargs...) -> BranchResult
 
-Automatically detect under-resolved intervals in a continuous continuation branch, regenerate those
-windows with smaller continuation steps, and splice the refined points back into the branch.
+Find parts of a branch with too few points, repeat the continuation there with smaller steps and insert the new
+points.
+
+A part is repeated if the parameter gap between two points exceeds a limit: `gap_factor` times `ds` for a flow,
+and for a map `gap_factor` times the median gap, but at least `0.7 dsmax`. With `detect_short_branches`, short
+branches with wide gaps throughout are repeated as a whole. Each of up to `max_passes` passes divides the steps by
+`refine_factor`. An interval in which the continuation fails raises an error. Pass the `params` used for
+`original`.
 """
 function auto_refine_branch(sys::ContinuousODE, original::BranchResult, base_config::ContinuationConfig;
                             params::Vector{Float64}=Float64[],
@@ -954,12 +898,6 @@ function auto_refine_branch(sys::ContinuousODE, original::BranchResult, base_con
     return refined
 end
 
-"""
-    auto_refine_branch(sys::DiscreteMap, original::BranchResult, base_config::ContinuationConfig; kwargs...) -> BranchResult
-
-Automatically detect sparse gaps or very short/coarse discrete continuation branches, re-run those
-intervals with smaller continuation steps, and splice the refined points back into the branch.
-"""
 function auto_refine_branch(sys::DiscreteMap, original::BranchResult, base_config::ContinuationConfig;
                             params::Vector{Float64}=Float64[],
                             linked_param_indices::Vector{Int}=copy(base_config.linked_param_indices),
@@ -1061,21 +999,6 @@ function auto_refine_branch(sys::DiscreteMap, original::BranchResult, base_confi
     return refined
 end
 
-# ═══════════════════════════════════════════════════════════════════════════════
-# Branch Refinement
-# ═══════════════════════════════════════════════════════════════════════════════
-
-"""
-    refine_branch(sys::DiscreteMap, original::BranchResult, config::RefinementConfig;
-                  params=[1.0]) -> BranchResult
-
-Refine a specific parameter interval of an existing branch by re-running continuation
-with finer step sizes. The original branch data outside the interval is preserved,
-and the refined interval is spliced in.
-
-This is useful when the original continuation used large steps that may have missed
-bifurcation details or fine structure in a specific region.
-"""
 function refine_branch(sys::DiscreteMap, original::BranchResult, config::RefinementConfig;
                        params::Vector{Float64}=[1.0],
                        linked_param_indices::Vector{Int}=Int[],
@@ -1085,7 +1008,6 @@ function refine_branch(sys::DiscreteMap, original::BranchResult, config::Refinem
     branch = original.branch
     param_index = something(findfirst(==(original.param_name), sys.param_names), 1)
 
-    # Extract branch data
     branch_points = collect(branch.branch)
     all_pars = [pt.param for pt in branch_points]
     all_x1 = [getproperty(pt, :x1) for pt in branch_points]
@@ -1094,10 +1016,7 @@ function refine_branch(sys::DiscreteMap, original::BranchResult, config::Refinem
     to_p = max(config.from_param, config.to_param)
     start_param = clamp(config.from_param, from_p, to_p)
 
-    # Find a good initial guess from the branch data near the continuation seed
-    # edge. `from_param` is intentionally allowed to be the upper bound for a
-    # left extension; p_min/p_max stay sorted but the seed and ds sign preserve
-    # the requested continuation direction.
+    # `from_param` may be the upper end of the interval; the branch then runs to lower parameters.
     before_idx = findlast(p -> p <= start_param, all_pars)
     after_idx = findfirst(p -> p >= start_param, all_pars)
 
@@ -1105,12 +1024,10 @@ function refine_branch(sys::DiscreteMap, original::BranchResult, config::Refinem
         error("Refinement interval [$from_p, $to_p] has no overlap with branch parameter range [$(minimum(all_pars)), $(maximum(all_pars))]")
     end
 
-    # Use the nearest branch point as a hint, but start continuation at the requested edge.
     hint_idx = isnothing(before_idx) ? after_idx : before_idx
 
     dim = sys.dim
 
-    # Use Newton to get exact fixed point at start_param
     F_start = (x) -> begin
         pv = inject_param(params, param_index, start_param, linked_param_indices)
         sv = SVector{dim}(x)
@@ -1119,15 +1036,11 @@ function refine_branch(sys::DiscreteMap, original::BranchResult, config::Refinem
         end
         Array(sv) .- x
     end
-    # Seed Newton with the FULL recorded fixed-point state of the nearest branch
-    # point — not just x1: for multi-dimensional maps the remaining coordinates
-    # can be O(1), and zeroing them starts Newton far enough from the true fixed
-    # point that it fails even well inside the branch.
+    # All coordinates are needed: with zeros beyond x1, Newton can fail even well inside the branch.
     hint_state = _branch_point_state(branch_points[hint_idx])
     x1_hint = isempty(hint_state) ? all_x1[hint_idx] : hint_state[1]
     x0_guess = zeros(dim)
     if isempty(hint_state)
-        # No recorded state coordinates: fall back to an x1-only seed.
         x0_guess[1] = x1_hint
     else
         @inbounds for d in 1:min(length(hint_state), dim)
@@ -1137,8 +1050,6 @@ function refine_branch(sys::DiscreteMap, original::BranchResult, config::Refinem
 
     x0, converged = _newton_for_refine(F_start, x0_guess, 1e-10, 50)
     if !converged
-        # Fallback: perturb around the recorded state (relative where non-zero,
-        # else fall back to an x1-scaled nudge).
         for scale in [0.3, 0.1, -0.3, 0.5, -0.5]
             x0_guess2 = copy(x0_guess)
             for d in 2:dim
@@ -1152,7 +1063,6 @@ function refine_branch(sys::DiscreteMap, original::BranchResult, config::Refinem
         error("Could not find fixed point at start of refinement interval (param=$start_param)")
     end
 
-    # F for fixed-point continuation
     if period == 1
         F = (x, p) -> begin
             pv = inject_param(params, param_index, p.p, linked_param_indices)
@@ -1169,8 +1079,6 @@ function refine_branch(sys::DiscreteMap, original::BranchResult, config::Refinem
         end
     end
 
-    # Build a ContinuationConfig from the RefinementConfig so we can route through the shared
-    # discrete continuation helper (and benefit from re-seed when enabled).
     local_config = ContinuationConfig(
         p_min=from_p, p_max=to_p,
         ds=sign(config.to_param - config.from_param) == 0 ? config.ds : sign(config.to_param - config.from_param) * abs(config.ds),
@@ -1183,7 +1091,7 @@ function refine_branch(sys::DiscreteMap, original::BranchResult, config::Refinem
         a=config.a, detect_fold=config.detect_fold,
         save_sol_every_step=config.save_sol_every_step
     )
-    # Inject the start_param into params so _run_discrete_continuation seeds at start_param.
+    # The continuation starts at the parameter value found in `local_params`.
     local_params = inject_param(params, param_index, start_param, linked_param_indices)
 
     branch = _run_discrete_continuation(sys, local_config, period, x0, F, _default_record,
@@ -1197,7 +1105,6 @@ function refine_branch(sys::DiscreteMap, original::BranchResult, config::Refinem
     )
 end
 
-"""Newton solver for finding starting point during branch refinement."""
 function _newton_for_refine(F, x0, tol, max_iter)
     x = copy(x0)
     for _ in 1:max_iter

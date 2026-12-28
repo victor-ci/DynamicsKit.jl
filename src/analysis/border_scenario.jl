@@ -1,12 +1,4 @@
-"""
-Border-collision scenario prediction beyond the determinant-sign classification.
-
-The 2-D path evaluates the continuous border-collision normal form (BCNF) trace /
-determinant criteria used by Banerjee--Yorke--Grebogi and Glendinning. The
-period-adding path is deliberately limited to the scalar symbolic ordering:
-discontinuous 1-D period-adding theorems are not promoted to continuous 2-D BCNF
-claims without an additional verification sweep.
-"""
+# Scenarios that can follow a border collision, predicted from the one-sided Jacobians, and their check by a sweep.
 
 const _BORDER_SCENARIO_CONVENTION =
     "2-D BCNF uses τ=tr(A), δ=det(A); scalar period adding uses Farey/Stern-Brocot ordering with daughter word = left parent followed by right parent."
@@ -126,11 +118,16 @@ function _bsp_prediction_inference(model::Symbol, verdict::Symbol, conditions, r
 end
 
 """
-    border_period_adding_order(max_level=3; left_symbol="L", right_symbol="R")
+    border_period_adding_order(max_level=3; left_symbol="L", right_symbol="R") -> Vector{BorderScenarioRung}
 
-Return the Farey/Stern-Brocot symbolic ordering used by scalar 1-D
-piecewise-linear period-adding theory. Daughter words concatenate neighbouring
-parents and have period equal to the sum of parent periods.
+List the itineraries in the period-adding structure of one-dimensional piecewise-linear maps by rotation number.
+
+Between two neighbours lies the itinerary that joins both, with the sum of their periods (Farey order). `max_level` is
+the number of such insertions. The structure is known for maps that are discontinuous at the border.
+
+# References
+- A. Granados, L. Alsedà, M. Krupa, "The Period Adding and Incrementing Bifurcations: From Rotation Theory to
+  Applications", SIAM Rev. 59 (2017), https://doi.org/10.1137/140996598
 """
 function border_period_adding_order(max_level::Integer=3; left_symbol::AbstractString="L",
                                     right_symbol::AbstractString="R")
@@ -139,11 +136,31 @@ end
 
 """
     border_scenario_predict(A_L, A_R; kwargs...) -> BorderScenarioPrediction
+    border_scenario_predict(point::BorderCollisionPoint; kwargs...) -> BorderScenarioPrediction
 
-Predict local scenario structure from one-sided border-collision Jacobians.
-For 2-D continuous BCNF-compatible data this evaluates the BYG/Glendinning
-robust-chaos inequalities. For scalar data it emits the Farey symbolic
-period-adding order as a combinatorial prediction only.
+Predict what can follow a border collision from the one-sided Jacobians, see `border_collision_classify`.
+
+For a two-dimensional map, two inequalities for robust chaos in the piecewise-linear normal form are evaluated: the
+trapping inequality (first reference) and the homoclinic inequality (second reference). The result is
+`robust_chaos_verdict`:
+
+- `:glendinning_fixed_point_candidate`: both hold.
+- `:byg_trapping_candidate`: only the trapping inequality holds.
+- `:inside_bcnf_rc_wedge`: the eigenvalues have the required order, but the trapping inequality fails.
+- `:outside_bcnf_rc`: the eigenvalues do not have the required order, or a determinant is greater than 1.
+
+This applies close to the collision and to one sign of the normal-form parameter; `border_scenario_verify` tests the
+map itself. For a one-dimensional map only the list of `border_period_adding_order` is returned. That order is
+a result for discontinuous maps; for a continuous map it only lists possible itineraries. Other dimensions, and a
+classification whose status is not `:ok`, give status `:refused`.
+
+With `classification`, an existing result is used and `A_L`, `A_R` and the tolerances are ignored.
+
+# References
+- S. Banerjee, J. A. Yorke, C. Grebogi, "Robust Chaos", Phys. Rev. Lett. 80 (1998),
+  https://doi.org/10.1103/PhysRevLett.80.3049
+- P. Glendinning, "Robust chaos revisited", Eur. Phys. J. Spec. Top. 226 (2017),
+  https://doi.org/10.1140/epjst/e2017-70058-2
 """
 function border_scenario_predict(A_L::AbstractMatrix, A_R::AbstractMatrix;
                                  switching_normal=nothing,
@@ -264,18 +281,21 @@ function _bsp_is_robust_candidate(prediction::BorderScenarioPrediction)
 end
 
 """
-    border_scenario_verify(sys, prediction; kwargs...) -> BorderScenarioVerification
+    border_scenario_verify(sys, prediction; param_index, base_params, param_min, param_max, initial_point, kwargs...)
+        -> BorderScenarioVerification
 
-Run a targeted one-parameter sweep against a scenario prediction. Scalar
-period-adding predictions compare the observed positive-period sequence against
-`expected_periods` or the prediction's symbolic order. BCNF robust-chaos
-candidates use a finite-time screen: high-period/aperiodic samples and positive
-largest Lyapunov estimates across the requested fraction of the sweep.
+Sweep one parameter of a map and compare the result with a prediction of `border_scenario_predict`.
 
-Predictions with `predicted_cascade === :none` (a 2-D BCNF verdict outside both
-the Glendinning and BYG robust-chaos wedges) carry no scenario to verify; this
-returns `status=:refused` with `verification_kind=:not_applicable` rather than
-running a sweep that could never actually falsify anything.
+Every parameter value starts from `initial_point`. An observed period of 0 means that no period up to `max_period` was
+found or that the orbit diverged.
+
+- A robust-chaos candidate passes if the Lyapunov exponent exceeds `lyapunov_min` in at least the fraction
+  `required_chaotic_fraction` of the sweep, and the observed period is 0 in at least the same fraction. This is
+  evidence over a finite time.
+- For any other prediction the observed periods, in sweep order and without zeros and repetitions, must begin with the
+  first `required_prefix_length` entries (by default up to three) of `expected_periods` or of the predicted order. If
+  there is nothing to expect, one observed period is enough to pass.
+- If no scenario was predicted (`predicted_cascade = :none`), the status is `:refused` and no sweep is run.
 """
 function border_scenario_verify(sys::DiscreteMap, prediction::BorderScenarioPrediction;
                                 param_index::Integer,
@@ -322,7 +342,7 @@ function border_scenario_verify(sys::DiscreteMap, prediction::BorderScenarioPred
     linked = collect(Int, linked_param_indices)
     window = Int(max_period) + 1
     robust_candidate = _bsp_is_robust_candidate(prediction)
-    # One exponent method for the whole verification sweep, resolved at its first parameter.
+    # Resolved once, so that the whole sweep uses the same method.
     exponent_method = robust_candidate ?
         _resolve_map_lyapunov_method(sys, lyapunov_method,
             inject_param(base, Int(param_index), first(pvals), linked),

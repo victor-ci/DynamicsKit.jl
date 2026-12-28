@@ -1,11 +1,9 @@
-"""Resolve a continuous-time parameter vector, falling back to the system defaults."""
 function _resolve_continuous_params(sys::ContinuousODE, params::Vector{Float64})
     resolved = isempty(params) ? copy(sys.default_params) : copy(params)
     isempty(resolved) && error("No parameter vector provided for continuous system $(sys.name). Pass `params` or define `default_params` in the system constructor.")
     return resolved
 end
 
-"""Return the projected Poincaré image of a section point after the requested number of returns."""
 function _poincare_projected(sys::ContinuousODE, point, params;
                              period::Int=1,
                              solver=Tsit5(),
@@ -27,7 +25,6 @@ function _poincare_projected(sys::ContinuousODE, point, params;
     return found ? (_project_section_state(sys.section, state), true) : (zeros(Float64, state_dim(sys)), false)
 end
 
-"""Compute the full-state Poincaré return of a continuous-time system."""
 function _poincare_return(sys::ContinuousODE, point, params;
                           period::Int=1,
                           solver=Tsit5(),
@@ -68,14 +65,12 @@ function _poincare_return(sys::ContinuousODE, point, params;
     return state, true
 end
 
-"""State Jacobian of an in-place continuous-time RHS with respect to the state."""
 function _ode_state_jacobian(sys::ContinuousODE,
                              state::AbstractVector,
                              params::AbstractVector,
                              t::Real)
-    # Must stay generic over element types: the variational RHS is itself
-    # differentiated by stiff solvers (Rosenbrock W-methods dualize the state
-    # and time), so coercing to Float64 here rejects those Dual numbers.
+    # Generic over element types: stiff solvers differentiate the variational equation again, so state and time
+    # can be dual numbers.
     T = promote_type(eltype(state), eltype(params), typeof(t))
     u0 = collect(T, state)
     rhs = u -> begin
@@ -86,7 +81,6 @@ function _ode_state_jacobian(sys::ContinuousODE,
     return ForwardDiff.jacobian(rhs, u0)
 end
 
-"""Evaluate an in-place continuous-time RHS as a Float64 vector."""
 function _ode_rhs_vector(sys::ContinuousODE,
                          state::AbstractVector,
                          params::AbstractVector,
@@ -96,7 +90,6 @@ function _ode_rhs_vector(sys::ContinuousODE,
     return du
 end
 
-"""Differentiate a smooth Poincaré section condition with respect to state."""
 function _section_condition_gradient(sys::ContinuousODE,
                                      state::AbstractVector,
                                      t::Real)
@@ -112,7 +105,6 @@ function _section_condition_gradient(sys::ContinuousODE,
     return collect(Float64, gradient)
 end
 
-"""Apply the event-time correction to a flow Jacobian at a Poincaré crossing."""
 function _poincare_event_corrected_jacobian(sys::ContinuousODE,
                                             event_state::AbstractVector,
                                             params::AbstractVector,
@@ -131,13 +123,11 @@ function _project_on_section(sys::ContinuousODE, event_state, field, t, deviatio
     return Matrix(deviations) .- field * ((section_gradient' * Matrix(deviations)) ./ denominator)
 end
 
-"""Same as `_warmup_from_section`, but also integrates the derivative of the flow with respect to the initial state."""
 function _warmup_variational_from_section(sys::ContinuousODE, u0::AbstractVector, params::AbstractVector; kwargs...)
     start = vcat(collect(Float64, u0), vec(Matrix{Float64}(I, sys.dim, sys.dim)))
     return _leave_section(sys, _flow_variational_rhs(sys, sys.dim, sys.dim, params), start, params; kwargs...)
 end
 
-"""Build a direction-aware Poincaré callback for augmented variational states."""
 function _make_variational_poincare_callback(section::PoincareSection,
                                              full_dim::Int,
                                              on_crossing!::Function;
@@ -160,7 +150,6 @@ function _make_variational_poincare_callback(section::PoincareSection,
     )
 end
 
-"""Integrate one variational Poincaré return from a full state on the section."""
 function _poincare_variational_segment(sys::ContinuousODE,
                                        state::AbstractVector,
                                        params::AbstractVector;
@@ -233,7 +222,6 @@ function _poincare_variational_segment(sys::ContinuousODE,
     return zeros(Float64, sys.dim), zeros(Float64, sys.dim, sys.dim), false
 end
 
-"""Full-state Poincaré return and derivative from variational equations."""
 function _poincare_return_variational(sys::ContinuousODE,
                                       point,
                                       params;
@@ -268,7 +256,6 @@ function _poincare_return_variational(sys::ContinuousODE,
     return state, jacobian, true
 end
 
-"""Projected Poincaré-map derivative from variational equations."""
 function _poincare_projected_jacobian_variational(sys::ContinuousODE,
                                                   point,
                                                   params;
@@ -303,7 +290,6 @@ function _poincare_projected_jacobian_variational(sys::ContinuousODE,
     return full_jacobian[sys.section.projection, :] * lift_jacobian, true
 end
 
-"""Estimate reasonable projected search bounds from a short Poincaré trajectory sample."""
 function _estimate_section_bounds(sys::ContinuousODE, param_value::Float64, params::Vector{Float64}, param_index::Int;
                                   linked_param_indices::AbstractVector{<:Integer}=Int[],
                                   initial_point::Union{Nothing, AbstractVector}=nothing,
@@ -349,7 +335,6 @@ function _estimate_section_bounds(sys::ContinuousODE, param_value::Float64, para
     return lo, hi
 end
 
-"""Resolve or automatically find the section seed used to start continuous-time continuation."""
 function _resolve_continuous_seed(sys::ContinuousODE, period::Int, param_value::Float64,
                                   initial_point::Union{Nothing, AbstractVector},
                                   params::Vector{Float64}, param_index::Int;
@@ -433,7 +418,6 @@ function _resolve_continuous_seed(sys::ContinuousODE, period::Int, param_value::
     return (isempty(stable_seeds) ? first(seeds) : first(stable_seeds)).point
 end
 
-"""Sample Poincaré crossings from a trajectory to obtain likely continuation seed points."""
 function _collect_trajectory_seed_points(sys::ContinuousODE, param_value::Float64,
                                          params::Vector{Float64}, param_index::Int;
                                          linked_param_indices::AbstractVector{<:Integer}=Int[],
@@ -463,25 +447,17 @@ end
 
 """
     collect_trajectory_seed_points(sys::ContinuousODE, param_value, params, param_index;
-        linked_param_indices=Int[], initial_point=nothing, crossings, transient,
-        solver=Tsit5(), reltol=1e-8, abstol=1e-8, tmax=nothing, min_crossing_time=1e-6)
+                                   crossings, transient, kwargs...) -> Vector
 
-Sample Poincaré return-map points of `sys` at a single parameter value — the public entry point for
-scripted analysis that seeds continuation from a trajectory (e.g. reproducibility scripts). Injects
-`param_value` at `param_index` (plus any `linked_param_indices`) and returns the projected crossings.
+Sample a trajectory at one parameter value and return its section crossings in section coordinates, as start
+points for `find_periodic_skeleton` or `continuation_branch`.
+
+`transient` crossings are discarded before the `crossings` that are returned. `param_index` and
+`linked_param_indices` take `param_value`.
 """
 const collect_trajectory_seed_points = _collect_trajectory_seed_points
 
-"""
-Finite-difference Jacobian for vector-valued residual functions.
-
-Uses a per-column step `h_j = max(delta, delta * abs(x[j]))` so the perturbation
-scales with the magnitude of each component. A single fixed `delta` causes
-catastrophic cancellation in `(F(x+h) - F(x))` when `|x[j]|` is large (the
-relevant scale of `F` is large but the absolute change `delta` is tiny) and
-unnecessary loss of precision when `|x[j]|` is near zero (where the absolute
-floor of `delta` is the right scale).
-"""
+# The step grows with abs(x[j]), because a fixed step is lost to rounding for large components.
 function _fd_jacobian(F, x, delta::Float64=1e-6)
     x0 = collect(Float64, x)
     Fx = F(x0)
@@ -586,13 +562,6 @@ function _map_stability(sys::DynamicalSystem,
     return _multipliers_are_stable(multipliers; tol=tol), multipliers
 end
 
-"""Return a recorded continuation point with a corrected `stable` field.
-
-Continuation branch records are stored as `NamedTuple`s by BifurcationKit and by
-the portable serializer. Keep this helper deliberately narrow so stability
-post-processing has one predictable representation instead of silently converting
-arbitrary property-bearing objects.
-"""
 _branch_point_with_stability(point::NamedTuple, stable::Bool) =
     merge(point, (; stable))
 

@@ -1,27 +1,7 @@
-"""
-Map-aware period-doubling / fold / Neimark-Sacker special-point emission for continued map and
-Poincaré return-map branches.
+# Fold, flip and Neimark-Sacker points on branches of maps and Poincaré maps. BifurcationKit tests the residual
+# G(x) - x for Re λ < 0 with λ = μ - 1. At a flip μ = -1, so λ = -2 stays in Re λ < 0 and is missed.
 
-BifurcationKit assesses stability and special points with the equilibrium convention
-`Re(λ) < 0` on the residual `F = Π^p(x) − x`. For a map fixed point the multiplier is
-`μ = λ + 1`, so a period-doubling (`μ → −1`, `λ → −2`) never crosses the imaginary axis
-and is missed, while folds (`μ → +1`, `λ → 0`) are caught. This module locates both from
-test functions built on the return-map multipliers:
-
-- fold:  `φ_fold(p) = ∏ᵢ (μᵢ − 1) = det(J_map − I)`  — changes sign as a real multiplier crosses +1,
-- flip:  `φ_flip(p) = ∏ᵢ (μᵢ + 1) = det(J_map + I)`  — changes sign as a real multiplier crosses −1,
-- NS:    `φ_NS(p) = |μ_c| - 1` for the non-real multiplier with positive imaginary part nearest the unit circle.
-
-A complex-conjugate pair contributes a non-negative factor to each product, so only a real
-multiplier crossing the bifurcation value flips the sign, so Neimark-Sacker crossings do not
-produce false fold/flip positives. Detected sign changes are refined by
-bisection in the arclength fraction between the two bracketing branch points, re-solving the
-fixed point at each trial (robust at folds, where the parameter is not monotonic).
-"""
-
-# Map test functions from the multiplier set. The product over a conjugate-closed set is
-# real up to round-off; take the real part. A period-doubling is a flip (multiplier crossing
-# −1), so `_map_pd_test` is the flip determinant det(J + I).
+# A complex pair contributes a non-negative factor to each product, so only a real multiplier changes the sign.
 _map_fold_test(mult) = real(prod(z -> z - 1, mult))
 _map_pd_test(mult) = real(prod(z -> z + 1, mult))
 _map_ns_candidates(mult; imag_tol::Float64=1e-7) =
@@ -63,14 +43,10 @@ end
 
 _map_special_target(kind::Symbol) = kind === :fold ? complex(1.0) : complex(-1.0)
 
-# Distance the critical multiplier must reach the bifurcation value for `converged`. At a
-# fold the fixed-point Jacobian is singular (μ = +1) and the multiplier scales as √(Δp) in
-# the parameter, so the strict gap is unreachable even when the location is pinned; accept a
-# √-scaled threshold there. Period-doublings cross transversally.
+# Near a fold the multiplier approaches +1 only as sqrt(Δp), so `bifurcation_tol` itself would not be reached.
 _map_converge_threshold(kind::Symbol, bifurcation_tol::Float64) =
     kind === :fold ? sqrt(bifurcation_tol) : bifurcation_tol
 
-# Multiplier nearest the bifurcation value, and its distance to it.
 function _map_critical_multiplier(kind::Symbol, mult; ns_reference=nothing)
     if kind === :ns
         critical = _map_ns_multiplier(mult; reference=ns_reference)
@@ -82,9 +58,6 @@ function _map_critical_multiplier(kind::Symbol, mult; ns_reference=nothing)
     return mult[idx], abs(mult[idx] - target)
 end
 
-# Re-solve the fixed point at `params` seeded from `x_seed` and return (state, multipliers,
-# converged). Uses a finite-difference Newton on the return-map residual, uniform for
-# discrete maps and Poincaré return maps.
 function _map_resolve_point(sys::DynamicalSystem, x_seed::AbstractVector, params::AbstractVector,
                             period::Int; tol::Float64, max_iter::Int, fd_step::Float64, mult_kwargs)
     residual = x -> _map_residual(sys, x, params, period; fd_step=fd_step, mult_kwargs...)
@@ -113,7 +86,6 @@ function _map_special_multipliers(sys, state, params, period; kwargs...)
     end
 end
 
-# Refine a bracketed sign change of the `kind` test function into a located special point.
 function _refine_map_special(sys::DynamicalSystem, kind::Symbol,
                              p_lo::Float64, p_hi::Float64,
                              x_lo::Vector{Float64}, x_hi::Vector{Float64},
@@ -176,28 +148,24 @@ end
 """
     map_special_points(sys, branch::BranchResult, base_params; kwargs...) -> Vector{MapSpecialPoint}
 
-Locate period-doubling (`:pd`), fold (`:fold`), and Neimark-Sacker (`:ns`) special
-points on a continued map or
-Poincaré return-map `branch`, using multiplier test functions instead of
-BifurcationKit's equilibrium-convention detection (which misses map period-doublings).
+Locate flips (`:pd`), folds (`:fold`) and Neimark-Sacker points (`:ns`) on a branch of a map or Poincaré map, sorted
+by parameter.
+
+The test functions are `∏(μ + 1)`, `∏(μ - 1)` and, for each complex pair, `|μ| - 1`, with `μ` the multipliers of the
+orbit. BifurcationKit's own detection misses the flips of maps. A change of sign between two branch points is refined
+by bisection in the parameter, where the orbit is solved again at every step. At a fold the branch turns back, so the
+fold lies outside the parameter interval of the two points and is located only to within the step of the branch.
+
+`converged` means that the critical multiplier is within `bifurcation_tol` of its critical value, or within
+`sqrt(bifurcation_tol)` at a fold.
 
 # Keyword arguments
-- `linked_param_indices`: Parameter slots tied to the swept parameter.
-- `detect`: Which kinds to locate (`[:pd, :fold, :ns]` by default).
-- `attach_normal_forms`: Compute and attach `MapNormalForm` classifications (default `true`).
-- `normal_form_fd_step`: Centered finite-difference step for continuous-system normal forms.
-- `duplicate_param_tol`, `duplicate_state_tol`, `duplicate_multiplier_tol`: Parameter,
-  state, and critical-multiplier tolerances used to remove repeated detections of the
-  same special point.
-- `refine_iterations`: Maximum bisection steps per bracket.
-- `bifurcation_tol`: Target distance of the critical multiplier to ∓1 for `converged`.
-- `tol`, `max_iter`, `fd_step`: Fixed-point Newton controls used during refinement.
-- `solver`, `reltol`, `abstol`, `tmax`, `min_crossing_time`, `ode_jacobian_method`:
-  Poincaré return-map integration/derivative controls (continuous systems only).
-
-Returns the located points sorted by parameter. Each `MapSpecialPoint` carries the kind,
-parameter, fixed-point state, multiplier set, the critical multiplier, and a `converged`
-flag.
+Selected keywords:
+- `linked_param_indices`: parameters that follow the swept one.
+- `attach_normal_forms`: adds the result of `map_normal_form` to every point.
+- `tol`, `max_iter`, `fd_step`: Newton iteration for the orbit.
+- `normal_form_fd_step`, `solver`, `reltol`, `abstol`, `tmax`, `min_crossing_time`, `ode_jacobian_method`: used for
+  flows only.
 """
 function map_special_points(sys::DynamicalSystem, branch::BranchResult, base_params::AbstractVector;
                             linked_param_indices::AbstractVector{<:Integer}=Int[],
@@ -235,8 +203,6 @@ function map_special_points(sys::DynamicalSystem, branch::BranchResult, base_par
     return MapSpecialPoint[]
 end
 
-# Build a located point directly from a branch sample that already sits on the bifurcation
-# (a test-function value of exactly zero: a multiplier equals ∓1 at that sample).
 function _map_special_from_sample(kind::Symbol, param::Float64, state::AbstractVector,
                                   mult::AbstractVector, phi::Float64, period::Int,
                                   bifurcation_tol::Float64; ns_reference=nothing)
@@ -277,9 +243,8 @@ function _map_special_points_impl(sys, branch, points, base_params, linked_param
     for kind in detect
         phi = kind === :ns ? Float64[] :
               [m === nothing ? NaN : _map_special_test(kind, m) for m in mults]
-        # A sample exactly on the bifurcation is emitted directly. Sign comparisons
-        # use `< 0` / `> 0` (not the product, which can underflow to a signed zero
-        # for two tiny opposite-sign values).
+        # A sample exactly on the bifurcation has no change of sign and is stored directly. Signs are compared one
+        # by one, because the product of two tiny values can underflow to zero.
         for i in 1:n
             if kind === :ns
                 for critical in _map_ns_candidates(mults[i])

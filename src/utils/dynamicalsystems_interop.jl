@@ -4,15 +4,11 @@
                        poincare=false, solver=Tsit5(), reltol=1e-9, abstol=1e-9,
                        Tmax=1e3, rootkw=(xrtol=1e-12, xatol=1e-12)) -> CoupledODEs or PoincareMap
 
-Convert a DynamicsKit system into the equivalent DynamicalSystems.jl system, so that ChaosTools,
-Attractors and the other DynamicalSystems.jl packages can be run on a DynamicsKit model.
-Available when `DynamicalSystemsBase` is loaded.
+Convert a system for use with ChaosTools, Attractors and the other DynamicalSystems.jl packages.
 
-A `DiscreteMap` becomes an out-of-place `DeterministicIteratedMap` with `SVector` states. A
-`ContinuousODE` becomes an in-place `CoupledODEs` integrated with `solver`, `reltol` and `abstol`;
-with `poincare=true` it becomes a `PoincareMap` on the system's section. This needs a section that
-is a hyperplane (it has a `constant_normal` and an affine condition) with direction `:up` or
-`:down`; other sections throw an `ArgumentError`.
+The method is available when `DynamicalSystemsBase` is loaded. With `poincare=true` a flow becomes a `PoincareMap`
+on its section. The section must then be a hyperplane (`constant_normal` set and an affine condition) with
+direction `:up` or `:down`; other sections throw an `ArgumentError`.
 
 `params` is required for a `DiscreteMap`. `initial_state` defaults to the origin for maps and to
 `sys.default_initial_state` for flows.

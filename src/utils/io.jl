@@ -1,11 +1,7 @@
 """
-Result I/O: save and load bifurcation results.
-"""
-
-"""
     save_result(filepath::String, result)
 
-Save a bifurcation result to a JLD2 file.
+Save a result to a JLD2 file and create its folder if necessary.
 """
 function save_result(filepath::String, result)
     dir = dirname(filepath)
@@ -16,7 +12,7 @@ end
 """
     load_result(filepath::String)
 
-Load a bifurcation result from a JLD2 file.
+Load a result written by `save_result`.
 """
 function load_result(filepath::String)
     JLD2.load(filepath, "result")

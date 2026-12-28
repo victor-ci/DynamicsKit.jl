@@ -1,25 +1,7 @@
-"""
-Full-orbit periodic-orbit continuation by orthogonal collocation.
+# Periodic orbits of autonomous flows as a boundary-value problem: orbit and period are continued together by
+# orthogonal collocation. `continuation_branch` continues a fixed point of the Poincaré map.
 
-An alternative to the default Poincaré return-map shooting (`continuation_branch` on a
-`ContinuousODE`): instead of continuing a fixed point of the return map, the whole
-time-parameterized orbit and its period are continued as a boundary-value problem via
-BifurcationKit's collocation discretization. Shooting stays the library default; this
-path is offered for orbits where the return-map formulation is poorly conditioned and
-for cross-validation of the shooting branches.
-
-Orbit stability is reported through the return-map monodromy (the nontrivial Floquet
-multipliers) computed by the existing variational machinery at a section crossing of the
-collocation orbit, rather than BifurcationKit's collocation-Floquet eigenvalues, whose
-largest-magnitude entries are dominated by spurious discretization modes.
-
-Autonomous flows only: the periodic-orbit boundary-value problem has no explicit time,
-so the vector field is evaluated with `t` frozen at 0. A nonautonomous right-hand side
-is silently treated as its `t = 0` autonomous frame.
-"""
-
-# Locate a seed orbit: settle onto the attractor, then return a full-state point on the
-# Poincaré section together with the flow period spanning `period` section returns.
+# Returns a state on the section and the flow time of the next `period` Poincaré returns.
 function _collocation_orbit_seed(sys::ContinuousODE, base_params::Vector{Float64}, period::Int;
                                  initial_point, solver, reltol::Float64, abstol::Float64,
                                  settle_time::Float64)
@@ -34,9 +16,7 @@ function _collocation_orbit_seed(sys::ContinuousODE, base_params::Vector{Float64
         u_start = settle.u[end]
     end
 
-    # Integrate densely and collect section crossings in the configured direction,
-    # widening the window until enough are found (re-integrating from the settled state
-    # each time so crossing times stay on a single solution).
+    # Every wider window starts again from the settled state, so that all crossing times belong to one solution.
     direction = sys.section.direction
     g = u -> Float64(sys.section.condition(u, 0.0, nothing))
     window = max(4 * sys.tspan_hint, sys.tspan_hint) * (period + 2)
@@ -68,18 +48,20 @@ end
 """
     continuation_orbit_collocation(sys::ContinuousODE, config::CollocationConfig; kwargs...) -> OrbitBranchResult
 
-Continue a family of periodic orbits of a continuous-time system by orthogonal
-collocation. A seed orbit is located near the base parameter, discretized on the
-collocation mesh, and continued in `config.continuation.param_index`.
+Continue a periodic orbit of an autonomous flow in one parameter by orthogonal collocation, through
+BifurcationKit.jl.
 
-Autonomous flows only: the vector field is evaluated with `t` frozen at 0 (the
-periodic-orbit boundary-value problem has no explicit time).
+The orbit and its period are solved together as a boundary-value problem. This helps where the Poincaré map is
+ill-conditioned, and it is an independent check of `continuation_branch`. The branch starts from the orbit on
+which the trajectory from `initial_point` settles at `params`, so this orbit should be attracting. `period` is
+the number of Poincaré returns per cycle.
 
-Keyword arguments:
-- `period`: Topological period (number of Poincaré-section returns per cycle).
-- `params`: Base parameter vector; falls back to the system defaults.
-- `initial_point`: Seed state for locating the orbit; falls back to the system default.
-- `solver`, `reltol`, `abstol`: ODE integration controls for seeding.
+A right-hand side that depends on time is evaluated at `t = 0` without a warning.
+
+# References
+- E. J. Doedel, H. B. Keller, J. P. Kernevez, "Numerical analysis and control of bifurcation problems (II):
+  Bifurcation in infinite dimensions", Int. J. Bifurcation Chaos 1 (1991),
+  https://doi.org/10.1142/S0218127491000555
 """
 function continuation_orbit_collocation(sys::ContinuousODE, config::CollocationConfig;
                                         period::Int=1,
@@ -98,12 +80,8 @@ function continuation_orbit_collocation(sys::ContinuousODE, config::CollocationC
         initial_point=initial_point, solver=solver, reltol=reltol, abstol=abstol,
         settle_time=config.settle_time)
 
-    # Vector field carrying the continuation scalar through the parameter-injection mapping.
-    # In-place (3-arg) for BifurcationKit so the many collocation RHS evaluations reuse the
-    # solver's buffers instead of allocating a result vector each call; the 4-arg wrapper
-    # feeds the seed ODE integrator. Parameter injection reuses one preallocated vector on
-    # the Float64 path (the RHS is the discretization's hottest loop); a generic fallback
-    # covers any Dual-typed parameter, mirroring the defining-system engine.
+    # The collocation solver evaluates the vector field very often, so Float64 parameters are written into one
+    # buffer. Dual-typed parameters need a new vector.
     write_indices = unique(vcat(cont.param_index, cont.linked_param_indices))
     params_buffer = copy(base_params)
     inject = pt -> if pt isa Float64
@@ -124,9 +102,8 @@ function continuation_orbit_collocation(sys::ContinuousODE, config::CollocationC
 
     coll0 = Collocation(config.ntst, config.m; N=sys.dim,
                         jacobian=BifurcationKit.AutoDiffDense(), meshadapt=config.mesh_adapt)
-    # BifurcationKit/PreallocationTools emit benign mesh-adaptation and DiffCache-sizing
-    # warnings while building and continuing the collocation problem; suppress them (a
-    # failed solve still throws and is caught by the emptiness check below).
+    # BifurcationKit and PreallocationTools print harmless warnings about mesh adaptation and buffer sizes.
+    # A failed solve still throws.
     coll, ci = Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
         generate_ci_problem(coll0, bifprob, seed_sol, period_guess; optimal_period=config.optimal_period)
     end
@@ -140,9 +117,8 @@ function continuation_orbit_collocation(sys::ContinuousODE, config::CollocationC
         max_steps=cont.max_steps,
         newton_options=NewtonPar(tol=cont.newton_tol, max_iterations=config.newton_max_iter),
         a=cont.a,
-        detect_bifurcation=0,  # collocation-Floquet flags are unreliable; stability via return-map monodromy
-        # Every orbit accessor reads branch.sol; pin the save cadence rather than relying
-        # on BifurcationKit's default (its struct default is 1 but its docstring says 0).
+        detect_bifurcation=0,  # collocation multipliers are unreliable, see `orbit_branch_multipliers`
+        # All accessors read branch.sol, and BifurcationKit's docstring and struct disagree on the default.
         save_sol_every_step=1
     )
     branch = Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
@@ -158,38 +134,32 @@ function continuation_orbit_collocation(sys::ContinuousODE, config::CollocationC
     )
 end
 
-# --- Orbit-branch accessors ---
-
-"Number of continued orbits stored on the branch."
 _orbit_branch_count(result::OrbitBranchResult) = length(result.branch.sol)
 
 """
     orbit_branch_parameters(result::OrbitBranchResult) -> Vector{Float64}
 
-Continuation-parameter value at each stored orbit, ordered along the branch arc.
+Parameter value of each stored orbit, in branch order.
 """
 orbit_branch_parameters(result::OrbitBranchResult) = [Float64(s.p) for s in result.branch.sol]
 
 """
     orbit_branch_periods(result::OrbitBranchResult) -> Vector{Float64}
 
-Flow period `T` of each stored orbit.
+Flow period of each stored orbit, in the time unit of the equations.
 """
 orbit_branch_periods(result::OrbitBranchResult) =
-    # BifurcationKit's getperiod/get_periodic_orbit for a Collocation problem read the period
-    # from the solution vector and ignore the parameter argument, so `nothing` is passed here.
+    # For a Collocation problem the period is part of the solution vector and the parameter argument is ignored.
     [Float64(getperiod(result.coll, s.x, nothing)) for s in result.branch.sol]
 
-# Materialize a decoded orbit's state samples as a dim × L matrix, robust to whether the
-# BifurcationKit solution stores them as a (reshaped) matrix or a vector of state vectors.
+# BifurcationKit returns the states as a matrix or as a vector of state vectors.
 _orbit_states_matrix(u::AbstractMatrix) = Matrix{Float64}(u)
 _orbit_states_matrix(u::AbstractVector) = reduce(hcat, (collect(Float64, s) for s in u))
 
 """
     orbit_branch_orbit(result::OrbitBranchResult, i::Int) -> (t, states)
 
-Decode the `i`-th stored orbit into its time grid `t` (length `L`) and a `dim × L`
-matrix of full-state samples over one period.
+Times `t` over one period and the `dim × length(t)` matrix of states of the `i`-th stored orbit.
 """
 function orbit_branch_orbit(result::OrbitBranchResult, i::Int)
     sol = get_periodic_orbit(result.coll, result.branch.sol[i].x, nothing)
@@ -199,7 +169,7 @@ end
 """
     orbit_branch_amplitude(result::OrbitBranchResult; state_index=1) -> Vector{Float64}
 
-Peak-to-peak amplitude of one state coordinate over each stored orbit.
+Peak-to-peak value of one state coordinate over the mesh points of each stored orbit.
 """
 function orbit_branch_amplitude(result::OrbitBranchResult; state_index::Int=1)
     amplitudes = Vector{Float64}(undef, _orbit_branch_count(result))
@@ -211,9 +181,7 @@ function orbit_branch_amplitude(result::OrbitBranchResult; state_index::Int=1)
     return amplitudes
 end
 
-# Full state at a section crossing of a decoded orbit, linearly interpolated between the
-# bracketing samples so the returned point lies on the section (g ≈ 0) rather than at the
-# nearest mesh node.
+# Interpolated linearly between two samples, because the nearest sample alone does not lie on the section.
 function _orbit_section_point(sys::ContinuousODE, t::AbstractVector, states::AbstractMatrix)
     direction = sys.section.direction
     g = j -> Float64(sys.section.condition(@view(states[:, j]), t[j], nothing))
@@ -230,8 +198,6 @@ function _orbit_section_point(sys::ContinuousODE, t::AbstractVector, states::Abs
         end
         prev = cur
     end
-    # No sign change resolved on the sample grid: fall back to the sample closest to the
-    # section. Multipliers computed from an off-section point degrade, so say so.
     best_j, best_g = 1, abs(g(1))
     for j in 2:npts
         gj = abs(g(j))
@@ -246,10 +212,11 @@ end
 """
     orbit_branch_multipliers(result::OrbitBranchResult, sys::ContinuousODE, i::Int; kwargs...) -> Vector{ComplexF64}
 
-Nontrivial Floquet multipliers (return-map monodromy eigenvalues) of the `i`-th stored
-orbit, computed from a section crossing of the collocation orbit with the same
-variational machinery used by the shooting branches. Pass `ode_jacobian_method`,
-`solver`, `reltol`, `abstol`, `fd_step`, `min_crossing_time` as for `branch_stability`.
+Nontrivial Floquet multipliers of the `i`-th stored orbit: the eigenvalues of the Jacobian of the Poincaré
+map at a section crossing of the orbit.
+
+The keywords are those of `branch_stability`, but `ode_jacobian_method` defaults to `:variational`. The
+multipliers of the collocation problem are not used, because spurious modes of the discretisation dominate them.
 """
 function orbit_branch_multipliers(result::OrbitBranchResult, sys::ContinuousODE, i::Int;
                                   ode_jacobian_method::Symbol=:variational, kwargs...)
@@ -263,10 +230,11 @@ function orbit_branch_multipliers(result::OrbitBranchResult, sys::ContinuousODE,
 end
 
 """
-    orbit_branch_stability(result::OrbitBranchResult, sys::ContinuousODE, i::Int; tol=1e-6, kwargs...) -> (Bool, Vector{ComplexF64})
+    orbit_branch_stability(result::OrbitBranchResult, sys::ContinuousODE, i::Int; tol=1e-6, kwargs...)
+        -> (stable, multipliers)
 
-Return whether the `i`-th orbit is stable (all nontrivial multipliers within the unit
-circle to `tol`) together with those multipliers.
+Multipliers of the `i`-th stored orbit from `orbit_branch_multipliers`, and whether all their moduli are at most
+`1 + tol`.
 """
 function orbit_branch_stability(result::OrbitBranchResult, sys::ContinuousODE, i::Int;
                                 tol::Float64=1e-6, kwargs...)

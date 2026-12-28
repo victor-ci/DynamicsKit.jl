@@ -1,4 +1,3 @@
-"""Classify a grouped orbit sample against the requested maximum period."""
 function _atlas_classify_sample(points::Vector{Vector{Float64}},
                                 max_period::Int,
                                 precision::Float64,
@@ -29,7 +28,6 @@ function _atlas_classify_sample(points::Vector{Vector{Float64}},
     )
 end
 
-"""Return a reconnaissance sample with merged provenance/diagnostic metadata."""
 function _atlas_with_recon_diagnostics(sample::AtlasReconSample, updates::AbstractDict{<:AbstractString, <:Any})
     return AtlasReconSample(
         sample.param,
@@ -44,7 +42,6 @@ function _atlas_with_recon_diagnostics(sample::AtlasReconSample, updates::Abstra
     )
 end
 
-"""Classify one reconnaissance parameter value for a discrete map."""
 _atlas_recon_max_period(periods::Vector{Int}) = max(maximum(periods), 2)
 _atlas_discrete_recon_iterations(bf_config::BruteForceConfig, periods::Vector{Int}) =
     max(bf_config.iterations, bf_config.transient + _atlas_recon_max_period(periods) + 4)
@@ -76,7 +73,6 @@ function _atlas_recon_sample(sys::DiscreteMap,
     return _atlas_classify_sample(orbit.points, max_period, atlas_config.recon_precision, param_value)
 end
 
-"""Classify one reconnaissance parameter value for a continuous Poincaré map."""
 function _atlas_recon_sample(sys::ContinuousODE,
                              param_value::Float64,
                              base_params::Vector{Float64},
@@ -109,7 +105,6 @@ function _atlas_recon_sample(sys::ContinuousODE,
     ))
 end
 
-"""Return candidate reconnaissance sample indices for a window, ordered by confidence and locality."""
 function _atlas_candidate_sample_indices(window::AtlasWindow, samples::Vector{AtlasReconSample})
     midpoint = (window.param_min + window.param_max) / 2
     indices = [idx for idx in window.sample_indices if samples[idx].classification == :periodic && samples[idx].best_period == window.period]
@@ -127,17 +122,15 @@ function _atlas_candidate_sample_indices(window::AtlasWindow, samples::Vector{At
     end)
 end
 
-"""Return the proper divisors of a requested period."""
 _atlas_proper_divisors(period::Int) = [d for d in 1:(period - 1) if period % d == 0]
 
-"""Return the reconnaissance closure error for one requested period when available."""
 function _atlas_period_closure_error(sample::AtlasReconSample, period::Int)
     period <= 0 && return Inf
     length(sample.closure_errors) >= period || return Inf
     return sample.closure_errors[period]
 end
 
-"""Return whether a recon sample hides a genuine higher-period candidate not explained by a subharmonic."""
+# The period closes within the limit and none of its divisors does, but the sample was classified otherwise.
 function _atlas_hidden_period_candidate(sample::AtlasReconSample, period::Int)
     sample.classification == :periodic && sample.best_period == period && return false
     threshold = Float64(get(sample.diagnostics, "threshold", Inf))
@@ -147,7 +140,6 @@ function _atlas_hidden_period_candidate(sample::AtlasReconSample, period::Int)
     return all(_atlas_period_closure_error(sample, divisor) > threshold for divisor in _atlas_proper_divisors(period))
 end
 
-"""Return recon sample indices that strongly suggest a hidden target period via closure-error evidence."""
 function _atlas_hidden_period_sample_indices(samples::Vector{AtlasReconSample}, period::Int)
     indices = Int[]
     for (idx, sample) in enumerate(samples)
@@ -156,7 +148,6 @@ function _atlas_hidden_period_sample_indices(samples::Vector{AtlasReconSample}, 
     return indices
 end
 
-"""Build probe-only atlas windows for requested periods that were missed by the exact-period segmentation."""
 function _atlas_hidden_period_probe_windows(samples::Vector{AtlasReconSample}, atlas_config::AtlasConfig, periods::Vector{Int}, existing_windows::Vector{AtlasWindow})
     probe_windows = AtlasWindow[]
 
@@ -205,7 +196,6 @@ function _atlas_hidden_period_probe_windows(samples::Vector{AtlasReconSample}, a
     return probe_windows
 end
 
-"""Return whether a reconnaissance sample is already covered by an existing same-period window."""
 function _atlas_sample_overlaps_period_window(sample::AtlasReconSample,
                                              period::Int,
                                              windows::Vector{AtlasWindow})
@@ -220,7 +210,6 @@ function _atlas_sample_overlaps_period_window(sample::AtlasReconSample,
     return false
 end
 
-"""Return normalized closure error for adaptive reconnaissance triggers."""
 function _atlas_normalized_closure_error(sample::AtlasReconSample, period::Int)
     closure = _atlas_period_closure_error(sample, period)
     isfinite(closure) || return Inf
@@ -228,7 +217,6 @@ function _atlas_normalized_closure_error(sample::AtlasReconSample, period::Int)
     return closure / max(threshold, eps(Float64))
 end
 
-"""Return trigger reasons for refining the interval between two reconnaissance samples."""
 function _atlas_adaptive_recon_reasons(left::AtlasReconSample,
                                        right::AtlasReconSample,
                                        periods::Vector{Int},
@@ -263,7 +251,6 @@ function _atlas_adaptive_recon_reasons(left::AtlasReconSample,
     return reasons
 end
 
-"""Score adaptive reconnaissance triggers; higher scores are sampled first under budget."""
 function _atlas_adaptive_recon_score(reasons::Vector{String}, left::AtlasReconSample, right::AtlasReconSample)
     score = 0.0
     "hidden-period-candidate" in reasons && (score += 4.0)
@@ -274,7 +261,6 @@ function _atlas_adaptive_recon_score(reasons::Vector{String}, left::AtlasReconSa
     return score
 end
 
-"""Candidate midpoint samples for adaptive reconnaissance."""
 function _atlas_adaptive_recon_candidates(samples::Vector{AtlasReconSample},
                                           periods::Vector{Int},
                                           atlas_config::AtlasConfig)
@@ -302,7 +288,6 @@ function _atlas_adaptive_recon_candidates(samples::Vector{AtlasReconSample},
     return candidates
 end
 
-"""Return whether a parameter value is already represented in the reconnaissance grid."""
 function _atlas_recon_param_present(samples::Vector{AtlasReconSample}, param_value::Float64)
     for sample in samples
         tol = max(100eps(Float64), 100eps(max(abs(sample.param), abs(param_value), 1.0)))
@@ -311,7 +296,6 @@ function _atlas_recon_param_present(samples::Vector{AtlasReconSample}, param_val
     return false
 end
 
-"""Insert budgeted midpoint reconnaissance samples before window segmentation."""
 function _atlas_adaptive_reconnaissance(sys::DynamicalSystem,
                                         samples::Vector{AtlasReconSample},
                                         base_params::Vector{Float64},
@@ -456,15 +440,9 @@ function _atlas_param_values_match(samples::Vector{AtlasReconSample}, expected_v
     return true
 end
 
-"""
-Closure ratio of a reconnaissance sample in the units `recon_precision` is compared against.
-
-`_atlas_classify_sample` locks a period when `‖x₁ − x_{1+T}‖` on the orbit tail falls below
-`precision · max(‖x₁‖, ‖x_{1+T}‖, 1)`. The scale-free ratio of those two quantities is therefore
-the statistic the threshold governs, and the only one a calibration may compare against it.
-`sample.closure_errors` is a different quantity — a mean over all index pairs `T` apart across the
-whole cloud — which on a chaotic sample reports the attractor diameter, not a closure scale.
-"""
+# Closure ratio ‖x₁ - x₁₊ₜ‖ / max(‖x₁‖, ‖x₁₊ₜ‖, 1) on the orbit tail. `_atlas_classify_sample` compares it with
+# `recon_precision`, multiplied by the orbit span if this exceeds 1. `closure_errors` cannot replace it: the mean
+# over all pairs of points gives the size of the attractor for a chaotic sample.
 function _atlas_recon_closure_ratios(sample::AtlasReconSample, periods::Vector{Int})
     ratios = Tuple{Int, Float64}[]
     points = sample.support_points
@@ -484,7 +462,6 @@ function _atlas_recon_closure_ratios(sample::AtlasReconSample, periods::Vector{I
     return ratios
 end
 
-"""Requested period whose tail closure ratio is smallest, or `nothing`."""
 function _atlas_best_requested_ratio(sample::AtlasReconSample, periods::Vector{Int})
     best = nothing
     best_ratio = Inf
@@ -655,21 +632,18 @@ function _atlas_calibrate_recon_precision(sys::DynamicalSystem,
     end
     sort!(candidates; by=item -> item[3])
 
-    # Both scales are closure ratios, so the floor is relative: a verified periodic orbit cannot
-    # close tighter than the solver/Newton tolerance that produced it.
+    # A verified periodic orbit cannot close more tightly than the solver and Newton tolerances allow.
     solver_floor = max(100 * max(reltol, abstol, atlas_config.recon_calibration_newton_tol),
                        sqrt(eps(Float64)))
-    # A sample is periodic *evidence* only if its own orbit closes to numerical precision. Newton
-    # verification alone is not sufficient: a chaotic attractor contains embedded periodic orbits, so
-    # the search box around any chaotic sample yields a genuine fixed point whose existence says
-    # nothing about the sampled orbit. Admitting those would inflate the noise floor to the
-    # attractor's recurrence scale and destroy the separation the calibration exists to measure.
+    # A sample counts as periodic only if its own orbit closes to this limit. Convergence of Newton is not
+    # sufficient: a chaotic attractor contains unstable periodic orbits, so Newton converges near any chaotic
+    # sample, and such samples would raise the noise floor to the recurrence scale.
     periodic_admissible = solver_floor * atlas_config.recon_calibration_min_separation
     periodic_ratios = Float64[]
     periodic_keys = Set{Tuple{Int, Int}}()
     for (idx, period, ratio) in candidates
         length(periodic_ratios) >= atlas_config.recon_calibration_max_periodic_anchors && break
-        # Candidates are sorted by ascending ratio, so the first inadmissible one ends the search.
+        # Sorted by ratio, so no later candidate can pass.
         ratio <= periodic_admissible || break
         verified, err = _atlas_verify_periodic_anchor(
             sys,
@@ -709,18 +683,14 @@ function _atlas_calibrate_recon_precision(sys::DynamicalSystem,
     diagnostics["scaleUnits"] = "closure_ratio"
 
     recurrence_scales = Float64[]
-    # Ascending order matters: the recurrence scale is the *tightest* false closure chaos achieves,
-    # so the anchors that bound it are the smallest-ratio aperiodic samples. Walking from the
-    # largest ratio down samples the least recurrent points and overestimates the scale, which
-    # would push the chosen threshold above the false closures it exists to exclude.
+    # In ascending order, because the recurrence scale is the smallest false closure of a chaotic orbit. Starting
+    # from the largest ratios would overestimate it and put the threshold above such closures.
     for (idx, period, ratio) in candidates
         length(recurrence_scales) >= atlas_config.recon_calibration_max_aperiodic_anchors && break
         (idx, period) in periodic_keys && continue
         ratio > noise_floor * atlas_config.recon_calibration_min_separation || continue
-        # Aperiodicity is confirmed by escalating the transient, not by Newton: a nearby verified
-        # orbit is compatible with a chaotic sample (see the periodic-anchor note above), so using
-        # verification as a disqualifier here would reject every anchor on a chaotic band and leave
-        # the calibration with nothing to measure the recurrence scale from.
+        # Confirmed by a longer transient. Newton cannot decide here, because it also converges near chaotic samples;
+        # with it, a chaotic band would leave no sample to measure the recurrence scale.
         escalated = _atlas_recon_calibration_sample(
             sys,
             samples[idx],
@@ -947,7 +917,6 @@ function _atlas_bruteforce_result(sys::ContinuousODE,
     return result, diagnostics
 end
 
-"""Run a coarse reconnaissance sweep to classify likely finite-period windows."""
 function _atlas_reconnaissance(sys::DiscreteMap,
                                base_params::Vector{Float64},
                                bf_config::BruteForceConfig,
@@ -970,7 +939,6 @@ function _atlas_reconnaissance(sys::DiscreteMap,
     end
 end
 
-"""Run a coarse reconnaissance sweep to classify likely finite-period windows."""
 function _atlas_reconnaissance(sys::ContinuousODE,
                                base_params::Vector{Float64},
                                bf_config::BruteForceConfig,
@@ -1000,7 +968,6 @@ function _atlas_reconnaissance(sys::ContinuousODE,
     end
 end
 
-"""Build exact contiguous segments for one requested period."""
 function _atlas_raw_window_segments(samples::Vector{AtlasReconSample}, period::Int)
     segments = Vector{Tuple{Int, Int}}()
     idx = 1
@@ -1019,7 +986,6 @@ function _atlas_raw_window_segments(samples::Vector{AtlasReconSample}, period::I
     return segments
 end
 
-"""Merge nearby same-period windows across short uncertain gaps."""
 function _atlas_merge_window_segments(segments::Vector{Tuple{Int, Int}}, merge_gap::Int)
     isempty(segments) && return segments
     merged = [segments[1]]
@@ -1034,20 +1000,10 @@ function _atlas_merge_window_segments(segments::Vector{Tuple{Int, Int}}, merge_g
     return merged
 end
 
-"""Compute a simple priority score for candidate windows."""
 _window_priority_score(period::Int, support::Int, width::Float64, confidence::Float64) = support + width + confidence + 0.1 / max(period, 1)
 
-"""
-Aggregate per-sample confidences for a candidate window.
-
-Bayesian-style shrinkage toward 0.5 with `k_smooth` pseudo-observations: a single
-sample at 0.9 confidence is treated as weaker evidence than ten samples at 0.7,
-which matches our preference for windows backed by more reconnaissance support.
-Output is clamped to `[0, 1]` as a defensive invariant.
-
-Accepts any iterable (vector, generator, etc.) and traverses it once so the
-caller's closures are only invoked one time per element.
-"""
+# Mean confidence, shrunk towards 0.5 by `k_smooth` pseudo-observations: one sample at 0.9 counts less than ten at
+# 0.7.
 function _atlas_aggregate_confidence(confidences; k_smooth::Float64=3.0)
     support = 0
     total = 0.0
@@ -1056,12 +1012,10 @@ function _atlas_aggregate_confidence(confidences; k_smooth::Float64=3.0)
         total += conf
     end
     support == 0 && return 0.0
-    # support * mean_conf == total, so the shrinkage simplifies to one expression.
     shrunk = (total + k_smooth * 0.5) / (support + k_smooth)
     return clamp(shrunk, 0.0, 1.0)
 end
 
-"""Segment reconnaissance samples into candidate windows for the requested periods."""
 function _segment_period_windows(samples::Vector{AtlasReconSample}, atlas_config::AtlasConfig, periods::Vector{Int})
     windows = AtlasWindow[]
 

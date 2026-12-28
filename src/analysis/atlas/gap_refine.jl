@@ -1,10 +1,5 @@
-"""
-Return why a gap will not be refined (`:not_retryable`, `:max_depth`, `:low_confidence`,
-`:too_narrow`, `:time_budget`), or `nothing` when it will. The time budget is checked last, so
-a time refusal always means an otherwise eligible refinement was cut. The recovery-attempt
-budget is not checked here: entering a refinement costs no attempt, and the searches it goes on
-to run are each taken from that budget inside the refinement.
-"""
+# Reason why a gap is not refined, or `nothing`. The time budget is tested last, so that its refusal always stands for
+# a gap that would have been refined. The attempt budget is charged for each search inside the refinement.
 function _atlas_gap_refusal(gap::AtlasGap, config::AtlasConfig, budget::_AtlasBudget)
     gap.retryable || return :not_retryable
     gap.depth < config.max_refinement_depth || return :max_depth
@@ -17,15 +12,12 @@ function _atlas_gap_refusal(gap::AtlasGap, config::AtlasConfig, budget::_AtlasBu
     return nothing
 end
 
-"""Return whether a gap is worth refining recursively."""
 _atlas_should_refine_gap(gap::AtlasGap, config::AtlasConfig, budget::_AtlasBudget) =
     isnothing(_atlas_gap_refusal(gap, config, budget))
 
-"""Reason recorded on a gap that is left unrefined."""
 _atlas_unrefined_reason(gap::AtlasGap, refusal) =
     refusal in (:time_budget, :work_budget) ? :budget_exhausted : gap.reason
 
-"""Return a human-readable label for a BifurcationKit special point."""
 function _atlas_specialpoint_label(special)
     for name in (:type, :label, :kind, :name)
         name in propertynames(special) || continue
@@ -35,7 +27,6 @@ function _atlas_specialpoint_label(special)
     return string(typeof(special))
 end
 
-"""Return the branch parameter associated with a special point, when recoverable."""
 function _atlas_specialpoint_param(special, branch::BranchResult)
     for name in (:param, :p, :parameter)
         name in propertynames(special) || continue
@@ -55,14 +46,12 @@ function _atlas_specialpoint_param(special, branch::BranchResult)
     return nothing
 end
 
-"""Return whether a special-point label is useful for follow-up branch-switching probes."""
 function _atlas_specialpoint_is_switch_candidate(label::AbstractString)
     lowered = lowercase(label)
     tokens = ("fold", "limit", "lp", "branch", "bp", "period", "doubling", "pd", "neimark", "sacker", "ns", "hopf")
     return any(token -> occursin(token, lowered), tokens)
 end
 
-"""Collect eligible special points from one atlas branch record."""
 function _atlas_branch_switching_specialpoints(record::AtlasBranchRecord, max_special_points::Int)
     max_special_points <= 0 && return NamedTuple[]
     candidates = NamedTuple[]
@@ -87,7 +76,6 @@ function _atlas_branch_switching_specialpoints(record::AtlasBranchRecord, max_sp
     return candidates
 end
 
-"""Build a tightly budgeted local continuation config for one branch-switching probe."""
 function _atlas_branch_switching_continuation_config(cont_config::ContinuationConfig,
                                                      atlas_config::AtlasConfig,
                                                      param::Float64)
@@ -120,7 +108,6 @@ function _atlas_branch_switching_continuation_config(cont_config::ContinuationCo
     )
 end
 
-"""Return a small state-space search box and perturbed seed hints around a special point."""
 function _atlas_branch_switching_seed_box(state::AbstractVector, atlas_config::AtlasConfig)
     x = collect(Float64, state)
     scale = max(maximum(abs.(x); init=0.0), 1.0)
@@ -249,7 +236,6 @@ function _atlas_continue_switched_seed(sys::ContinuousODE,
     )
 end
 
-"""Probe for local switched branches near one recorded special point."""
 function _atlas_probe_branch_switch(sys::DynamicalSystem,
                                     record::AtlasBranchRecord,
                                     special,
@@ -345,7 +331,6 @@ function _atlas_probe_branch_switch(sys::DynamicalSystem,
     )
 end
 
-"""Run bounded special-point follow-up probes for one atlas window."""
 function _atlas_branch_switching_followups(sys::DynamicalSystem,
                                            window::AtlasWindow,
                                            samples::Vector{AtlasReconSample},
@@ -481,7 +466,6 @@ function _atlas_branch_switching_followups(sys::DynamicalSystem,
     )
 end
 
-"""Summarize branch-switching attempts for atlas-level diagnostics."""
 _atlas_diag_int(value) = value isa Integer ? Int(value) : value isa Real ? Int(round(value)) : 0
 
 function _atlas_branch_switching_summary(config::AtlasConfig, diagnostics::Vector{Dict{String, Any}})
@@ -519,7 +503,6 @@ function _atlas_branch_switching_summary(config::AtlasConfig, diagnostics::Vecto
     )
 end
 
-"""Summarize atlas neighbor-seed reuse across recovery attempts."""
 function _atlas_seed_reuse_summary(config::AtlasConfig, diagnostics::Vector{Dict{String, Any}})
     if !config.reuse_neighbor_seeds
         return Dict{String, Any}(
@@ -558,7 +541,6 @@ function _atlas_seed_reuse_summary(config::AtlasConfig, diagnostics::Vector{Dict
     )
 end
 
-"""Build a refinement-oriented brute-force config for one unresolved gap."""
 function _atlas_refined_bruteforce_config(bf_config::BruteForceConfig,
                                           gap::AtlasGap,
                                           atlas_config::AtlasConfig)
@@ -578,13 +560,11 @@ function _atlas_refined_bruteforce_config(bf_config::BruteForceConfig,
     )
 end
 
-"""Build a refinement-oriented continuation config for one unresolved gap."""
 function _atlas_refined_continuation_config(cont_config::ContinuationConfig,
                                             gap::AtlasGap)
     return first(_atlas_continuation_retry_configs(cont_config, gap.param_min, gap.param_max, max(1, gap.depth + 2)))
 end
 
-"""Run one retry-aware recovery pass for a target window and assign recovered branches to the parent window."""
 function _atlas_attempt_window_recovery(sys::DynamicalSystem,
                                         target_window::AtlasWindow,
                                         parent_window::AtlasWindow,
@@ -726,7 +706,6 @@ function _atlas_attempt_window_recovery(sys::DynamicalSystem,
     )
 end
 
-"""Recursively refine one unresolved gap and return newly recovered branches plus leaf gaps."""
 function _atlas_refine_gap(sys::DynamicalSystem,
                            gap::AtlasGap,
                            parent_window::AtlasWindow,
@@ -1005,7 +984,6 @@ function _atlas_refine_gap(sys::DynamicalSystem,
     )
 end
 
-"""Summarize coverage across candidate windows."""
 function _atlas_coverage_summary(windows::Vector{AtlasWindow}, branch_records::Vector{AtlasBranchRecord}, threshold::Float64)
     covered = 0
     partial = 0
@@ -1042,7 +1020,6 @@ function _atlas_coverage_summary(windows::Vector{AtlasWindow}, branch_records::V
     )
 end
 
-"""Build unresolved-gap records for windows not yet adequately covered."""
 function _atlas_gap_records(windows::AbstractVector{AtlasWindow},
                             branch_records::AbstractVector{AtlasBranchRecord},
                             threshold::Float64,
@@ -1081,11 +1058,24 @@ function _atlas_gap_records(windows::AbstractVector{AtlasWindow},
 end
 
 """
-    continuation_atlas(sys, config; kwargs...) -> AtlasResult
+    continuation_atlas(sys, config::AtlasConfig; kwargs...) -> AtlasResult
 
-Run the phase-2 automatic continuation atlas workflow: reconnaissance sweep, candidate-window
-segmentation, brute-force-derived seeding, targeted continuation recovery, and recursive
-gap refinement.
+Search a parameter range for periodic windows and continue the orbits found in them.
+
+A sweep over the range of `config.brute_force`, which is required, classifies the sampled orbits by period.
+Neighbouring samples of equal period form a window. In each window `find_periodic_skeleton` starts from the
+sampled points, and `continuation_branch` follows the orbits found over the range of `config.continuation`. Parts
+of a window without a sufficient branch are swept again on a finer grid. An orbit that attracts no sampled
+trajectory can be missed.
+
+# Keyword arguments
+Selected keywords:
+- `initial_point`: start point of every sampled orbit.
+- `params`: full parameter vector; the default is `config.brute_force.fixed_params`, then the defaults of a flow or
+  zeros for a map.
+- `log`: function called with progress messages.
+- `cache_file`, `cache_key`: file for the result. A stored result is returned if the library version agrees and the
+  keys, where both are given, are equal; the settings are not compared.
 """
 function continuation_atlas(sys::DynamicalSystem,
                             config::AtlasConfig;
@@ -1119,8 +1109,6 @@ function continuation_atlas(sys::DynamicalSystem,
     bf_config = _atlas_bruteforce_config(config, periods)
     cont_config = _atlas_continuation_config(config, bf_config)
     base_params = _atlas_base_params(sys, params, bf_config, cont_config)
-    # Pre-flight notice only; the authoritative requested/applied status is
-    # reported by the branch-switching / seed-reuse summaries built after the run.
     if config.branch_switching
         _atlas_log!(log, "Limited atlas branch-switching follow-up probes will run if recovered branches expose eligible special points.")
     end
@@ -1236,8 +1224,8 @@ function continuation_atlas(sys::DynamicalSystem,
             _atlas_log!(log, refusal === :time_budget ?
                 "Atlas time budget exhausted before window $(window.id); $(length(windows) - window_index + 1) window(s) left unattempted." :
                 "Atlas recovery-attempt budget ($(effective_config.max_recovery_attempts)) spent before window $(window.id); $(length(windows) - window_index + 1) window(s) left unattempted.")
-            # Every window the budget refused stays in the result, with its whole interval
-            # as a gap, so a stopped run cannot read as a fully covered one.
+            # Refused windows stay in the result with their whole interval as a gap, so that a stopped run does not
+            # look complete.
             for skipped in windows[window_index:end]
                 push!(resolved_windows, AtlasWindow(
                     skipped.id, skipped.period, skipped.param_min, skipped.param_max,
@@ -1419,14 +1407,11 @@ function continuation_atlas(sys::DynamicalSystem,
             "windowAttemptCount" => window_attempt_count,
             "refinementAttempts" => refinement_attempts,
             "maxRefinementDepthReached" => max_depth_reached,
-            # Each flag is set only when its budget refused a search that would otherwise
-            # have run; reaching a limit with nothing left to do sets neither.
             "timeBudgetExceeded" => budget.time_refused,
             "workBudgetExceeded" => budget.work_refused,
             "recoveryAttempts" => budget.attempts,
             "maxRecoveryAttempts" => effective_config.max_recovery_attempts,
-            # A wall-clock stop depends on machine speed; every other outcome is fixed by the
-            # configuration and the system.
+            # Only the time budget depends on the speed of the machine.
             "reproducible" => !budget.time_refused,
             "configuredReconPrecision" => config.recon_precision,
             "effectiveReconPrecision" => effective_config.recon_precision,

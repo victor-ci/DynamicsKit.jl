@@ -251,16 +251,13 @@ random. The orbit is the one that the noise-free map reaches from `initial_point
 thrown when that orbit is not periodic. An escape is defined as in `noise_regime`, and after each one
 the simulation restarts on the orbit.
 
-The cycles of a level are divided among 16 or more independent runs, with the same number of runs starting
-at each orbit point. A run ends after 100 escapes, so fewer than `cycles` cycles are simulated at high noise
-levels. When `noise` contains a sequence, every run is simulated to its end, and the rate is the average over
-the whole sequence and all its positions relative to the orbit. The result does not depend on the number of
-threads.
+The cycles of a level are divided among at least 16 independent runs. A run ends after 100 escapes, so fewer than
+`cycles` cycles are simulated at high noise levels. When `noise` contains a sequence, no run is stopped
+early, and the rate is the average over all positions of the sequence relative to the orbit. The result does not
+depend on the number of threads.
 
 `1 / rate` is the average number of cycles between escapes, provided that it is much larger than the number
 of cycles the circuit needs to settle on the orbit.
-
-`acceptable_noise` finds the largest level at which an escape within a given number of cycles is unlikely.
 
 # Example
 ```julia
