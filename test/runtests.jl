@@ -50,6 +50,7 @@ const ALL_TEST_FILES = [
 ]
 
 const TEST_TARGETS = Dict(
+    "compile" => String[],
     "quality" => ["test_quality.jl"],
     "dynamicalsystems" => ["test_dynamicalsystems_crossvalidation.jl"],
     "systems" => ["test_systems.jl"],
@@ -119,6 +120,20 @@ const TEST_TARGETS = Dict(
     "gpu" => ["test_gpu_backend.jl", "test_gpu_continuous.jl", "test_gpu_extensions.jl"],
 )
 
+# Groups that run in parallel in CI, balanced by duration.
+const CI_GROUPS = [
+    ["test_codim2.jl", "test_component_tolerance.jl"],
+    ["test_circuit_noise.jl", "test_cycle_noise.jl", "test_component_drift.jl", "test_widest_tolerance.jl",
+     "test_border_collision.jl"],
+    ["test_continuation.jl", "test_collocation.jl", "test_homoclinic.jl", "test_robust_chaos.jl", "test_atlas.jl",
+     "test_switching_map.jl"],
+]
+push!(CI_GROUPS, setdiff(ALL_TEST_FILES, CI_GROUPS...))
+@assert length(CI_GROUPS) == 4 "CI_GROUPS must match the group matrix in .github/workflows/CI.yml."
+for (i, files) in enumerate(CI_GROUPS)
+    TEST_TARGETS["ci-$i"] = files
+end
+
 function _selected_test_files(args)
     isempty(args) && return copy(ALL_TEST_FILES)
     selected = String[]
@@ -136,8 +151,10 @@ function _selected_test_files(args)
     return unique!(selected)
 end
 
-@testset "DynamicsKit" begin
+@testset verbose = true "DynamicsKit" begin
     for file in _selected_test_files(ARGS)
-        include(file)
+        @testset "$file" begin
+            include(file)
+        end
     end
 end

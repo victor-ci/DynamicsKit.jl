@@ -1,0 +1,47 @@
+name: Julia with cached packages
+description: >-
+  Installs Julia and restores the registry and compiled packages from one cache, so that runs sharing it use the same
+  package versions. The key depends on Project.toml, the Julia version and the week; each release run gets its own key.
+
+inputs:
+  version:
+    description: Julia version
+    required: true
+  lookup-only:
+    description: Only check whether the packages are cached
+    default: 'false'
+outputs:
+  key:
+    description: Cache key of the packages
+    value: ${{ steps.key.outputs.key }}
+  found:
+    description: Whether the packages are cached
+    value: ${{ steps.depot.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - uses: julia-actions/setup-julia@v3
+      id: julia
+      with:
+        version: ${{ inputs.version }}
+    - id: key
+      shell: bash
+      env:
+        JULIA: ${{ steps.julia.outputs.julia-version }}
+        PROJECT: ${{ hashFiles('Project.toml') }}
+        RELEASE: ${{ github.event_name == 'workflow_dispatch' && github.run_id || '' }}
+      run: echo "key=packages-$JULIA-$PROJECT-${RELEASE:-$(date -u +%G-W%V)}" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@v6
+      id: depot
+      with:
+        path: ~/.julia
+        key: ${{ steps.key.outputs.key }}
+        lookup-only: ${{ inputs.lookup-only }}
+    - if: steps.depot.outputs.cache-hit != 'true'
+      shell: bash
+      run: julia -e 'using Pkg; Pkg.Registry.add()'
+    # Without a manifest, `Pkg.test` would update the registry and with it the package versions.
+    - if: steps.depot.outputs.cache-hit != 'true' || inputs.lookup-only != 'true'
+      shell: bash
+      run: julia --project=. -e 'using Pkg; Pkg.resolve()'

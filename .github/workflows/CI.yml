@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: '0 3 * * 1'   # caches and tests the newest package versions for the week
   workflow_call:   # lets the release workflow reuse this as a pre-tag gate
 
 # Cancel superseded runs on the same ref (e.g. new push to a PR branch).
@@ -13,11 +15,18 @@ concurrency:
 
 permissions:
   contents: read
-  actions: write   # let julia-actions/cache prune its own stale caches (avoids 403 + cache bloat)
+
+env:
+  # Exercise the threaded sweep/atlas paths in CI.
+  JULIA_NUM_THREADS: '4'
+  # Runner processors differ; compile for a target that all of them support.
+  JULIA_CPU_TARGET: haswell
+  # Newest state of the package registry.
+  JULIA_PKG_SERVER_REGISTRY_PREFERENCE: eager
 
 jobs:
-  test:
-    name: Julia ${{ matrix.version }}
+  packages:
+    name: Packages (Julia ${{ matrix.version }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -26,19 +35,41 @@ jobs:
         version: ['1.11', '1']
     steps:
       - uses: actions/checkout@v7
-      - uses: julia-actions/setup-julia@v3
+      - uses: ./.github/actions/julia-packages
+        id: packages
         with:
           version: ${{ matrix.version }}
-      - uses: julia-actions/cache@v3
-      - uses: julia-actions/julia-buildpkg@v1
+          lookup-only: true
+      # Compiles all packages with the options of the test jobs, without running a test.
+      - if: steps.packages.outputs.found != 'true'
+        uses: julia-actions/julia-runtest@v1
+        with:
+          coverage: false
+          test_args: compile
+      - if: steps.packages.outputs.found != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.julia
+          key: ${{ steps.packages.outputs.key }}
+
+  test:
+    name: Tests ${{ matrix.group }} (Julia ${{ matrix.version }})
+    needs: packages
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['1.11', '1']
+        group: [1, 2, 3, 4]   # CI_GROUPS in test/runtests.jl
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/julia-packages
+        with:
+          version: ${{ matrix.version }}
       - uses: julia-actions/julia-runtest@v1
         with:
           # Strict bounds-checking (`yes`, the default): for a numerical library this catches an
           # out-of-bounds index hidden by an `@inbounds` hot loop, where `auto` would read garbage.
-          # Worth the small overhead + one cold recompile. Coverage is off (not collected). After the
-          # first warm cache, the run is dominated by the tests, not precompilation.
-          coverage: false
           check_bounds: 'yes'
-        env:
-          # Exercise the threaded sweep/atlas paths in CI.
-          JULIA_NUM_THREADS: '4'
+          coverage: false
+          test_args: ci-${{ matrix.group }}
