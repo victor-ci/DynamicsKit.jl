@@ -40,7 +40,6 @@ concurrency:
 
 permissions:
   contents: read    # checkout only; the trigger comment is posted with the PAT, not GITHUB_TOKEN
-  actions: write    # CI.yml cache step requests this when reused as the release gate
 
 jobs:
   validate:
