@@ -300,14 +300,15 @@ function _cycle_connection_sweep!(points::Vector{_CycleConnectionPoint},
                                      projector_refresh=projector_refresh)
     boot.converged || return
     _valid_cycle_connection_times(prob, boot.z, max_return_time) || return
-    push!(points, _describe_cycle_connection_point(prob, boot))
 
-    τ = boot.z .- z1
-    nτ = norm(τ)
-    nτ > 0 || return
-    τ ./= nτ
+    # The tangent comes from the Jacobian. A secant is unreliable here, because the errors of the orbit duration and of
+    # the cycle phases can exceed the step.
+    τ = _cycle_connection_tangent(prob, boot.z)
+    isnothing(τ) && return
+    push!(points, _describe_cycle_connection_point(prob, boot))
+    τ[βslot] * ds_sign < 0 && (τ .*= -1)
     z_prev = boot.z
-    ds = abs(ds0)    # τ already points away from the start
+    ds = abs(ds0)
     failures = 0
     for _ in 1:cont.max_steps
         z_pred = z_prev .+ ds .* τ
@@ -325,10 +326,8 @@ function _cycle_connection_sweep!(points::Vector{_CycleConnectionPoint},
         end
         _valid_cycle_connection_times(prob, r.z, max_return_time) || break
         failures = 0
-        τnew = r.z .- z_prev
-        nn = norm(τnew)
-        nn > 0 || break
-        τnew ./= nn
+        τnew = _cycle_connection_tangent(prob, r.z)
+        isnothing(τnew) && break
         dot(τnew, τ) < 0 && (τnew .*= -1)
         τ = τnew
         z_prev = r.z

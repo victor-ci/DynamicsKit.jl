@@ -170,6 +170,28 @@ function hc_cycle_connection_seed(; a=0.25, ω=1.0, half=9.0, K=260, L=120)
     return source, target, Tc, orbit, 2half, c
 end
 
+@testset "Start distance of a connecting orbit" begin
+    # Unit circle with radial growth exp(0.2t) and a direction that contracts by a factor of 4e-17 per period, in
+    # tilted axes.
+    axes3 = Matrix(qr([1.0 2.0 3.0; 2.0 -1.0 1.0; 0.5 1.0 -2.0]).Q)
+    function field(u, p)
+        x, y, z = axes3' * u
+        growth = 0.2 * (1 - 1 / hypot(x, y))
+        return axes3 * [growth * x - y, x + growth * y, -6z]
+    end
+    on_circle(t) = axes3 * [cos(t), sin(t), 0.0]
+    exact(t) = (1 + 1e-2 * exp(0.2t)) .* on_circle(t)
+    circle = reduce(hcat, on_circle.(range(0, 2π, length=121)))
+    orbit = reduce(hcat, exact.(range(0, 8.0, length=200)))
+    for ε in (1e-5, 2e-2)
+        moved, T, cycle = DynamicsKit._with_start_distance(field, Float64[], orbit, 8.0, circle, 2π, ε)
+        times = range(8.0 - T, 8.0, length=size(moved, 2))
+        @test norm(moved[:, 1] .- cycle[:, 1]) ≈ ε rtol=0.05
+        @test maximum(norm(moved[:, i] .- exact(t)) for (i, t) in enumerate(times)) < 1e-4
+        @test cycle[:, 1] ≈ on_circle(8.0 - T) atol=1e-6
+    end
+end
+
 @testset "Config and public API contract" begin
     continuation = ContinuationConfig(p_min=-2.0, p_max=-0.5, ds=0.05, param_index=1)
     config = ConnectingOrbitConfig(continuation=continuation)
@@ -218,12 +240,23 @@ end
             orbit_guess=U0, truncation_time=T0)
         @test res.connection_kind == :cycle_connection
         @test length(res.primary_values) >= 3
-        @test maximum(res.residuals) <= 5e-5
-        # The time interval of the orbit is chosen for the requested parameter interval; the last step can leave it.
-        inside = findall(a -> cont.p_min <= a <= cont.p_max, res.secondary_values)
-        errs = [abs(res.primary_values[i] - (1 - 2 * res.secondary_values[i]) / sqrt(2)) for i in inside]
-        @test length(inside) >= 3
-        @test maximum(errs) < 4e-2
+        @test maximum(res.residuals) <= cont.newton_tol
+        @test all(==(:newton), res.corrector_paths)
+        # The seed orbit starts 1.4e-3 from the source cycle and ends 1.5e-3 from the target cycle, so it has to be
+        # continued at both ends.
+        @test all(≈(1e-3; rtol=5e-3), res.epsilon_start_values)
+        @test all(≈(1e-3; rtol=5e-3), res.epsilon_end_values)
+        errs = abs.(res.primary_values .- (1 .- 2 .* res.secondary_values) ./ sqrt(2))
+        @test maximum(errs) < 2e-2
+        @test all(step -> 0 < step < 0.03, diff(res.secondary_values))
+        shorter = cycle_connection_continuation(
+            sys, ConnectingOrbitConfig(continuation=cont, kind=:cycle_connection, n_mesh=36, epsilon_start=1e-2,
+                                       epsilon_end=5e-3);
+            primary_param_index=1, source_cycle_states=source, source_cycle_period=Tc,
+            target_cycle_states=target, target_cycle_period=Tc, orbit_guess=U0, truncation_time=T0)
+        @test all(<(16), shorter.return_times)
+        @test all(≈(1e-2; rtol=5e-3), shorter.epsilon_start_values)
+        @test all(≈(5e-3; rtol=5e-3), shorter.epsilon_end_values)
         @test res.diagnostics["deficiency"] == 1
         @test res.diagnostics["source_unstable_floquet_dim"] == 1
         @test res.diagnostics["target_stable_floquet_dim"] == 1
@@ -259,8 +292,48 @@ end
             target_cycle_states=target, target_cycle_period=Tc,
             seed_config=auto_seed_cfg)
         @test auto_res.connection_kind == :cycle_connection
-        @test maximum(auto_res.residuals) < 5e-5
+        @test maximum(auto_res.residuals) <= auto_cont.newton_tol
+        @test all(≈(1e-3; rtol=5e-3), auto_res.epsilon_end_values)
         @test haskey(auto_res.diagnostics, "seed_discovery")
+
+        # The error of a first point from the fallback corrector can exceed the step. The direction must still be
+        # correct.
+        coarse_cont = ContinuationConfig(p_min=0.18, p_max=0.32, ds=0.02, dsmax=0.03, param_index=2,
+                                         newton_tol=2e-6, newton_max_iter=10, max_steps=2)
+        coarse = cycle_connection_continuation(
+            sys, ConnectingOrbitConfig(continuation=coarse_cont, kind=:cycle_connection, n_mesh=36);
+            primary_param_index=1, source_cycle_states=seed.source_cycle_states, source_cycle_period=Tc,
+            target_cycle_states=seed.target_cycle_states, target_cycle_period=Tc,
+            orbit_guess=seed.orbit_guess, truncation_time=seed.truncation_time)
+        @test coarse.corrector_paths[1] == :fallback
+        @test length(coarse.secondary_values) == 4
+        @test all(step -> 0 < step < 0.03, diff(coarse.secondary_values))
+
+        # A fourth direction whose multiplier crosses 1 at a = 0.29 at one of the cycles. The curve must end there.
+        pad(U) = vcat(U, zeros(1, size(U, 2)))
+        crossing_cont = ContinuationConfig(p_min=0.18, p_max=0.32, ds=0.02, dsmax=0.03, param_index=2,
+                                           newton_tol=2e-6, newton_max_iter=20, max_steps=4)
+        for at_source in (true, false)
+            function f4!(du, u, p, t)
+                planar = similar(du, 3)
+                sys.f(planar, u[1:3], p, t)
+                du[1:3] .= planar
+                s = (u[1]^2 + u[2]^2) / 2 - 2
+                weight = at_source ? s : 1 - s
+                du[4] = (weight * 4 * (p[2] - 0.29) - (1 - weight) * 0.8) * u[4]
+            end
+            section4 = PoincareSection((u, t, i) -> u[2]; direction=:up, projection=[1, 3],
+                                       template=[sqrt(6.0), 0.0, 0.0, 0.0])
+            sys4 = ContinuousODE(f4!, 4, section4, [:c, :a, :ω], "Crossing multiplier";
+                                 default_params=sys.default_params)
+            crossing = cycle_connection_continuation(
+                sys4, ConnectingOrbitConfig(continuation=crossing_cont, kind=:cycle_connection, n_mesh=36);
+                primary_param_index=1, source_cycle_states=pad(source), source_cycle_period=Tc,
+                target_cycle_states=pad(target), target_cycle_period=Tc,
+                orbit_guess=pad(U0), truncation_time=T0)
+            @test 0.27 <= maximum(crossing.secondary_values) < 0.29
+            @test all(orbit -> maximum(abs, orbit.states[4, :]) < 1e-8, crossing.orbits)
+        end
 
         bad_sys = hc_saddle_cycle_system()
         θbad = range(0, 2π, length=80)

@@ -594,7 +594,8 @@ point of the target cycle. The phases of the cycles are free, and an integral co
 orbit. The Floquet subspaces come from the monodromy matrices, which the method of the reference avoids.
 
 The number of stable multipliers of the source plus the number of unstable multipliers of the target must be one less
-than the state dimension, otherwise the solutions do not form a single curve. No event tests are made. `config.kind`
+than the state dimension, otherwise the solutions do not form a single curve. The result ends where a multiplier crosses
+the unit circle and changes this number. No event tests are made. `config.kind`
 must be `:cycle_connection`.
 
 # Keyword arguments
@@ -602,6 +603,10 @@ Selected keywords:
 - `primary_param_index`, `orbit_guess`, `truncation_time`: as in `connecting_orbit_continuation`. Without
   `orbit_guess`, `cycle_connection_seed` searches for one with `seed_config`, `solver`, `reltol` and `abstol`.
 - `source_cycle_states`, `target_cycle_states`: as `cycle_states` in `saddle_cycle_homoclinic_continuation`.
+
+If the seed orbit does not start at the distance `epsilon_start` from the source cycle, or does not end at `epsilon_end`
+from the target cycle, it is first cut or continued along that cycle. This changes `truncation_time` and the phases of
+the cycles. The new `truncation_time` must not exceed `config.max_return_time`.
 
 # References
 - E. J. Doedel, B. W. Kooi, G. A. K. van Voorn, Yu. A. Kuznetsov, "Continuation of Connecting Orbits in 3D-ODEs (II):
@@ -665,26 +670,30 @@ function cycle_connection_continuation(sys::ContinuousODE, config::ConnectingOrb
             "$(config.max_return_time). Reduce truncation_time or increase max_return_time."))
     end
 
-    U0 = _coerce_orbit_guess(orbit_guess, config.n_mesh)
-    size(U0, 1) == n ||
-        throw(ArgumentError("orbit_guess state dimension $(size(U0, 1)) does not match system dimension $(n)."))
-    _validate_orbit_guess_variation(U0, "orbit_guess")
-    d0 = U0[:, 1] .- source[:, 1]
-    d1 = U0[:, end] .- target[:, 1]
-    n0 = norm(d0)
-    n1 = norm(d1)
+    orbit = orbit_guess isa AbstractMatrix ? Matrix{Float64}(orbit_guess) :
+            _coerce_orbit_guess(orbit_guess, 4 * config.n_mesh)
+    size(orbit, 1) == n ||
+        throw(ArgumentError("orbit_guess state dimension $(size(orbit, 1)) does not match system dimension $(n)."))
+    _validate_orbit_guess_variation(orbit, "orbit_guess")
+    n0 = norm(orbit[:, 1] .- source[:, 1])
+    n1 = norm(orbit[:, end] .- target[:, 1])
     (isfinite(n0) && n0 > 0) ||
         throw(ArgumentError("Seed connecting-orbit start endpoint coincides with the source cycle phase point."))
     (isfinite(n1) && n1 > 0) ||
         throw(ArgumentError("Seed connecting-orbit end endpoint coincides with the target cycle phase point."))
     eps_start = isnan(config.epsilon_start) ? n0 : config.epsilon_start
     eps_end = isnan(config.epsilon_end) ? n1 : config.epsilon_end
-    if !isnan(config.epsilon_start)
-        U0[:, 1] = source[:, 1] .+ (eps_start / n0) .* d0
+    if !(eps_start ≈ n0)
+        orbit, Tseed, source = _with_start_distance(field, bp, orbit, Tseed, source, Tsource, eps_start)
     end
-    if !isnan(config.epsilon_end)
-        U0[:, end] = target[:, 1] .+ (eps_end / n1) .* d1
+    if !(eps_end ≈ n1)
+        # In reversed time the end of the orbit is its start.
+        reversed(x, p) = -field(x, p)
+        orbit, Tseed, target = _with_start_distance(reversed, bp, reverse(orbit; dims=2), Tseed,
+                                                    reverse(target; dims=2), Ttarget, eps_end)
+        orbit, target = reverse(orbit; dims=2), reverse(target; dims=2)
     end
+    U0 = _coerce_orbit_guess(orbit, config.n_mesh)
     tangents = _connection_phase_tangents(field, U0, bp)
     prob = _CycleConnectionProblem(
         field, bp, primary_param_index, secondary_index, n, config.n_mesh,
