@@ -45,6 +45,16 @@
     )
     @test different_period[1].family_id != different_period[2].family_id
 
+    # Just above the first period doubling of the Hénon map, the period-2 orbit still lies close to the fixed point.
+    fixed_x(a) = (-0.7 + sqrt(0.49 + 4a)) / 2a
+    parent = synthetic_branch([(a, fixed_x(a), 0.3 * fixed_x(a)) for a in (0.3680, 0.3682, 0.3684)])
+    doubled = synthetic_branch([(a, henon_two_cycle(a)...) for a in (0.3680, 0.3682, 0.3684)]; period=2)
+    for (same_period_only, joined) in ((true, false), (false, true))
+        families = branch_family_assignments(sys, [parent, doubled]; params=[1.4, 0.3], sample_count=3,
+                                             distance_tolerance=0.05, same_period_only=same_period_only)
+        @test (families[1].family_id == families[2].family_id) == joined
+    end
+
     nonoverlapping = branch_family_assignments(
         sys,
         [branch_a, synthetic_branch([(0.5, 1.0, 0.0), (0.6, 1.1, 0.0), (0.7, 1.2, 0.0)])];

@@ -186,7 +186,7 @@ conditions.
 
 # Fields
 - `continuation`: `ContinuationConfig` of the secondary parameter. Only `param_index`, the interval, the steps and
-  the Newton settings are used.
+  the Newton settings are used, and `linked_param_indices` must be empty.
 - `kind`: `:homoclinic` or `:heteroclinic` (`connecting_orbit_continuation`), `:saddle_cycle`
   (`saddle_cycle_homoclinic_continuation`) or `:cycle_connection` (`cycle_connection_continuation`).
 - `n_mesh`: intervals of the uniform trapezoidal mesh.

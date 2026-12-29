@@ -92,12 +92,10 @@ function _refresh_bc(prob::_ConnectingProblem, z::AbstractVector{<:Real})
     U, xs, xt, _, α, β = _unpack(z, prob)
     p = _param_vector(prob, Float64(α), Float64(β), Float64)
     A_src = _field_jacobian(prob.field, Vector{Float64}(xs), p)
-    Ws_src, _, ns_src, _ = _left_invariant_bases(A_src)
+    Ws_src, Wu_tgt, ns_src, nu_tgt = _left_invariant_bases(A_src)
     if _has_target(prob)
         A_tgt = _field_jacobian(prob.field, Vector{Float64}(xt), p)
         _, Wu_tgt, _, nu_tgt = _left_invariant_bases(A_tgt)
-    else
-        _, Wu_tgt, _, nu_tgt = _left_invariant_bases(A_src)
     end
     return _FrozenBC(Ws_src, Wu_tgt, ns_src, nu_tgt)
 end

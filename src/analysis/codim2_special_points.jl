@@ -3,18 +3,8 @@
 const _CODIM2_SPECIAL_POINT_KINDS =
     (:cusp, :generalized_flip, :fold_flip, :resonance_1_1, :resonance_1_2, :bautin)
 
-# --- test-function helpers ---
-
-# The tracked multiplier stays at -1 (:pd) or +1 (:fold), so the test looks for a second one at the other value.
-_c2sp_fold_det(mult) = real(prod(z -> z - 1, mult))  # zero when a multiplier crosses +1
-_c2sp_pd_det(mult)   = real(prod(z -> z + 1, mult))  # zero when a multiplier crosses −1
-
-function _c2sp_fold_flip_phi(locus_kind::Symbol, mult::AbstractVector{<:Number})
-    isempty(mult) && return NaN
-    locus_kind === :pd   && return _c2sp_fold_det(mult)
-    locus_kind === :fold && return _c2sp_pd_det(mult)
-    return NaN
-end
+# The kind of point where the coefficient of the codimension-one normal form vanishes on each kind of curve.
+const _C2SP_COEFFICIENT_KINDS = Dict(:fold => :cusp, :pd => :generalized_flip, :ns => :bautin)
 
 # --- data-availability guards ---
 
@@ -33,24 +23,6 @@ function _c2sp_have_phase_angles(result::Codim2ContinuationResult)
     n = length(result.primary_values)
     length(result.phase_angles) == n || return false
     any(isfinite, result.phase_angles)
-end
-
-# --- parameter reconstruction ---
-
-function _c2sp_sample_params(result::Codim2ContinuationResult, j::Int,
-                              base::Vector{Float64},
-                              pidx::Int, linked1::Vector{Int},
-                              sidx::Int, linked2::Vector{Int})
-    pv = inject_param(base, pidx, result.primary_values[j], linked1)
-    return inject_param(pv, sidx, result.secondary_values[j], linked2)
-end
-
-function _c2sp_point_params(point::Codim2SpecialPoint,
-                            base::Vector{Float64},
-                            pidx::Int, linked1::Vector{Int},
-                            sidx::Int, linked2::Vector{Int})
-    pv = inject_param(base, pidx, point.primary_param, linked1)
-    return inject_param(pv, sidx, point.secondary_param, linked2)
 end
 
 function _c2sp_with_codim2_normal_form(point::Codim2SpecialPoint,
@@ -77,9 +49,7 @@ function _c2sp_interp(kind::Symbol,
                       result::Codim2ContinuationResult,
                       lo::Int,
                       alpha::Float64,
-                      test_val::Float64,
-                      have_mult::Bool,
-                      nf::Union{Nothing, MapNormalForm}=nothing)
+                      have_mult::Bool)
     alpha = clamp(alpha, 0.0, 1.0)
     hi = lo + 1
     p1 = (1 - alpha) * result.primary_values[lo]   + alpha * result.primary_values[hi]
@@ -92,8 +62,8 @@ function _c2sp_interp(kind::Symbol,
         ComplexF64[]
     end
     return Codim2SpecialPoint(kind, result.bifurcation_kind, p1, p2,
-                              collect(Float64, state), mult, test_val,
-                              result.period, false, :interpolated, nf)
+                              collect(Float64, state), mult, 0.0,
+                              result.period, false, :interpolated, nothing)
 end
 
 function _c2sp_sample(kind::Symbol,
@@ -118,249 +88,82 @@ function _c2sp_sample(kind::Symbol,
     )
 end
 
-# --- per-kind detectors ---
+# --- detectors ---
+
+# Coefficient of the codimension-one normal form at every sample, NaN where it cannot be computed. A sample on the
+# special point has a coefficient near zero and the status `:degenerate`.
+function _c2sp_coefficients(sys::DynamicalSystem, result::Codim2ContinuationResult, params_at; nf_kw...)
+    n = length(result.primary_values)
+    values = fill(NaN, n)
+    nfs = Vector{Union{Nothing, MapNormalForm}}(nothing, n)
+    for j in 1:n
+        params = params_at(result.primary_values[j], result.secondary_values[j])
+        state = collect(Float64, result.states[:, j])
+        all(isfinite, state) && all(isfinite, params) || continue
+        nf = try
+            map_normal_form(sys, result.bifurcation_kind, state, params; period=result.period, nf_kw...)
+        catch err
+            err isa InterruptException && rethrow()
+            continue
+        end
+        nfs[j] = nf
+        nf.coefficient !== nothing && nf.status in (:ok, :degenerate) && (values[j] = nf.coefficient)
+    end
+    return values, nfs
+end
+
+# Changes of sign between two samples j and j + 1 that pass `accept(j)`, and samples within `test_tolerance` of zero. Of
+# consecutive ones the smallest counts. If all samples are that small, there is no point.
+function _c2sp_zeros(kind::Symbol, result::Codim2ContinuationResult, values::Vector{Float64},
+                     test_tolerance::Float64; nfs=fill(nothing, length(values)), accept=Returns(true))
+    have_mult = _c2sp_have_multipliers(result)
+    points = Codim2SpecialPoint[]
+    near_zero(j) = abs(values[j]) <= test_tolerance
+    all(j -> isnan(values[j]) || near_zero(j), eachindex(values)) && return points
+    start = 1
+    while start <= length(values)
+        stop = start
+        while stop < length(values) && near_zero(start) && near_zero(stop + 1)
+            stop += 1
+        end
+        if near_zero(start)
+            j = start - 1 + argmin(abs.(values[start:stop]))
+            push!(points, _c2sp_sample(kind, result, j, values[j], have_mult, nfs[j]))
+        end
+        start = stop + 1
+    end
+    for j in 1:(length(values) - 1)
+        lo, hi = values[j], values[j + 1]
+        abs(lo) > test_tolerance && abs(hi) > test_tolerance && lo * hi < 0 && accept(j) || continue
+        push!(points, _c2sp_interp(kind, result, j, lo / (lo - hi), have_mult))
+    end
+    return points
+end
 
 # A cusp is a zero of the fold coefficient b; a turning point of the curve in one parameter is no cusp. The sign of b
 # depends on the orientation of the eigenvector, which can jump where its largest component changes. A change of sign
-# therefore counts only if |b| falls towards it from both sides.
-function _c2sp_detect_cusp(sys::DynamicalSystem,
-                            result::Codim2ContinuationResult,
-                            base::Vector{Float64},
-                            pidx::Int, linked1::Vector{Int},
-                            sidx::Int, linked2::Vector{Int};
-                            test_tolerance::Float64,
-                            normal_form_fd_step::Float64,
-                            solver, reltol, abstol, tmax, min_crossing_time)
-    result.bifurcation_kind === :fold || return Codim2SpecialPoint[]
-    n = length(result.primary_values)
-    n >= 2 || return Codim2SpecialPoint[]
-
-    have_mult = _c2sp_have_multipliers(result)
-    bs  = Vector{Union{Float64, Nothing}}(nothing, n)
-    nfs = Vector{Union{Nothing, MapNormalForm}}(nothing, n)
-    for j in 1:n
-        params_j = _c2sp_sample_params(result, j, base, pidx, linked1, sidx, linked2)
-        state_j  = collect(Float64, result.states[:, j])
-        all(isfinite, state_j) && all(isfinite, params_j) || continue
-        nf = try
-            map_normal_form(sys, :fold, state_j, params_j;
-                            period=result.period,
-                            normal_form_fd_step=normal_form_fd_step,
-                            solver=solver, reltol=reltol, abstol=abstol,
-                            tmax=tmax, min_crossing_time=min_crossing_time)
-        catch err
-            err isa InterruptException && rethrow()
-            nothing
-        end
-        nfs[j] = nf
-        # A sample on the cusp has b ≈ 0 and status :degenerate.
-        bs[j] = (nf !== nothing && nf.coefficient !== nothing &&
-                  nf.status in (:ok, :degenerate)) ? nf.coefficient : nothing
-    end
-
-    points = Codim2SpecialPoint[]
-    for j in 1:n
-        bs[j] !== nothing || continue
-        abs(bs[j]::Float64) <= test_tolerance || continue
-        push!(points, _c2sp_sample(:cusp, result, j, bs[j]::Float64, have_mult, nfs[j]))
-    end
-    for j in 1:(n - 1)
-        (bs[j] !== nothing && bs[j + 1] !== nothing) || continue
-        b_lo, b_hi = bs[j]::Float64, bs[j + 1]::Float64
-        (abs(b_lo) > test_tolerance && abs(b_hi) > test_tolerance) || continue
-        b_lo * b_hi < 0 || continue
-        _c2sp_cusp_valley(bs, j) || continue
-        alpha = b_lo / (b_lo - b_hi)
-        push!(points, _c2sp_interp(:cusp, result, j, alpha, 0.0, have_mult, nothing))
-    end
-    return points
-end
-
-# Needs samples outside the bracket on both sides, so the first and the last sample pair never pass.
-function _c2sp_cusp_valley(bs::Vector{Union{Float64, Nothing}}, j::Int)
+# therefore counts only if |b| falls towards it from both sides. This needs samples outside the bracket on both sides,
+# so the first and the last sample pair never pass.
+function _c2sp_cusp_valley(bs::Vector{Float64}, j::Int)
     (j > 1 && j + 2 <= length(bs)) || return false
-    (bs[j - 1] !== nothing && bs[j + 2] !== nothing) || return false
-    return abs(bs[j]::Float64) < abs(bs[j - 1]::Float64) &&
-           abs(bs[j + 1]::Float64) < abs(bs[j + 2]::Float64)
+    return abs(bs[j]) < abs(bs[j - 1]) && abs(bs[j + 1]) < abs(bs[j + 2])
 end
 
+# The tracked multiplier stays at -1 (:pd) or +1 (:fold), so the test looks for a second one at the other value.
 function _c2sp_detect_fold_flip(result::Codim2ContinuationResult, test_tolerance::Float64)
-    result.bifurcation_kind in (:pd, :fold) || return Codim2SpecialPoint[]
-    _c2sp_have_multipliers(result) || return Codim2SpecialPoint[]
-    n = length(result.primary_values)
-    n >= 2 || return Codim2SpecialPoint[]
-
-    all(m -> length(m) >= 2, result.multipliers) || return Codim2SpecialPoint[]
-
-    lk = result.bifurcation_kind
-    phis = [_c2sp_fold_flip_phi(lk, result.multipliers[j]) for j in 1:n]
-    points = Codim2SpecialPoint[]
-    for j in 1:n
-        isfinite(phis[j]) || continue
-        abs(phis[j]) <= test_tolerance || continue
-        push!(points, _c2sp_sample(:fold_flip, result, j, phis[j], true))
-    end
-    for j in 1:(n - 1)
-        (isfinite(phis[j]) && isfinite(phis[j + 1])) || continue
-        (abs(phis[j]) > test_tolerance && abs(phis[j + 1]) > test_tolerance) || continue
-        phis[j] * phis[j + 1] < 0 || continue
-        alpha = phis[j] / (phis[j] - phis[j + 1])
-        push!(points, _c2sp_interp(:fold_flip, result, j, alpha, 0.0, true))
-    end
-    return points
+    result.bifurcation_kind in (:pd, :fold) && _c2sp_have_multipliers(result) &&
+        all(m -> length(m) >= 2, result.multipliers) || return Codim2SpecialPoint[]
+    shift = result.bifurcation_kind === :pd ? -1 : 1
+    phis = [real(prod(m .+ shift)) for m in result.multipliers]
+    return _c2sp_zeros(:fold_flip, result, phis, test_tolerance)
 end
 
 # sin(θ/2) and cos(θ/2) vanish exactly at θ = 2πk and θ = π + 2πk, also when the continued angle leaves (-π, π].
-function _c2sp_detect_resonances(result::Codim2ContinuationResult,
-                                  want_11::Bool, want_12::Bool,
-                                  test_tolerance::Float64)
-    (want_11 || want_12) || return Codim2SpecialPoint[]
-    result.bifurcation_kind === :ns || return Codim2SpecialPoint[]
+function _c2sp_detect_resonances(result::Codim2ContinuationResult, kinds, test_tolerance::Float64)
     _c2sp_have_phase_angles(result) || return Codim2SpecialPoint[]
-
-    n = length(result.primary_values)
-    n >= 2 || return Codim2SpecialPoint[]
-
-    have_mult = _c2sp_have_multipliers(result)
-    theta = result.phase_angles
     points = Codim2SpecialPoint[]
-
-    if want_11
-        phi = sin.(theta ./ 2)
-        for j in 1:n
-            isfinite(phi[j]) || continue
-            abs(phi[j]) <= test_tolerance || continue
-            push!(points, _c2sp_sample(:resonance_1_1, result, j, phi[j], have_mult))
-        end
-        for j in 1:(n - 1)
-            (isfinite(theta[j]) && isfinite(theta[j + 1])) || continue
-            (abs(phi[j]) > test_tolerance && abs(phi[j + 1]) > test_tolerance) || continue
-            phi[j] * phi[j + 1] < 0 || continue
-            alpha = phi[j] / (phi[j] - phi[j + 1])
-            push!(points, _c2sp_interp(:resonance_1_1, result, j, alpha,
-                                       0.0, have_mult))
-        end
-    end
-
-    if want_12
-        phi = cos.(theta ./ 2)
-        for j in 1:n
-            isfinite(phi[j]) || continue
-            abs(phi[j]) <= test_tolerance || continue
-            push!(points, _c2sp_sample(:resonance_1_2, result, j, phi[j], have_mult))
-        end
-        for j in 1:(n - 1)
-            (isfinite(theta[j]) && isfinite(theta[j + 1])) || continue
-            (abs(phi[j]) > test_tolerance && abs(phi[j + 1]) > test_tolerance) || continue
-            phi[j] * phi[j + 1] < 0 || continue
-            alpha = phi[j] / (phi[j] - phi[j + 1])
-            push!(points, _c2sp_interp(:resonance_1_2, result, j, alpha,
-                                       0.0, have_mult))
-        end
-    end
-    return points
-end
-
-function _c2sp_detect_generalized_flip(sys::DynamicalSystem,
-                                        result::Codim2ContinuationResult,
-                                        base::Vector{Float64},
-                                        pidx::Int, linked1::Vector{Int},
-                                        sidx::Int, linked2::Vector{Int};
-                                        test_tolerance::Float64,
-                                        normal_form_fd_step::Float64,
-                                        solver, reltol, abstol, tmax, min_crossing_time)
-    result.bifurcation_kind === :pd || return Codim2SpecialPoint[]
-    n = length(result.primary_values)
-    n >= 2 || return Codim2SpecialPoint[]
-
-    have_mult = _c2sp_have_multipliers(result)
-    cs  = Vector{Union{Float64, Nothing}}(nothing, n)
-    nfs = Vector{Union{Nothing, MapNormalForm}}(nothing, n)
-    for j in 1:n
-        params_j = _c2sp_sample_params(result, j, base, pidx, linked1, sidx, linked2)
-        state_j  = collect(Float64, result.states[:, j])
-        all(isfinite, state_j) && all(isfinite, params_j) || continue
-        nf = try
-            map_normal_form(sys, :pd, state_j, params_j;
-                            period=result.period,
-                            normal_form_fd_step=normal_form_fd_step,
-                            solver=solver, reltol=reltol, abstol=abstol,
-                            tmax=tmax, min_crossing_time=min_crossing_time)
-        catch err
-            err isa InterruptException && rethrow()
-            nothing
-        end
-        nfs[j] = nf
-        cs[j] = (nf !== nothing && nf.status === :ok &&
-                  nf.coefficient !== nothing) ? nf.coefficient : nothing
-    end
-
-    points = Codim2SpecialPoint[]
-    for j in 1:n
-        cs[j] !== nothing || continue
-        abs(cs[j]::Float64) <= test_tolerance || continue
-        push!(points, _c2sp_sample(
-            :generalized_flip, result, j, cs[j]::Float64, have_mult, nfs[j]))
-    end
-    for j in 1:(n - 1)
-        (cs[j] !== nothing && cs[j + 1] !== nothing) || continue
-        c_lo, c_hi = cs[j]::Float64, cs[j + 1]::Float64
-        (abs(c_lo) > test_tolerance && abs(c_hi) > test_tolerance) || continue
-        c_lo * c_hi < 0 || continue
-        alpha = c_lo / (c_lo - c_hi)
-        push!(points, _c2sp_interp(:generalized_flip, result, j, alpha, 0.0,
-                                   have_mult, nothing))
-    end
-    return points
-end
-
-function _c2sp_detect_bautin(sys::DynamicalSystem,
-                              result::Codim2ContinuationResult,
-                              base::Vector{Float64},
-                              pidx::Int, linked1::Vector{Int},
-                              sidx::Int, linked2::Vector{Int};
-                              test_tolerance::Float64,
-                              normal_form_fd_step::Float64,
-                              solver, reltol, abstol, tmax, min_crossing_time)
-    result.bifurcation_kind === :ns || return Codim2SpecialPoint[]
-    n = length(result.primary_values)
-    n >= 2 || return Codim2SpecialPoint[]
-
-    have_mult = _c2sp_have_multipliers(result)
-    ds  = Vector{Union{Float64, Nothing}}(nothing, n)
-    nfs = Vector{Union{Nothing, MapNormalForm}}(nothing, n)
-    for j in 1:n
-        params_j = _c2sp_sample_params(result, j, base, pidx, linked1, sidx, linked2)
-        state_j  = collect(Float64, result.states[:, j])
-        all(isfinite, state_j) && all(isfinite, params_j) || continue
-        nf = try
-            map_normal_form(sys, :ns, state_j, params_j;
-                            period=result.period,
-                            normal_form_fd_step=normal_form_fd_step,
-                            solver=solver, reltol=reltol, abstol=abstol,
-                            tmax=tmax, min_crossing_time=min_crossing_time)
-        catch err
-            err isa InterruptException && rethrow()
-            nothing
-        end
-        nfs[j] = nf
-        ds[j] = (nf !== nothing && nf.status === :ok &&
-                  nf.coefficient !== nothing) ? nf.coefficient : nothing
-    end
-
-    points = Codim2SpecialPoint[]
-    for j in 1:n
-        ds[j] !== nothing || continue
-        abs(ds[j]::Float64) <= test_tolerance || continue
-        push!(points, _c2sp_sample(:bautin, result, j, ds[j]::Float64, have_mult, nfs[j]))
-    end
-    for j in 1:(n - 1)
-        (ds[j] !== nothing && ds[j + 1] !== nothing) || continue
-        d_lo, d_hi = ds[j]::Float64, ds[j + 1]::Float64
-        (abs(d_lo) > test_tolerance && abs(d_hi) > test_tolerance) || continue
-        d_lo * d_hi < 0 || continue
-        alpha = d_lo / (d_lo - d_hi)
-        push!(points, _c2sp_interp(:bautin, result, j, alpha, 0.0, have_mult, nothing))
+    for (kind, test) in ((:resonance_1_1, sin), (:resonance_1_2, cos))
+        kind in kinds && append!(points, _c2sp_zeros(kind, result, test.(result.phase_angles ./ 2), test_tolerance))
     end
     return points
 end
@@ -392,42 +195,17 @@ function _c2sp_deduplicate(points::Vector{Codim2SpecialPoint},
     return out
 end
 
-function _c2sp_attach_codim2_normal_forms(sys::DynamicalSystem,
-                                          points::Vector{Codim2SpecialPoint},
-                                          base::Vector{Float64},
-                                          pidx::Int, linked1::Vector{Int},
-                                          sidx::Int, linked2::Vector{Int},
-                                          params_ready::Bool;
-                                          normal_form_fd_step::Float64,
-                                          solver, reltol, abstol, tmax, min_crossing_time)
-    isempty(points) && return points
-    out = Codim2SpecialPoint[]
-    for point in points
-        needs_params = point.kind in (:cusp, :generalized_flip, :bautin)
-        if needs_params && !params_ready
-            push!(out, point)
-            continue
-        end
-        params = needs_params ?
-            _c2sp_point_params(point, base, pidx, linked1, sidx, linked2) :
-            Float64[]
-        nf = codim2_normal_form(
-            sys,
-            point.kind,
-            point.state,
-            params;
-            period=point.period,
-            multipliers=point.multipliers,
-            normal_form_fd_step=normal_form_fd_step,
-            solver=solver,
-            reltol=reltol,
-            abstol=abstol,
-            tmax=tmax,
-            min_crossing_time=min_crossing_time,
-        )
-        push!(out, _c2sp_with_codim2_normal_form(point, nf))
+function _c2sp_attach_codim2_normal_forms(sys::DynamicalSystem, points::Vector{Codim2SpecialPoint}, params_at,
+                                          test_tolerance::Float64; nf_kw...)
+    return map(points) do point
+        params = point.kind in values(_C2SP_COEFFICIENT_KINDS) ?
+            params_at(point.primary_param, point.secondary_param) : Float64[]
+        # A sample was accepted because its coefficient is within `test_tolerance` of zero.
+        coefficient_tol = point.status === :sampled ? test_tolerance : _CODIM2_COEFFICIENT_TOL
+        nf = codim2_normal_form(sys, point.kind, point.state, params; period=point.period,
+                                multipliers=point.multipliers, coefficient_tol=coefficient_tol, nf_kw...)
+        _c2sp_with_codim2_normal_form(point, nf)
     end
-    return out
 end
 
 # --- public API ---
@@ -445,13 +223,16 @@ Find the codimension-two points on a curve computed by `codim2_curve` with `engi
 | `:fold_flip` | `:pd`, `:fold` | `∏(μ - 1)`, `∏(μ + 1)` | `curve_diagnostics=true` |
 | `:resonance_1_1`, `:resonance_1_2` | `:ns` | `sin(θ/2)`, `cos(θ/2)`, `θ` the multiplier angle | |
 
-A sample of the curve whose test value is within `test_tolerance` of zero is returned with status `:sampled`. A change
-of sign between two samples is interpolated linearly (`:interpolated`); such a point has `normal_form = nothing`,
-because the coefficients of its neighbours are not zero. No point is corrected further, so `converged` is `false`.
-For `:generalized_flip` and `:bautin`, a sample whose coefficient is within 1e-8 of zero is skipped.
+A sample of the curve whose test value is within `test_tolerance` of zero is returned with status `:sampled`; of
+several consecutive ones, only the one closest to zero. If all samples are within the tolerance, no point is returned.
+A change of sign between two samples is interpolated linearly (`:interpolated`); such a point has
+`normal_form = nothing`, because the coefficients of its neighbours are not zero. No point is corrected further, so
+`converged` is `false`.
 
 Between the first two and the last two samples a cusp is found only as a sampled point, so extend the curve if one
-is suspected at its end. `codim2_normal_form` is applied to every point for which the needed data are given.
+is suspected at its end. `codim2_normal_form` is applied to every point for which the needed data are given, for a
+sampled point with `coefficient_tol = test_tolerance`. An interpolated point is often not close enough to the zero; its
+normal form then has the status `:not_codim2`.
 
 # Keyword arguments
 Selected keywords:
@@ -520,23 +301,11 @@ function codim2_special_points(
 
     params_ready = !isempty(base) && pidx > 0 && sidx > 0
 
-    if explicit_detect && !params_ready
-        :cusp in detect_syms && result.bifurcation_kind === :fold &&
-            throw(ArgumentError(
-                "codim2_special_points: detect=[:cusp] was explicitly requested on a " *
-                ":fold locus but base_params, param_index, and second_param_index are " *
-                "required for normal-form coefficient evaluation."))
-        :generalized_flip in detect_syms && result.bifurcation_kind === :pd &&
-            throw(ArgumentError(
-                "codim2_special_points: detect=[:generalized_flip] was explicitly requested " *
-                "on a :pd locus but base_params, param_index, and second_param_index are " *
-                "required for normal-form coefficient evaluation."))
-        :bautin in detect_syms && result.bifurcation_kind === :ns &&
-            throw(ArgumentError(
-                "codim2_special_points: detect=[:bautin] was explicitly requested on a " *
-                ":ns locus but base_params, param_index, and second_param_index are " *
-                "required for normal-form coefficient evaluation."))
-    end
+    coefficient_kind = get(_C2SP_COEFFICIENT_KINDS, result.bifurcation_kind, nothing)
+    explicit_detect && !params_ready && coefficient_kind in detect_syms && throw(ArgumentError(
+        "codim2_special_points: detect=[$(repr(coefficient_kind))] was explicitly requested on a " *
+        "$(repr(result.bifurcation_kind)) locus but base_params, param_index, and second_param_index are " *
+        "required for normal-form coefficient evaluation."))
 
     if params_ready
         primary_indices = [pidx; linked1]
@@ -559,43 +328,17 @@ function codim2_special_points(
     nf_kw = (normal_form_fd_step=normal_form_fd_step, solver=solver,
              reltol=reltol, abstol=abstol, tmax=tmax, min_crossing_time=min_crossing_time)
 
+    params_at(p1, p2) = inject_param(inject_param(base, pidx, p1, linked1), sidx, p2, linked2)
+
     all_points = Codim2SpecialPoint[]
-
-    if :cusp in detect_syms && params_ready
-        append!(all_points,
-                _c2sp_detect_cusp(sys, result, base, pidx, linked1,
-                                   sidx, linked2;
-                                   test_tolerance=test_tolerance, nf_kw...))
+    if params_ready && coefficient_kind in detect_syms
+        values, nfs = _c2sp_coefficients(sys, result, params_at; nf_kw...)
+        accept = coefficient_kind === :cusp ? (j -> _c2sp_cusp_valley(values, j)) : Returns(true)
+        append!(all_points, _c2sp_zeros(coefficient_kind, result, values, test_tolerance; nfs=nfs, accept=accept))
     end
+    :fold_flip in detect_syms && append!(all_points, _c2sp_detect_fold_flip(result, test_tolerance))
+    append!(all_points, _c2sp_detect_resonances(result, detect_syms, test_tolerance))
 
-    :fold_flip in detect_syms &&
-        append!(all_points, _c2sp_detect_fold_flip(result, test_tolerance))
-
-    if (:resonance_1_1 in detect_syms) || (:resonance_1_2 in detect_syms)
-        append!(all_points,
-                _c2sp_detect_resonances(result,
-                                         :resonance_1_1 in detect_syms,
-                                         :resonance_1_2 in detect_syms,
-                                         test_tolerance))
-    end
-
-    if :generalized_flip in detect_syms && params_ready
-        append!(all_points,
-                _c2sp_detect_generalized_flip(sys, result, base, pidx, linked1,
-                                               sidx, linked2;
-                                               test_tolerance=test_tolerance, nf_kw...))
-    end
-
-    if :bautin in detect_syms && params_ready
-        append!(all_points,
-                _c2sp_detect_bautin(sys, result, base, pidx, linked1,
-                                     sidx, linked2;
-                                     test_tolerance=test_tolerance, nf_kw...))
-    end
-
-    all_points = _c2sp_attach_codim2_normal_forms(
-        sys, all_points, base, pidx, linked1, sidx, linked2, params_ready;
-        normal_form_fd_step=normal_form_fd_step, solver=solver, reltol=reltol,
-        abstol=abstol, tmax=tmax, min_crossing_time=min_crossing_time)
+    all_points = _c2sp_attach_codim2_normal_forms(sys, all_points, params_at, test_tolerance; nf_kw...)
     return _c2sp_deduplicate(all_points, duplicate_primary_tol, duplicate_secondary_tol)
 end

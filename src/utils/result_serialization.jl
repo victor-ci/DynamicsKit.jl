@@ -116,7 +116,13 @@ function _validate_codim2_normal_form(normal_form::Codim2NormalForm)
     )
     normal_form.status in allowed_statuses || _codim2_normal_form_argerror(
         "Unknown codim-2 normal-form status $(repr(normal_form.status)).")
-    if normal_form.status === :ok
+    if normal_form.kind in (:fold_flip, :resonance_1_1, :resonance_1_2)
+        # These kinds have no normal form. Older files store `:nondegenerate` or `:degenerate`.
+        normal_form.criticality in (:unclassified, :nondegenerate, :degenerate) || _codim2_normal_form_argerror(
+            "Unknown criticality $(normal_form.criticality) for a codim-2 point of kind $(normal_form.kind).")
+        normal_form.status in (:ok, :degenerate) && isempty(normal_form.coefficients) &&
+            _codim2_normal_form_argerror("Status $(repr(normal_form.status)) requires the multiplier distances.")
+    elseif normal_form.status === :ok
         !isempty(normal_form.coefficients) || _codim2_normal_form_argerror(
             "A codim-2 normal form with status :ok requires coefficients.")
         normal_form.criticality !== :unclassified || _codim2_normal_form_argerror(
@@ -340,6 +346,7 @@ function _serialize_border_collision_classification(c::BorderCollisionClassifica
         "continuous"              => c.continuous,
         "continuityResidual"      => c.continuity_residual,
         "continuityTolerance"     => c.continuity_tolerance,
+        "jump"                    => c.jump,
         "generic"                 => c.generic,
         "jacobianL"               => _bcb_matrix_plain(c.jacobian_L),
         "jacobianR"               => _bcb_matrix_plain(c.jacobian_R),
@@ -399,6 +406,7 @@ function _deserialize_border_collision_classification(data::AbstractDict)
         continuous = _bcb_opt_bool(get(data, "continuous", nothing)),
         continuity_residual = _bcb_opt_float(get(data, "continuityResidual", nothing)),
         continuity_tolerance = _as_float(data["continuityTolerance"], NaN),
+        jump = _bcb_opt_float(get(data, "jump", nothing)),
         generic = _as_bool(data["generic"], false),
         jacobian_L = _bcb_read_matrix(data["jacobianL"], "jacobianL"),
         jacobian_R = _bcb_read_matrix(data["jacobianR"], "jacobianR"),

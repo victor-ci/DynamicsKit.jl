@@ -128,7 +128,8 @@ function _recover_window_branches(sys::DiscreteMap,
         "reseedParams" => sort(reseed_params)
     )
 
-    distinct = _collect_distinct_period_branches([branches], min(atlas_config.max_total_branches, length(branches)), 1e-2, 0.5)
+    distinct = _atlas_distinct_branches(sys, branches, atlas_config.max_total_branches, base_params,
+                                        cont_config.linked_param_indices)
     return distinct, :ok, seed_data, Dict(
         "seedCount" => length(seeds),
         "sampleIndex" => isnothing(sample_idx) ? nothing : sample_idx,
@@ -271,7 +272,9 @@ function _recover_window_branches(sys::ContinuousODE,
         "reseedParams" => sort(reseed_params)
     )
 
-    distinct = _collect_distinct_period_branches([branches], min(atlas_config.max_total_branches, length(branches)), 1e-2, 0.75)
+    distinct = _atlas_distinct_branches(sys, branches, atlas_config.max_total_branches, base_params,
+                                        cont_config.linked_param_indices; solver=solver, reltol=reltol,
+                                        abstol=abstol, min_crossing_time=min_crossing_time)
     return distinct, :ok, seed_data, Dict(
         "seedCount" => total_seed_count,
         "sampleIndex" => isnothing(sample_idx) ? nothing : sample_idx,
@@ -674,35 +677,114 @@ function _atlas_record_geometry_score(record::AtlasBranchRecord)
     return clamp(score, 0.0, 1.0)
 end
 
-function _atlas_branch_overlap_duplicate(candidate::BranchResult,
-                                         existing::Vector{BranchResult},
-                                         param_tol::Float64,
-                                         state_tol::Float64)
-    candidate_points = _branch_points(candidate)
-    isempty(candidate_points) && return true
-    candidate_params = Float64[point.param for point in candidate_points]
-    candidate_span = maximum(candidate_params) - minimum(candidate_params)
-    local_param_tol = max(param_tol, candidate_span / max(length(candidate_points), 1), 1e-6)
-    sample_indices = length(candidate_points) >= 3 ?
-        [1, clamp(cld(length(candidate_points), 2), 1, length(candidate_points)), length(candidate_points)] :
-        collect(1:length(candidate_points))
+# Largest distance between two records of the same orbit, as a fraction of the extent of each coordinate.
+const _ATLAS_REPEAT_FRACTION = 0.02
 
-    for existing_branch in existing
-        existing_branch.period == candidate.period || continue
-        existing_points = _branch_points(existing_branch)
-        isempty(existing_points) && continue
-        matched = true
-        for idx in sample_indices
-            point = candidate_points[idx]
-            nearest, _, param_distance = _atlas_nearest_branch_point(existing_branch, Float64(point.param))
-            if isnothing(nearest) || param_distance > local_param_tol || _branch_point_distance(point, nearest) > state_tol
-                matched = false
-                break
+# Length by which a repeat may go beyond the known branch, as a fraction of the parameter range of that branch.
+const _ATLAS_REPEAT_EXTENSION = 0.01
+
+# Places of a branch at `param` as (i, j, weight): between the points i and j, once for every fold sheet. For a
+# parameter just beyond the end of the branch or a fold, the nearest point is added.
+function _atlas_branch_places(params::Vector{Float64}, param::Float64, param_tol::Float64)
+    distance, nearest = findmin(p -> abs(p - param), params)
+    places = distance <= param_tol ? [(nearest, nearest, 0.0)] : Tuple{Int, Int, Float64}[]
+    for i in 1:(length(params) - 1)
+        lo, hi = params[i], params[i + 1]
+        lo != hi && min(lo, hi) <= param <= max(lo, hi) || continue
+        push!(places, (i, i + 1, (param - lo) / (hi - lo)))
+    end
+    return places
+end
+
+function _atlas_repeat_tolerance(states)
+    return map(eachrow(reduce(hcat, states))) do row
+        _ATLAS_REPEAT_FRACTION * (maximum(row) - minimum(row)) + 1e-6 * maximum(abs, row) + 1e-9
+    end
+end
+
+_atlas_same_state(a, b, tolerance) = all(abs.(a .- b) .<= tolerance)
+
+# Whether `candidate` lies on one known branch and hardly extends its parameter range, tested at up to seven of the
+# points that the known branch covers. All returns must agree, because different long orbits can come close to each
+# other at single returns. The branches can store different returns of one orbit, so every shift is tried. A branch
+# whose orbit cannot be computed counts as new.
+function _atlas_branch_overlap_duplicate(sys::DynamicalSystem,
+                                         candidate::BranchResult,
+                                         existing::Vector{BranchResult},
+                                         base_params::Vector{Float64},
+                                         linked_param_indices::Vector{Int};
+                                         kwargs...)
+    points = _branch_points(candidate)
+    isempty(points) && return true
+    params = Float64[point.param for point in points]
+    period = max(candidate.period, 1)
+    function orbit_at(branch, point)
+        try
+            orbit, valid = _atlas_branch_orbit_points(sys, branch, point, base_params, linked_param_indices; kwargs...)
+            return valid ? orbit : Vector{Float64}[]
+        catch err
+            err isa InterruptException && rethrow()
+            return Vector{Float64}[]
+        end
+    end
+    candidate_orbits = Dict{Int, Vector{Vector{Float64}}}()
+
+    for branch in existing
+        known = _branch_points(branch)
+        branch.period == candidate.period && !isempty(known) || continue
+        known_params = Float64[point.param for point in known]
+        lo, hi = extrema(known_params)
+        param_tol = _ATLAS_REPEAT_EXTENSION * (hi - lo)
+        lo - param_tol <= minimum(params) && maximum(params) <= hi + param_tol || continue
+        covered = findall(p -> lo <= p <= hi, params)
+        isempty(covered) && continue
+        samples = covered[unique(round.(Int, range(1, length(covered), length=7)))]
+
+        known_states = _branch_point_state.(known)
+        orbits = [get!(() -> orbit_at(candidate, points[idx]), candidate_orbits, idx) for idx in samples]
+        tolerance = _atlas_repeat_tolerance(vcat(known_states, orbits...))
+
+        known_orbits = Dict{Int, Vector{Vector{Float64}}}()
+        known_orbit(i) = get!(() -> orbit_at(branch, known[i]), known_orbits, i)
+        between(a, b, weight) = (1 - weight) .* a .+ weight .* b
+        function repeated(orbit, (i, j, weight))
+            isempty(orbit) && return false
+            # The stored states are compared first, because the orbit of the known branch may need an integration.
+            state = between(known_states[i], known_states[j], weight)
+            shifts = filter(shift -> _atlas_same_state(orbit[shift], state, tolerance), 1:period)
+            isempty(shifts) && return false
+            (isempty(known_orbit(i)) || isempty(known_orbit(j))) && return false
+            reference = between.(known_orbit(i), known_orbit(j), weight)
+            return any(shifts) do shift
+                all(k -> _atlas_same_state(orbit[mod1(shift + k - 1, period)], reference[k], tolerance), 1:period)
             end
         end
-        matched && return true
+        all(zip(samples, orbits)) do (idx, orbit)
+            any(place -> repeated(orbit, place), _atlas_branch_places(known_params, params[idx], param_tol))
+        end && return true
     end
     return false
+end
+
+# Branches without repeats, in the given order. They are taken by decreasing parameter range. A branch that covers less
+# of a folded curve can have almost the same range and come first, so a new branch replaces the kept ones that repeat
+# it.
+function _atlas_distinct_branches(sys::DynamicalSystem, branches::Vector{BranchResult}, max_count::Int,
+                                  base_params::Vector{Float64}, linked_param_indices::Vector{Int}; kwargs...)
+    function span(branch)
+        lo, hi = _atlas_branch_param_support(branch)
+        return hi - lo
+    end
+    repeats(idx, others) = _atlas_branch_overlap_duplicate(sys, branches[idx], branches[others], base_params,
+                                                           linked_param_indices; kwargs...)
+    kept = Int[]
+    for idx in sortperm(span.(branches); rev=true)
+        length(kept) >= max_count && break
+        repeats(idx, kept) && continue
+        filter!(other -> !repeats(other, [idx]), kept)
+        push!(kept, idx)
+    end
+    return branches[sort(kept)]
 end
 
 function _atlas_interval_coverage_segments(param_min::Float64,

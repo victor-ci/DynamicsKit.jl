@@ -407,13 +407,11 @@ end
 
 Describe the circuit of `buck_converter` for `switching_map`.
 
-The generated map agrees with `buck_converter` up to rounding while the current at the start of the period is
-not above `Iref`. Above it, the switch stays open here, whereas `buck_converter` uses a negative switching time.
+The generated map agrees with `buck_converter` up to rounding.
 
 `clock_parameter=true` adds the clock period as a third parameter, which `CycleNoise` can vary. `blanking` is the
 time (s) after each clock edge during which the comparator is ignored, so the switch stays closed at least that
-long. With either option the switching events also include the border at which the comparator trips as soon as
-it becomes active.
+long.
 """
 function buck_converter_description(; L::Float64=2.2e-6, T::Float64=1/0.5e6, clock_parameter::Bool=false,
                                     blanking::Float64=0.0)
@@ -422,18 +420,13 @@ function buck_converter_description(; L::Float64=2.2e-6, T::Float64=1/0.5e6, clo
     0 <= blanking < T || throw(ArgumentError(
         "buck_converter_description: blanking must lie between 0 and the clock period; got $blanking."))
     period = clock_parameter ? (p -> _sw_converter_param(p, 3, T)) : T
-    R = 1.6
-    C = 39.1e-6
+    R, C = _BUCK_R, _BUCK_C
 
     A = SMatrix{2,2}(-1/(R*C), -1/L, 1/C, 0.0)
 
     b_on = p -> SVector(zero(p[2]), p[2] / L)
 
-    t_on = (x, p) -> begin
-        denom = p[2] - x[1]
-        denom == 0 && return Inf
-        L * (p[1] - x[2]) / denom
-    end
+    t_on = (x, p) -> _buck_on_time(x, p, L)
 
     # The switching time assumes a constant output voltage, so the current of the exact flow misses Iref slightly.
     buck_on_boundary = (x_flow, p) -> SVector(x_flow[1], p[1])
@@ -448,18 +441,15 @@ function buck_converter_description(; L::Float64=2.2e-6, T::Float64=1/0.5e6, clo
             description="Switching time tn reaches the clock period T; the map changes between switched and unswitched cycles.",
             tolerance=1e-9,
             scale=T
-        )
-    ]
-    # Listed with the new options only, so that border scans of the default description stay the same.
-    if clock_parameter || blanking > 0
-        push!(events_on, SwitchingEvent(
+        ),
+        SwitchingEvent(
             "switch-time-lower-border",
             (x, p) -> t_on(after_blanking(x, p), p);
             description="The current is already at the reference when the comparator becomes active.",
             tolerance=1e-9,
             scale=T
-        ))
-    end
+        )
+    ]
 
     b_off = SVector(0.0, 0.0)
 

@@ -43,50 +43,22 @@ function _floquet_split(M::AbstractMatrix; tol::Float64=1e-6)
     ws_idx = vcat(stable, center)
     # End BC annihilates unstable ∪ center (→ endpoint lies in stable subspace).
     wu_idx = vcat(unstable, center)
-    Ws_left = _real_left_basis(Winv, ws_idx)
-    Wu_left = _real_left_basis(Winv, wu_idx)
+    Ws_left = _real_span(transpose(Winv[ws_idx, :]))
+    Wu_left = _real_span(transpose(Winv[wu_idx, :]))
     return _FloquetSplit(vals, ns, nu, nc, Ws_left, Wu_left)
 end
 
-# Real orthonormal basis of the left eigenvectors `idx`, which may be complex pairs.
-function _real_left_basis(Winv::AbstractMatrix, idx::Vector{Int})
-    isempty(idx) && return Matrix{Float64}(undef, size(Winv, 2), 0)
-    cols = Vector{Vector{Float64}}()
-    for i in idx
-        w = Winv[i, :]
-        push!(cols, real.(w))
-        if any(abs.(imag.(w)) .> 1e-12)
-            push!(cols, imag.(w))
-        end
-    end
-    A = reduce(hcat, cols)
-    F = qr(A)
-    r = rank(A; rtol=1e-10)
-    Q = Matrix(F.Q)
-    return Q[:, 1:min(r, size(Q, 2))]
-end
-
-function _real_right_basis(V::AbstractMatrix, idx::Vector{Int})
-    isempty(idx) && return Matrix{Float64}(undef, size(V, 1), 0)
-    cols = Vector{Vector{Float64}}()
-    for i in idx
-        v = V[:, i]
-        push!(cols, real.(v))
-        if any(abs.(imag.(v)) .> 1e-12)
-            push!(cols, imag.(v))
-        end
-    end
-    A = reduce(hcat, cols)
-    F = qr(A)
-    r = rank(A; rtol=1e-10)
-    Q = Matrix(F.Q)
-    return Q[:, 1:min(r, size(Q, 2))]
+# Real orthonormal basis of the span of the columns of `V`, which may contain complex pairs.
+function _real_span(V::AbstractMatrix)
+    isempty(V) && return Matrix{Float64}(undef, size(V, 1), 0)
+    F = svd(hcat(real.(V), imag.(V)))
+    return F.U[:, 1:count(>(1e-10 * F.S[1]), F.S)]
 end
 
 function _floquet_right_unstable_basis(M::AbstractMatrix; tol::Float64=1e-4)
     E = eigen(Matrix{Float64}(M))
     idx = findall(μ -> abs(μ) > 1 + tol, E.values)
-    return _real_right_basis(E.vectors, idx)
+    return _real_span(E.vectors[:, idx])
 end
 
 function _validate_saddle_cycle_geometry(split::_FloquetSplit, n::Int; tol_trivial::Float64=1e-6)
@@ -250,6 +222,69 @@ end
 struct _CycleConnectionBC
     source_split::_FloquetSplit
     target_split::_FloquetSplit
+end
+
+# Cubic Hermite interpolation of a solution of length `T` between its equidistant `states`.
+function _interpolate_solution(field, p, states::AbstractMatrix, T::Real, t::Real)
+    intervals = size(states, 2) - 1
+    h = T / intervals
+    i = clamp(floor(Int, t / h) + 1, 1, intervals)
+    s = t / h - (i - 1)
+    a, b = states[:, i], states[:, i + 1]
+    return (1 + 2s) * (1 - s)^2 .* a .+ s * (1 - s)^2 * h .* field(a, p) .+
+           s^2 * (3 - 2s) .* b .- s^2 * (1 - s) * h .* field(b, p)
+end
+
+# Cuts `orbit`, or continues it backwards along the cycle, until its start is about `ε` from the cycle. At most half of
+# the orbit is cut. The added part deviates from the cycle in the unstable subspace of the linearized flow. Returns the
+# orbit, its duration, and the cycle sampled from its new first phase.
+function _with_start_distance(field, p::AbstractVector, orbit::AbstractMatrix, T::Real, cycle::AbstractMatrix,
+                              period::Real, ε::Real)
+    on_cycle(t) = _interpolate_solution(field, p, cycle, period, mod(t, period))
+    on_orbit(t) = _interpolate_solution(field, p, orbit, T, t)
+    intervals = size(cycle, 2) - 1
+    h = period / intervals
+    start = 0.0
+    earlier = Vector{Float64}[]
+    deviation = orbit[:, 1] .- cycle[:, 1]
+    if ε < norm(deviation)
+        basis = _floquet_right_unstable_basis(_cycle_monodromy(field, cycle, period, p))
+        isempty(basis) && return orbit, T, cycle
+        distance = norm(deviation)
+        deviation = basis * (basis \ deviation)
+        deviation .*= distance / norm(deviation)
+        # Orthonormal bases of the subspace along the cycle, computed forwards. Backwards, rounding errors in the stable
+        # directions would grow.
+        bases, factors = [basis], Matrix{Float64}[]
+        for i in 1:intervals
+            A, A_next = _field_jacobian(field, cycle[:, i], p), _field_jacobian(field, cycle[:, i + 1], p)
+            F = qr(_safe_solve(I - h / 2 .* A_next, (I + h / 2 .* A) * bases[end]))
+            push!(bases, Matrix(F.Q))
+            push!(factors, F.R)
+        end
+        while norm(deviation) > ε
+            length(earlier) < 1000 * intervals || throw(ArgumentError(
+                "The seed orbit cannot be continued to the distance $ε from the cycle within 1000 periods. " *
+                "Increase epsilon_start or epsilon_end, or sample the cycle more finely."))
+            i = mod1(-length(earlier), intervals)
+            deviation = bases[i] * (factors[i] \ (bases[i + 1]' * deviation))
+            start -= h
+            push!(earlier, cycle[:, i] .+ deviation)
+        end
+    else
+        while start + h < T / 2 && norm(on_orbit(start) .- on_cycle(start)) < ε
+            start += h
+        end
+    end
+    joined = reduce(hcat, push!(reverse(earlier), orbit[:, 1]))
+    function state(t)
+        t >= 0 && return on_orbit(t)
+        return _interpolate_solution(field, p, joined, -start, t - start)
+    end
+    columns = max(size(orbit, 2) + length(earlier), ceil(Int, (T - start) / h) + 1)
+    new_orbit = reduce(hcat, state.(range(start, T, length=columns)))
+    new_cycle = reduce(hcat, on_cycle.(range(start, start + period, length=intervals + 1)))
+    return new_orbit, T - start, new_cycle
 end
 
 function _phase_indices(count::Int, requested::Int)
@@ -551,8 +586,10 @@ function _cycle_connection_model_residual(z::AbstractVector, prob::_CycleConnect
         res[c + r] = bcr[r]
     end
     c += nt_bc
-    res[c + 1] = dot(d0, d0) - prob.eps0^2
-    res[c + 2] = dot(d1, d1) - prob.eps1^2
+    # Dividing by 2ε gives the error of the distance to first order. Without it the residual is of order ε² and can meet
+    # the tolerance at a wrong distance.
+    res[c + 1] = (dot(d0, d0) - prob.eps0^2) / 2prob.eps0
+    res[c + 2] = (dot(d1, d1) - prob.eps1^2) / 2prob.eps1
     res[c + 3] = _connection_phase_residual(U, prob)
     return res
 end
@@ -592,6 +629,17 @@ function _validate_cycle_connection_geometry(prob::_CycleConnectionProblem,
             "the connection is non-isolated in two parameters."))
     end
     return k
+end
+
+# Unit tangent of the solution curve at `z`, or `nothing` if the solutions no longer form a single curve because a
+# multiplier has crossed the unit circle.
+function _cycle_connection_tangent(prob::_CycleConnectionProblem, z::Vector{Float64})
+    bc = _refresh_cycle_connection_bc(prob, z)
+    _cycle_connection_deficiency(prob, bc) == 1 || return nothing
+    J = ForwardDiff.jacobian(zz -> _cycle_connection_model_residual(zz, prob, bc), z)
+    last_axis = zeros(length(z))
+    last_axis[end] = 1.0
+    return qr(J').Q * last_axis
 end
 
 function _correct_cycle_connection(prob::_CycleConnectionProblem, z0::AbstractVector;

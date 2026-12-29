@@ -45,16 +45,24 @@
         x_star = (-0.7 + sqrt(0.49 + 4 * a)) / (2 * a)
         y_star = 0.3 * x_star
 
-        seeded_points = DynamicsKit._discrete_skeleton_initial_points(
+        seeded_points = DynamicsKit._skeleton_initial_points(
             [-2.0, -1.0],
             [2.0, 1.0],
             6;
+            min_grid=3,
             seed_points=[[x_star, y_star], [x_star + 1e-3, y_star + 1e-3], [5.0, -5.0]]
         )
         @test any(p -> isapprox(p[1], x_star; atol=1e-12) && isapprox(p[2], y_star; atol=1e-12), seeded_points)
         @test any(p -> isapprox(p[1], 2.0; atol=1e-12) && isapprox(p[2], -1.0; atol=1e-12), seeded_points)
         @test count(p -> norm(p .- [x_star, y_star]) < 5e-3, seeded_points) == 1
         @test length(seeded_points) < 36
+    end
+
+    @testset "A single starting point lies in the middle of the box" begin
+        box = (search_min=[0.0, 0.0], search_max=[1.5, 0.5])
+        found = only(find_periodic_skeleton(henon_map(), [1], 1.2; n_initial=1, box..., params=[1.2], tol=1e-10))
+        @test found.point[1] ≈ (-0.7 + sqrt(0.49 + 4.8)) / 2.4 atol=1e-8
+        @test DynamicsKit._skeleton_initial_points([0.0, 0.0], [1.5, 0.5], 1; min_grid=4) == [[0.75, 0.25]]
     end
 
     @testset "Seed points clamp against static-array search bounds" begin
@@ -91,10 +99,11 @@
         @test DynamicsKit._is_unique([1.0, 2.0], [[3.0, 4.0]], 0.1)
         @test !DynamicsKit._is_unique([1.0, 2.0], [[1.0, 2.0001]], 0.01)
 
-        seeded_points = DynamicsKit._continuous_skeleton_initial_points(
+        seeded_points = DynamicsKit._skeleton_initial_points(
             [-2.0, -1.0],
             [2.0, 1.0],
             6;
+            min_grid=4,
             seed_points=[[0.0, 0.0], [0.05, 0.04], [4.0, -4.0]]
         )
         @test any(p -> isapprox(p[1], 0.0; atol=1e-12) && isapprox(p[2], 0.0; atol=1e-12), seeded_points)

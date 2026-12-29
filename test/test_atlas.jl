@@ -1,4 +1,5 @@
 @testset "Automatic continuation atlas" begin
+    using Dates: DateTime
     @testset "Coverage fraction is zero when no branch intervals overlap a window" begin
         coverage = DynamicsKit._atlas_interval_coverage_fraction(
             1.5,
@@ -572,6 +573,106 @@
         @test diagnostics["specialPointCount"] == 1
         @test diagnostics["status"] == "attempted_no_new_branches"
         @test diagnostics["attempts"][1]["duplicateBranchCount"] >= 1
+    end
+
+    @testset "A known orbit is recognised at any of its returns" begin
+        # The two points of the period-2 orbit of the Hénon map at b = 0.3.
+        sys = henon_map()
+        function point(a, side)
+            x1, x2 = henon_two_cycle(a, side)
+            return (; param=a, x1, x2, stable=true)
+        end
+        record(as, side) = BranchResult(CombinedBranchResult(Any[point(a, side) for a in as], Any[]),
+            2, sys.name, :a, DateTime(2026, 1, 1))
+        repeated(candidate, known) = DynamicsKit._atlas_branch_overlap_duplicate(
+            sys, candidate, [known], [1.4, 0.3], Int[])
+        known = record(0.5:0.02:0.9, 1)
+        @test repeated(record(0.6:0.03:0.8, 1), known)
+        @test repeated(record(0.6:0.03:0.8, -1), known)
+        # A branch that goes on beyond the known one, or whose states differ, is new.
+        @test !repeated(record(0.8:0.03:1.1, 1), known)
+        shifted = record(0.6:0.03:0.8, 1)
+        for (i, point) in pairs(shifted.branch.branch)
+            shifted.branch.branch[i] = merge(point, (x1=point.x1 + 0.2,))
+        end
+        @test !repeated(shifted, known)
+
+        # A branch that extends the known one slightly is new, also if it has few points or another parameter unit.
+        for as in (range(0.9, 0.905, length=8), range(0.901, 0.905, length=8), range(0.7, 0.94, length=5), [0.7, 1.1])
+            @test !repeated(record(as, 1), known)
+        end
+        milli = DiscreteMap((x, p) -> sys.f(x, (1000p[1], p[2])), 2, [:a, :b], "Hénon, a in thousands")
+        rescaled(as, side) = BranchResult(CombinedBranchResult(
+            Any[merge(point(a, side), (param=a / 1000,)) for a in as], Any[]), 2, milli.name, :a, DateTime(2026, 1, 1))
+        for (as, expected) in ((0.6:0.03:0.8, true), (0.8:0.02:1.0, false))
+            @test DynamicsKit._atlas_branch_overlap_duplicate(milli, rescaled(as, -1), [rescaled(0.5:0.02:0.9, 1)],
+                                                              [1.4e-3, 0.3], Int[]) == expected
+        end
+        # Known steps can be coarser than those of the candidate.
+        @test repeated(record(0.612:0.001:0.618, -1), record(0.5:0.1:0.9, 1))
+
+        # Both sheets of a fold count, and the nearest stored point is added.
+        params = [0.0, 1.0, 0.1]
+        places = DynamicsKit._atlas_branch_places(params, 0.5, 0.6)
+        @test [(i, j) for (i, j, _) in places] == [(3, 3), (1, 2), (2, 3)]
+        @test [weight for (_, _, weight) in places] ≈ [0.0, 0.5, 5/9]
+        @test isempty(DynamicsKit._atlas_branch_places(params, 3.0, 0.6))
+    end
+
+    @testset "Different cycles of one period are kept" begin
+        # All cycles of period 6 of the logistic map next to r = 4, where x = sin²(πk/q) and k doubles in every step;
+        # k and q - k are the same point.
+        sys = DiscreteMap((x, p) -> SVector(p[1] * x[1] * (1 - x[1])), 1, [:r], "Logistic")
+        period, rs = 6, range(3.9985, 4.0, length=6)
+        same_point(k, l, q) = mod(k - l, q) == 0 || mod(k + l, q) == 0
+        first_point(k, q) = minimum(min(mod(k * 2^i, q), q - mod(k * 2^i, q)) for i in 0:5)
+        cycles = [(k, q) for q in (63, 65) for k in 1:(q ÷ 2)
+                  if k == first_point(k, q) && !any(d -> same_point(k * 2^d, k, q), 1:5)]
+        function continued(x, r)
+            for _ in 1:20
+                y, slope = x, 1.0
+                for _ in 1:period
+                    y, slope = r * y * (1 - y), slope * r * (1 - 2y)
+                end
+                x -= (y - x) / (slope - 1)
+            end
+            return x
+        end
+        branches = map(cycles) do (k, q)
+            x = sinpi(k / q)^2
+            values = map(reverse(rs)) do r
+                x = continued(x, r)
+                (param=r, x1=x, stable=false)
+            end
+            BranchResult(CombinedBranchResult(Any[values...], Any[]), period, sys.name, :r, DateTime(2026, 1, 1))
+        end
+        repeated(a, b) = DynamicsKit._atlas_branch_overlap_duplicate(sys, a, [b], [4.0], Int[])
+        @test length(branches) == 9
+        @test all(repeated(a, b) == (a === b) for a in branches, b in branches)
+        distinct = DynamicsKit._atlas_distinct_branches(sys, [branches; branches], 20, [4.0], Int[])
+        @test length(distinct) == 9
+
+        # Copies of one folded curve that stop at different points beyond the fold.
+        henon = henon_map()
+        folded = map((0.1, 0.6)) do a
+            x = (-0.7 + sqrt(0.49 + 4a)) / 2a
+            continuation_branch(henon, ContinuationConfig(p_min=-0.3, p_max=1.4, ds=0.01, dsmax=0.02, max_steps=800), 1;
+                                initial_point=[x, 0.3x], params=[a, 0.3])
+        end
+        for copies in (collect(folded), reverse(collect(folded)))
+            @test length(DynamicsKit._atlas_distinct_branches(henon, copies, 9, [1.4, 0.3], Int[])) == 1
+        end
+
+        # Three fixed points 0 and ±√m, with neighbours less than 0.35 apart.
+        cubic = DiscreteMap((x, p) -> SVector((1 + p[1]) * x[1] - x[1]^3), 1, [:m], "Cubic")
+        config = AtlasConfig(; periods=[1], recon_precision=1e-4, cache_enabled=false, seed_points_per_window=12,
+            max_refinement_depth=1, seed_box_padding=6.0,
+            brute_force=BruteForceConfig(param_min=0.03, param_max=0.12, param_steps=30, iterations=100,
+                                         transient=600, fixed_params=[0.03]),
+            continuation=ContinuationConfig(p_min=0.03, p_max=0.12, ds=0.002, dsmax=0.01, max_steps=300))
+        records = continuation_atlas(cubic, config; initial_point=[0.1]).branch_records
+        middle(record) = (points = DynamicsKit._branch_points(record.branch); points[cld(end, 2)].x1)
+        @test sort(sign.(round.(middle.(records); digits=3))) == [-1.0, 0.0, 1.0]
     end
 
     @testset "Union coverage scoring combines multiple branch segments" begin

@@ -37,6 +37,15 @@
 
         sys_custom = vilnius_oscillator(b=40.0, ε=0.07)
         @test sys_custom.default_params == [0.2, 40.0, 0.07]
+
+        # Entries left out of the parameter vector take the values given to the constructor, in both forms.
+        u = [1.0, 2.0, 0.5]
+        full, short = zeros(3), zeros(3)
+        sys_custom.f(full, u, [0.2, 40.0, 0.07], 0.0)
+        sys_custom.f(short, u, [0.2], 0.0)
+        @test short == full
+        @test sys_custom.f_svector(SVector{3}(u), SVector(0.2), 0.0) == full
+        @test isbits(sys_custom.f_svector)
     end
 
     @testset "Buck converter" begin
@@ -51,8 +60,22 @@
         x_next = sys.f(x, p)
         @test all(isfinite.(x_next))
 
+        # The switch stays open if the current starts above the reference, and closed if the current cannot rise.
+        A = [-1/(1.6 * 39.1e-6) 1/39.1e-6; -1/2.2e-6 0.0]
+        flow = exp(A * (1 / 0.5e6))
+        always_on = [10.0, 10.0 / 1.6]
+        for V in (5.0, 10.5)
+            @test sys.f(SVector(V, 1.2), p) ≈ flow * [V, 1.2] rtol=1e-10
+        end
+        for V in (10.0, 10.5)
+            @test sys.f(SVector(V, 0.5), p) ≈ always_on + flow * ([V, 0.5] - always_on) rtol=1e-10
+        end
+        # If the current cannot reach the reference, the switch stays closed.
+        @test sys.f(SVector(10.0, 6.25), [7.0, 10.0]) ≈ always_on rtol=1e-10
+        @test_throws ArgumentError buck_converter(L=5e-4)
+
         diag = switching_event_diagnostics(sys, [5.0, 0.8 - (1 / 0.5e6) * (10.0 - 5.0) / 2.2e-6], p)
-        @test diag["eventCount"] == 1
+        @test diag["eventCount"] == 2
         @test diag["nearEventCount"] == 1
         @test diag["nearestEvent"] == "switch-time-period-border"
     end
