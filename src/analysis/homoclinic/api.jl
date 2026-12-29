@@ -6,11 +6,11 @@ const _HOMOCLINIC_EVENT_LABELS = Dict{Symbol, String}(
     :nff => "Neutral focus-focus",
     :drs => "Double real stable eigenvalue",
     :dru => "Double real unstable eigenvalue",
-    :nds => "Neutral double stable",
-    :ndu => "Neutral double unstable",
-    :tls => "Triple leading stable eigenvalue",
-    :tlu => "Triple leading unstable eigenvalue",
-    :nch => "Neutral center-homoclinic",
+    :nds => "Neutrally divergent saddle-focus (stable)",
+    :ndu => "Neutrally divergent saddle-focus (unstable)",
+    :tls => "Three leading stable eigenvalues",
+    :tlu => "Three leading unstable eigenvalues",
+    :nch => "Non-central homoclinic to saddle-node",
     :sh => "Shilnikov condition",
     :bt => "Bogdanov-Takens point",
     :ofu => "Unstable orbit flip",
@@ -28,16 +28,22 @@ An event is a change of sign of a test function along the curve. With `μ1, μ2,
 the unstable eigenvalues of the source equilibrium, nearest to the imaginary axis first, the functions are
 
     :nns, :nsf, :nff   Re μ1 + Re λ1, where none, one or both of μ1 and λ1 are complex
-    :sh                Re μ1 + Re λ1, if μ1 is complex
-    :bt, :nch          Re μ1 * Re λ1, and Re μ1
-    :drs, :dru         μ1 - μ2, and λ1 - λ2 (real eigenvalues only)
-    :tls, :tlu         μ2 - μ3, and λ2 - λ3 (real eigenvalues only)
-    :ofs, :ofu         component of the last (first) orbit point along the strongest stable (unstable) eigenvector
-    :ifs               component along the μ1 eigenvector of the λ1 eigenvector after transport from start to end
-    :ifu               component along the λ1 eigenvector of the μ1 eigenvector after transport from end to start
+    :drs, :dru         (μ1 - μ2)², and (λ1 - λ2)²: positive for two real eigenvalues, negative for a complex pair
+    :nds               Re μ1 + Re μ2 + Re λ1, if μ1 and μ2 are a complex pair
+    :ndu               Re λ1 + Re λ2 + Re μ1, if λ1 and λ2 are a complex pair
+    :tls, :tlu         real part of the pair minus the real eigenvalue, if μ1 to μ3 (λ1 to λ3) are one pair and one real
+    :ofs, :ofu         component of the last (first) orbit point along the leading stable (unstable) eigenvector
+    :ifs, :ifu         determinant that vanishes at an inclination flip of the stable (unstable) manifold
 
-The functions from `:bt` to `:tlu` do not change sign, so they never give an event; check `test_functions` of the
-result for values close to zero. `:nds` and `:ndu` have a label and no test.
+The flip functions are computed for homoclinic orbits only and are scaled to lie between -1 and 1. The longer the
+orbit, the more abruptly they change sign, so a flip is located only to within one continuation step.
+
+Three more values are recorded but give no event: `:sh`, equal to `:nsf` or `:nff` if μ1 is complex, `:bt`, the
+product Re μ1 * Re λ1, and `:nch`, Re μ1. The last two approach zero where the equilibrium stops being hyperbolic.
+
+# References
+- A. R. Champneys, Yu. A. Kuznetsov, B. Sandstede, "A Numerical Toolbox for Homoclinic Bifurcation Analysis",
+  Int. J. Bifurcation Chaos 6 (1996), https://doi.org/10.1142/S0218127496000485
 """
 function homoclinic_special_point_label(kind::Symbol)
     normalized = Symbol(lowercase(String(kind)))
@@ -126,10 +132,15 @@ function _build_seed(field, kind::Symbol, base_params::Vector{Float64}, primary_
     return _ConnectingSeed(U0, xs0, xt0, T0, primary0, secondary0)
 end
 
+_reject_linked_parameters(linked, owner) = isempty(linked) || throw(ArgumentError(
+    "$owner has linked_param_indices = $(collect(linked)); linked parameters are not supported for connecting orbits."))
+
 function _connecting_base_params(
         sys::ContinuousODE,
         base_params::AbstractVector,
-        param_index::Int)
+        config::ConnectingOrbitConfig)
+    param_index = config.continuation.param_index
+    _reject_linked_parameters(config.continuation.linked_param_indices, "The continuation config")
     np = length(sys.param_names)
     1 <= param_index <= np || throw(ArgumentError(
         "continuation parameter index $param_index is out of range 1:$np."))
@@ -197,7 +208,7 @@ function connecting_orbit_continuation(sys::ContinuousODE, config::ConnectingOrb
     (1 <= primary_param_index <= np) ||
         throw(ArgumentError("primary_param_index $(primary_param_index) is out of range 1:$(np)."))
     field = _ode_field(sys)
-    bp = _connecting_base_params(sys, base_params, secondary_index)
+    bp = _connecting_base_params(sys, base_params, config)
     T_seed = Float64(truncation_time)
     (isfinite(T_seed) && T_seed > 0) ||
         throw(ArgumentError(
@@ -271,9 +282,9 @@ end
 Take the seed from a periodic orbit of a collocation branch: number `config.source_index`, or the one with the
 longest period if that is 0.
 
-The slowest sample of the orbit is the guess for the equilibrium, the period is the start value of `T`, and the
-parameter of the branch becomes the primary one. The orbit is not shifted in phase, so its first stored sample
-should lie near the equilibrium.
+The slowest sample of the orbit is the guess for the equilibrium. The orbit is cut open there, without the part closest
+to the equilibrium, and the remaining duration is the start value of `T`. The parameter of the branch becomes the
+primary one.
 """
 function homoclinic_orbit_continuation(sys::ContinuousODE, source::OrbitBranchResult,
                                        config::ConnectingOrbitConfig)
@@ -289,9 +300,7 @@ function homoclinic_orbit_continuation(sys::ContinuousODE, source::OrbitBranchRe
     source.param_name == sys.param_names[source.param_index] || throw(ArgumentError(
         "Source orbit branch parameter '$(source.param_name)' does not match system parameter " *
         "'$(sys.param_names[source.param_index])' at index $(source.param_index)."))
-    all(index -> 1 <= index <= length(sys.param_names), source.linked_param_indices) ||
-        throw(ArgumentError(
-            "Source orbit branch contains linked parameter indices outside the system parameter layout."))
+    _reject_linked_parameters(source.linked_param_indices, "The source orbit branch")
     count = _orbit_branch_count(source)
     count >= 1 || throw(ArgumentError("Source orbit branch is empty."))
     primary_index = source.param_index
@@ -310,12 +319,12 @@ function homoclinic_orbit_continuation(sys::ContinuousODE, source::OrbitBranchRe
     primary0 = orbit_branch_parameters(source)[idx]
     bp = collect(Float64, source.base_params)
     bp[primary_index] = primary0
-    speeds = [norm(field(collect(Float64, states[:, j]), bp)) for j in axes(states, 2)]
-    saddle_guess = collect(Float64, states[:, argmin(speeds)])
+    speeds = [norm(field(collect(Float64, states[:, j]), bp)) for j in 1:size(states, 2) - 1]
+    slowest = argmin(speeds)
+    orbit_guess, truncation_time = _open_cycle(t, states, slowest, config.n_mesh)
     return connecting_orbit_continuation(
         sys, config; primary_param_index=primary_index,
-        orbit_guess=states, saddle_guess=saddle_guess,
-        truncation_time=Float64(t[end] - t[1]),
+        orbit_guess=orbit_guess, saddle_guess=states[:, slowest], truncation_time=truncation_time,
         base_params=bp, source_period=source.period,
         source_index=idx, provenance="orbit-branch-seed")
 end
@@ -438,14 +447,14 @@ Solve for one homoclinic connection to a saddle cycle at fixed parameters.
 No curve is traced: the result holds a single point without event tests, and `config.continuation` supplies only the
 Newton settings and the parameter to report. The cycle is taken as given. Its monodromy matrix, computed from
 `cycle_states`, must have exactly one multiplier at +1 (within 1e-6), no other one on the unit circle, and at least
-one on each side. The orbit starts in the unstable and ends in the stable Floquet subspace at the first point of the
-cycle, at fixed distances. Keep `reference_index = 1` and rotate the cycle to use another phase. There are two
-equations more than unknowns, so the seed must already be close to a solution; otherwise an error is thrown.
-`config.kind` must be `:saddle_cycle`.
+one on each side. The orbit starts in the unstable and ends in the stable Floquet subspace at one point of the cycle,
+at fixed distances. There are two equations more than unknowns, so the seed must already be close to a solution;
+otherwise an error is thrown. `config.kind` must be `:saddle_cycle`.
 
 # Keyword arguments
 Selected keywords:
 - `cycle_states`: `dim × L` matrix of states at equal time steps over one period, with equal first and last column.
+- `reference_index`: column of `cycle_states` near which the orbit starts and ends.
 - `orbit_guess`, `truncation_time`: as in `connecting_orbit_continuation`.
 """
 function saddle_cycle_homoclinic_continuation(sys::ContinuousODE, config::ConnectingOrbitConfig;
@@ -470,15 +479,14 @@ function saddle_cycle_homoclinic_continuation(sys::ContinuousODE, config::Connec
     Tc = _validate_cycle_samples("", cycle_states, cycle_period, n; min_samples=2)
 
     field = _ode_field(sys)
-    bp = _connecting_base_params(
-        sys, base_params, config.continuation.param_index)
-    Mmono = _cycle_monodromy(field, cycle_states, Tc, bp)
-    split = _floquet_split(Mmono)
-    _validate_saddle_cycle_geometry(split, n)
-
+    bp = _connecting_base_params(sys, base_params, config)
     (1 <= reference_index <= size(cycle_states, 2)) ||
         throw(ArgumentError("reference_index out of range."))
-    x0 = collect(Float64, cycle_states[:, reference_index])
+    # The Floquet subspaces depend on the phase, so the monodromy matrix must start at the reference point.
+    cycle = _rotate_closed_cycle(cycle_states, mod1(reference_index, size(cycle_states, 2) - 1))
+    split = _floquet_split(_cycle_monodromy(field, cycle, Tc, bp))
+    _validate_saddle_cycle_geometry(split, n)
+    x0 = cycle[:, 1]
     U0 = _coerce_orbit_guess(orbit_guess, config.n_mesh)
     _validate_orbit_guess_variation(U0, "orbit_guess")
 
@@ -626,7 +634,7 @@ function cycle_connection_continuation(sys::ContinuousODE, config::ConnectingOrb
     Tsource = _validate_cycle_samples("source", source_cycle_states, source_cycle_period, n)
     Ttarget = _validate_cycle_samples("target", target_cycle_states, target_cycle_period, n)
     field = _ode_field(sys)
-    bp = _connecting_base_params(sys, base_params, secondary_index)
+    bp = _connecting_base_params(sys, base_params, config)
     source = Matrix{Float64}(source_cycle_states)
     target = Matrix{Float64}(target_cycle_states)
     seed_result = nothing

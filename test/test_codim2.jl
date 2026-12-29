@@ -562,14 +562,14 @@ end
     @test cusp.codim2_normal_form.kind === :cusp
     @test cusp.codim2_normal_form.status === :not_critical
 
-    flat_orientation_flip = Union{Float64, Nothing}[1.0, 1.0, -1.0, -1.0]
+    flat_orientation_flip = [1.0, 1.0, -1.0, -1.0]
     @test !DynamicsKit._c2sp_cusp_valley(flat_orientation_flip, 2)
-    strict_valley = Union{Float64, Nothing}[2.0, 1.0, -1.0, -2.0]
+    strict_valley = [2.0, 1.0, -1.0, -2.0]
     @test DynamicsKit._c2sp_cusp_valley(strict_valley, 2)
     @test !DynamicsKit._c2sp_cusp_valley(
-        Union{Float64, Nothing}[-1.0, 1.0, 2.0, 3.0], 1)
+        [-1.0, 1.0, 2.0, 3.0], 1)
     @test !DynamicsKit._c2sp_cusp_valley(
-        Union{Float64, Nothing}[-3.0, -2.0, -1.0, 1.0], 3)
+        [-3.0, -2.0, -1.0, 1.0], 3)
 
     # A genuine crossing in the first bracket is deliberately not interpolated without an
     # outer left sample. Extending the locus is the safe way to make the bracket interior.
@@ -838,6 +838,25 @@ end
     @test gf.codim2_normal_form.criticality === :degenerate
     @test abs(gf.codim2_normal_form.coefficients[1]) <= 1e-8
 
+    # A sample on the point itself, and one whose coefficient is small but not zero. The x⁵ term has the coefficient 1.
+    quintic = DiscreteMap((x, p) -> SVector(-(1 + p[1]) * x[1] + p[2] * x[1]^3 + x[1]^5), 1, [:p1, :p2], "Quintic flip")
+    for offset in (0.0, 3e-6)
+        sampled_result = _make_c2result(kind=:pd, p1=fill(0.0, 9), p2=collect(range(-0.4, 0.4, length=9)) .+ offset,
+                                        states=[[0.0] for _ in 1:9])
+        point = only(codim2_special_points(quintic, sampled_result; detect=[:generalized_flip],
+                                           base_params=[0.0, 0.0], param_index=1, second_param_index=2))
+        @test point.status === :sampled
+        @test point.secondary_param ≈ offset atol=1e-12
+        @test abs(point.normal_form.coefficient) <= 1e-5
+        @test point.codim2_normal_form.status === :ok
+        @test point.codim2_normal_form.coefficients[1] ≈ 1.0 rtol=1e-3
+    end
+
+    # Consecutive samples near zero are one point.
+    dense = _make_c2result(kind=:pd, p1=fill(0.0, 5), p2=[-0.1, -4e-6, 1e-6, 5e-6, 0.1], states=[[0.0] for _ in 1:5])
+    @test only(codim2_special_points(quintic, dense; detect=[:generalized_flip], base_params=[0.0, 0.0],
+                                     param_index=1, second_param_index=2)).secondary_param == 1e-6
+
     # Explicitly requesting :generalized_flip on a :pd locus without base_params → error.
     @test_throws ArgumentError codim2_special_points(sys, result; detect=[:generalized_flip])
     @test_throws ArgumentError codim2_special_points(
@@ -920,6 +939,19 @@ end
     # Default all-kinds pass without base_params → no error, bautin skipped.
     pts_default = codim2_special_points(rot, result_ns)
     @test pts_default isa Vector{Codim2SpecialPoint}
+
+    # A sample exactly on the point, where the cubic term vanishes.
+    radial = DiscreteMap((x, p) -> (p[1] + p[2] * (x[1]^2 + x[2]^2)) .* SVector(cos(0.7) * x[1] - sin(0.7) * x[2],
+                                                                               sin(0.7) * x[1] + cos(0.7) * x[2]),
+                         2, [:a, :b], "Radial cubic")
+    result_zero = _make_c2result(kind=:ns, p1=p1_vals, p2=collect(range(-0.3, 0.3, length=n)), states=states_ns)
+    point = only(codim2_special_points(radial, result_zero; detect=[:bautin], base_params=[1.0, 0.0],
+                                       param_index=1, second_param_index=2))
+    @test point.status === :sampled
+    @test point.secondary_param == 0.0
+    # Without a cubic term the coefficient is zero along the whole curve.
+    @test isempty(codim2_special_points(rot, result_ns; detect=[:bautin], base_params=[1.0, 0.6],
+                                        param_index=1, second_param_index=2))
 
     # bautin inapplicable to pd/fold loci — no error even without base_params.
     result_pd = _make_c2result(kind=:pd, p1=p1_vals, p2=p2_vals, states=states_ns)
@@ -1025,7 +1057,13 @@ end
         flip, :fold_flip, Float64[], Float64[];
         multipliers=ComplexF64[-1.0, 1.0])
     @test ff.status === :ok
-    @test ff.criticality === :nondegenerate
+    @test ff.criticality === :unclassified
+    far = codim2_normal_form(flip, :fold_flip, Float64[], Float64[]; multipliers=ComplexF64[-1.0, 0.9])
+    @test far.status === :not_critical
+    @test far.coefficients ≈ [0.1, 0.0]
+    double_fold = codim2_normal_form(
+        flip, :fold_flip, Float64[], Float64[]; multipliers=ComplexF64[-1.0, 1.0, 1.0])
+    @test double_fold.status === :degenerate
     ff_missing = codim2_normal_form(flip, :fold_flip, Float64[], Float64[]; multipliers=ComplexF64[])
     @test ff_missing.status === :multipliers_unavailable
 
@@ -1033,10 +1071,22 @@ end
         bautin, :resonance_1_2, Float64[], Float64[];
         multipliers=ComplexF64[cos(pi) + im * sin(pi)])
     @test r12.status === :ok
+    @test r12.criticality === :unclassified
+    r12_far = codim2_normal_form(
+        bautin, :resonance_1_2, Float64[], Float64[]; multipliers=ComplexF64[cispi(0.9), cispi(-0.9)])
+    @test r12_far.status === :not_critical
+    @test r12_far.coefficients[r12_far.coefficient_names .=== :multiplier_gap] ≈ [2sin(0.05π)]
     r12_pair = codim2_normal_form(
         bautin, :resonance_1_2, Float64[], Float64[];
         multipliers=ComplexF64[cos(pi) + 1e-7im, cos(pi) - 1e-7im])
-    @test r12_pair.status in (:ok, :degenerate)
+    @test r12_pair.status === :ok
+
+    for record in (ff, far, double_fold, r12, r12_far, ff_missing)
+        recovered = deserialize_codim2_normal_form(serialize_codim2_normal_form(record))
+        @test recovered.status === record.status
+        @test recovered.criticality === :unclassified
+        @test recovered.coefficients == record.coefficients
+    end
 end
 
 # ---------------------------------------------------------------------------
@@ -1072,6 +1122,15 @@ end
                                       duplicate_primary_tol=1.0,
                                       duplicate_secondary_tol=1.0, sys_kwargs...)
     @test length(pts_dedup) == 1
+end
+
+@testset "codim2_special_points — a coefficient that is zero everywhere" begin
+    # A linear flip map has c = 0; one sample that cannot be evaluated does not turn the rest into a point.
+    linear = DiscreteMap((x, p) -> SVector(-(1 + p[1]) * x[1]), 1, [:p1, :p2], "linear flip")
+    states = [[0.0], [0.0], [NaN], [0.0], [0.0]]
+    result = _make_c2result(kind=:pd, p1=zeros(5), p2=collect(range(0.0, 1.0, length=5)), states=states)
+    @test isempty(codim2_special_points(linear, result; detect=[:generalized_flip], base_params=[0.0, 0.0],
+                                        param_index=1, second_param_index=2))
 end
 
 # ---------------------------------------------------------------------------

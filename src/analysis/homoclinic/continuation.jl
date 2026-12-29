@@ -33,106 +33,85 @@ function _resample_states(t::AbstractVector, states::AbstractMatrix, M::Int)
     return out
 end
 
+# Cuts a closed orbit with the sample times `t` open at sample `slowest`. At both ends the part closer to that sample
+# than 1 % of the orbit size is left out. Close to the equilibrium the ends do not lie along its unstable and stable
+# directions, and the conditions on their distance become singular. Returns `M + 1` states at equal time steps and the
+# duration.
+function _open_cycle(t::AbstractVector, cycle::AbstractMatrix, slowest::Int, M::Int)
+    period = t[end] - t[1]
+    times = vcat(t[slowest:end-1], t[1:slowest] .+ period)
+    states = _rotate_closed_cycle(cycle, slowest)
+    distances = [norm(states[:, j] - states[:, 1]) for j in axes(states, 2)]
+    outside = findall(>(0.01 * maximum(distances)), distances)
+    kept = first(outside):last(outside)
+    return _resample_states(times[kept], states[:, kept], M), times[last(kept)] - times[first(kept)]
+end
+
 # --- per-point diagnostics ---
 
-_realness_status(vals) = any(v -> abs(imag(v)) > 1e-8, vals) ? :degenerate : :available
-
-# Carries a tangent vector along the orbit with v̇ = A(t) v (trapezoidal rule), normalised in every step.
-function _transport_variational(prob::_ConnectingProblem, U::AbstractMatrix, T::Real,
-                                p::AbstractVector, v0::AbstractVector)
-    M = prob.M
-    h = T / (2 * M)
-    v = collect(float.(v0))
-    nv = norm(v)
-    nv > 0 && (v ./= nv)
-    A_i = _field_jacobian(prob.field, Vector{Float64}(U[:, 1]), p)
-    for i in 1:M
-        A_ip1 = _field_jacobian(prob.field, Vector{Float64}(U[:, i + 1]), p)
-        rhs = (I + h .* A_i) * v
-        v = _safe_solve(I - h .* A_ip1, rhs)
-        nv = norm(v)
-        nv > 0 && (v ./= nv)
-        A_i = A_ip1
-    end
-    return v
+# Orthonormal complement of `flow` within the span of `basis`, oriented so that (flow, complement) has the
+# orientation of `basis`.
+function _flow_complement(basis::AbstractMatrix, flow::AbstractVector)
+    k = size(basis, 2)
+    k == 1 && return zeros(size(basis, 1), 0)
+    c = basis' * flow
+    K = (qr(reshape(c, k, 1)).Q * Matrix{Float64}(I, k, k))[:, 2:k]
+    det(hcat(c, K)) < 0 && (K[:, 1] .*= -1)
+    return basis * K
 end
 
-function _transport_variational_backward(prob::_ConnectingProblem, U::AbstractMatrix, T::Real,
-                                         p::AbstractVector, v0::AbstractVector)
-    M = prob.M
-    h = T / (2 * M)
-    v = collect(float.(v0))
-    nv = norm(v)
-    nv > 0 && (v ./= nv)
-    A_ip1 = _field_jacobian(prob.field, Vector{Float64}(U[:, M + 1]), p)
-    for i in M:-1:1
-        A_i = _field_jacobian(prob.field, Vector{Float64}(U[:, i]), p)
-        rhs = (I - h .* A_ip1) * v
-        v = _safe_solve(I + h .* A_i, rhs)
-        nv = norm(v)
-        nv > 0 && (v ./= nv)
-        A_ip1 = A_i
+# Carries `normal`, a basis of directions normal to the flow, along the orbit with V̇ = A(t) V, with `backward` from
+# the last mesh point to the first. The matrix exponential keeps the orientation for every step length; the
+# trapezoidal rule reverses it where a direction contracts strongly within one mesh interval. The flow direction is
+# removed in every step, because it is known at every point and transporting it would only add a growing error.
+function _transport_normal(prob::_ConnectingProblem, U::AbstractMatrix, T::Real, p::AbstractVector,
+                           normal::AbstractMatrix; backward::Bool=false)
+    h = (backward ? -T : T) / (2 * prob.M)
+    order = backward ? (prob.M + 1:-1:1) : (1:prob.M + 1)
+    V = Matrix{Float64}(normal)
+    A_i = _field_jacobian(prob.field, Vector{Float64}(U[:, first(order)]), p)
+    for j in order[2:end]
+        u = Vector{Float64}(U[:, j])
+        A_next = _field_jacobian(prob.field, u, p)
+        V = exp(h .* (A_i .+ A_next)) * V
+        flow = normalize(prob.field(u, p))
+        F = qr(V - flow * (flow' * V))
+        V = Matrix(F.Q) .* sign.(diag(F.R))'
+        A_i = A_next
     end
-    return v
+    return V
 end
 
-# The functions are listed at `homoclinic_special_point_label`. Too few eigenvalues on one side give NaN with
-# `:unavailable`, complex eigenvalues give `:degenerate`.
+# The tangent space of the stable manifold at the start of the orbit and the unstable eigenspace share the flow
+# direction. At an inclination flip the two together contain the leading stable direction. With `backward=false`
+# the same is done for reversed time.
+function _inclination_test(prob::_ConnectingProblem, U::AbstractMatrix, T::Real, p::AbstractVector,
+                           own::_SaddleSide, other::_SaddleSide; backward::Bool)
+    flow(j) = normalize(prob.field(Vector{Float64}(U[:, j]), p))
+    from, to = backward ? (size(U, 2), 1) : (1, size(U, 2))
+    normal = _transport_normal(prob, U, T, p, _flow_complement(own.basis, flow(from)); backward=backward)
+    return det(hcat(flow(to), normal, _flow_complement(other.basis, flow(to)), own.leading.right))
+end
+
+# The functions are listed at `homoclinic_special_point_label`. A side with one eigenvalue gives NaN with
+# `:unavailable`; for `:degenerate` see `_LeadingDirection`.
 function _flip_tests(prob::_ConnectingProblem, U::AbstractMatrix, xs::AbstractVector,
-                     T::Real, p::AbstractVector; test_orbit_flip::Bool,
-                     test_inclination_flip::Bool)
+                     T::Real, p::AbstractVector, frame::_SaddleFrame;
+                     test_orbit_flip::Bool, test_inclination_flip::Bool)
     out = Dict{Symbol, Tuple{Float64, Symbol}}()
-    A = _field_jacobian(prob.field, Vector{Float64}(xs), p)
-    E = eigen(A)
-    vals = E.values
-    vecs = E.vectors
-    Winv = inv(vecs)
-    stable = findall(<(0), real.(vals))
-    unstable = findall(>(0), real.(vals))
-    sort!(stable; by=i -> abs(real(vals[i])))    # nearest to the imaginary axis first
-    sort!(unstable; by=i -> abs(real(vals[i])))
-    u1 = collect(Float64, U[:, 1])
-    uend = collect(Float64, U[:, end])
-
-    if test_orbit_flip
-        if length(stable) >= 2
-            wl = real.(Winv[stable[end], :])
-            dvec = uend .- xs
-            nrm = norm(dvec)
-            out[:ofs] = (nrm > 0 ? dot(wl, dvec) / nrm : 0.0, _realness_status(vals[stable]))
-        else
-            out[:ofs] = (NaN, :unavailable)
+    # The orbit returns along the stable side and leaves along the unstable one.
+    sides = ((:ofs, :ifs, frame.stable, frame.unstable, true), (:ofu, :ifu, frame.unstable, frame.stable, false))
+    for (orbit_code, inclination_code, own, other, backward) in sides
+        (; left, status) = own.leading
+        value(v) = (abs(v) <= 1e-10 ? 0.0 : v, status)    # rounding errors must not change the sign
+        single = size(own.basis, 2) < 2
+        if test_orbit_flip
+            d = U[:, backward ? size(U, 2) : 1] .- xs
+            out[orbit_code] = single ? (NaN, :unavailable) : value(norm(d) > 0 ? dot(left, d) / norm(d) : 0.0)
         end
-        if length(unstable) >= 2
-            wl = real.(Winv[unstable[end], :])
-            dvec = u1 .- xs
-            nrm = norm(dvec)
-            out[:ofu] = (nrm > 0 ? dot(wl, dvec) / nrm : 0.0, _realness_status(vals[unstable]))
-        else
-            out[:ofu] = (NaN, :unavailable)
-        end
-    end
-
-    if test_inclination_flip
-        if !isempty(unstable) && length(stable) >= 2
-            v0 = real.(vecs[:, unstable[1]])
-            vend = _transport_variational(prob, U, T, p, v0)
-            wl = real.(Winv[stable[1], :])
-            nrm = norm(vend)
-            status = _realness_status(vcat(vals[stable[1:2]], vals[unstable[1]]))
-            out[:ifs] = (nrm > 0 ? dot(wl, vend) / nrm : 0.0, status)
-        else
-            out[:ifs] = (NaN, :unavailable)
-        end
-        if !isempty(stable) && length(unstable) >= 2
-            v0 = real.(vecs[:, stable[1]])
-            vend = _transport_variational_backward(prob, U, T, p, v0)
-            wl = real.(Winv[unstable[1], :])
-            nrm = norm(vend)
-            status = _realness_status(vcat(vals[unstable[1:2]], vals[stable[1]]))
-            out[:ifu] = (nrm > 0 ? dot(wl, vend) / nrm : 0.0, status)
-        else
-            out[:ifu] = (NaN, :unavailable)
+        if test_inclination_flip
+            out[inclination_code] = single ? (NaN, :unavailable) :
+                value(_inclination_test(prob, U, T, p, own, other; backward=backward))
         end
     end
     return out
@@ -188,18 +167,28 @@ function _describe_point(prob::_ConnectingProblem, corr::_CorrectorResult, cfg::
             tests[k] = v
             statuses[k] = s
         end
-        if prob.kind == :homoclinic && (cfg.test_orbit_flip || cfg.test_inclination_flip)
-            for (k, (v, s)) in _flip_tests(prob, Umat, xsv, Float64(T), p;
-                                           test_orbit_flip=cfg.test_orbit_flip,
-                                           test_inclination_flip=cfg.test_inclination_flip)
-                tests[k] = v
-                statuses[k] = s
-            end
-        end
     end
     return _LocusPoint(collect(Float64, z), Float64(α), Float64(β), Float64(T),
                        xsv, xtv, eps_start, eps_end, corr.residual, corr.path,
                        tests, statuses, Umat)
+end
+
+# Needs the points in curve order, because every frame takes its signs from the previous one.
+function _add_flip_tests!(ordered::Vector{_LocusPoint}, prob::_ConnectingProblem, cfg::ConnectingOrbitConfig)
+    (cfg.detect_events && prob.kind == :homoclinic && (cfg.test_orbit_flip || cfg.test_inclination_flip)) ||
+        return ordered
+    frame = nothing
+    for pt in ordered
+        p = _param_vector(prob, pt.primary, pt.secondary, Float64)
+        frame = _saddle_frame(_field_jacobian(prob.field, pt.xs, p), frame)
+        for (code, (value, status)) in _flip_tests(prob, pt.U, pt.xs, pt.T, p, frame;
+                                                   test_orbit_flip=cfg.test_orbit_flip,
+                                                   test_inclination_flip=cfg.test_inclination_flip)
+            pt.tests[code] = value
+            pt.statuses[code] = status
+        end
+    end
+    return ordered
 end
 
 function _describe_cycle_connection_point(prob::_CycleConnectionProblem,
@@ -248,7 +237,7 @@ function _sweep!(points::Vector{_LocusPoint}, prob::_ConnectingProblem,
     nτ > 0 || return
     τ ./= nτ
     z_prev = boot.z
-    ds = ds0
+    ds = abs(ds0)    # τ already points away from the start
     failures = 0
     for _ in 1:cont.max_steps
         z_pred = z_prev .+ ds .* τ
@@ -259,7 +248,7 @@ function _sweep!(points::Vector{_LocusPoint}, prob::_ConnectingProblem,
         if !r.converged
             ds /= 2
             failures += 1
-            (abs(ds) < cont.dsmin || failures > 40) && break
+            (ds < cont.dsmin || failures > 40) && break
             continue
         end
         !_valid_return_time(r.z[tslot], max_return_time) && break
@@ -274,7 +263,7 @@ function _sweep!(points::Vector{_LocusPoint}, prob::_ConnectingProblem,
         push!(points, _describe_point(prob, r, cfg))
         β = z_prev[βslot]
         (β < cont.p_min || β > cont.p_max) && break
-        ds = sign(ds) * min(abs(ds) * 1.1, cont.dsmax)
+        ds = min(1.1ds, cont.dsmax)
     end
     return
 end
@@ -318,7 +307,7 @@ function _cycle_connection_sweep!(points::Vector{_CycleConnectionPoint},
     nτ > 0 || return
     τ ./= nτ
     z_prev = boot.z
-    ds = ds0
+    ds = abs(ds0)    # τ already points away from the start
     failures = 0
     for _ in 1:cont.max_steps
         z_pred = z_prev .+ ds .* τ
@@ -331,7 +320,7 @@ function _cycle_connection_sweep!(points::Vector{_CycleConnectionPoint},
         if !r.converged
             ds /= 2
             failures += 1
-            (abs(ds) < cont.dsmin || failures > 40) && break
+            (ds < cont.dsmin || failures > 40) && break
             continue
         end
         _valid_cycle_connection_times(prob, r.z, max_return_time) || break
@@ -346,12 +335,16 @@ function _cycle_connection_sweep!(points::Vector{_CycleConnectionPoint},
         push!(points, _describe_cycle_connection_point(prob, r))
         β = z_prev[βslot]
         (β < cont.p_min || β > cont.p_max) && break
-        ds = sign(ds) * min(abs(ds) * 1.1, cont.dsmax)
+        ds = min(1.1ds, cont.dsmax)
     end
     return
 end
 
 # --- special-point detection ---
+
+# `:sh` repeats `:nsf` or `:nff`. `:bt` and `:nch` vanish where the equilibrium is no longer hyperbolic, which the
+# curve cannot pass.
+const _HOMOCLINIC_VALUES_WITHOUT_EVENT = (:sh, :bt, :nch)
 
 function _detect_special_points(ordered::Vector{_LocusPoint})
     specials = HomoclinicSpecialPoint[]
@@ -359,31 +352,33 @@ function _detect_special_points(ordered::Vector{_LocusPoint})
     codes = Symbol[]
     for pt in ordered
         for k in keys(pt.tests)
-            k in codes || push!(codes, k)
+            k in codes || k in _HOMOCLINIC_VALUES_WITHOUT_EVENT || push!(codes, k)
         end
     end
+    usable(pt, code) = haskey(pt.tests, code) && isfinite(pt.tests[code]) &&
+                       get(pt.statuses, code, :available) == :available
     for code in codes
-        for i in 1:length(ordered) - 1
-            a = ordered[i]
-            b = ordered[i + 1]
-            (haskey(a.tests, code) && haskey(b.tests, code)) || continue
-            (get(a.statuses, code, :available) == :available &&
-             get(b.statuses, code, :available) == :available) || continue
-            va = a.tests[code]
-            vb = b.tests[code]
-            (isfinite(va) && isfinite(vb)) || continue
-            if va == 0.0
+        values = [usable(pt, code) ? pt.tests[code] : NaN for pt in ordered]
+        for (i, a) in pairs(ordered)
+            va = values[i]
+            if iszero(va)
+                # A zero counts only between values of opposite sign, because a function can also vanish on a part of
+                # the curve.
+                next = findnext(!iszero, values, i)
+                i > 1 && next !== nothing && values[i - 1] * values[next] < 0 || continue
                 push!(specials, HomoclinicSpecialPoint(code, homoclinic_special_point_label(code),
                                                        i, a.primary, a.secondary, va, :available, 1.0))
-            elseif va * vb < 0
-                w = va / (va - vb)
-                pprimary = a.primary + w * (b.primary - a.primary)
-                psecondary = a.secondary + w * (b.secondary - a.secondary)
-                denom = abs(va) + abs(vb) + eps()
-                quality = clamp(1.0 - abs(va + vb) / denom, 0.0, 1.0)
-                push!(specials, HomoclinicSpecialPoint(code, homoclinic_special_point_label(code),
-                                                       i, pprimary, psecondary, 0.0, :available, quality))
+                continue
             end
+            i < length(ordered) && va * values[i + 1] < 0 || continue
+            b, vb = ordered[i + 1], values[i + 1]
+            w = va / (va - vb)
+            pprimary = a.primary + w * (b.primary - a.primary)
+            psecondary = a.secondary + w * (b.secondary - a.secondary)
+            denom = abs(va) + abs(vb) + eps()
+            quality = clamp(1.0 - abs(va + vb) / denom, 0.0, 1.0)
+            push!(specials, HomoclinicSpecialPoint(code, homoclinic_special_point_label(code),
+                                                   i, pprimary, psecondary, 0.0, :available, quality))
         end
     end
     return specials
@@ -487,7 +482,7 @@ function _run_connecting_orbit_continuation(
                 max_return_time=max_return_time, projector_refresh=projector_refresh)
     end
 
-    ordered = vcat(reverse(backward), [first_point], forward)
+    ordered = _add_flip_tests!(vcat(reverse(backward), [first_point], forward), prob, cfg)
 
     npts = length(ordered)
     n = prob.n

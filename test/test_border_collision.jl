@@ -2,6 +2,7 @@ using Test
 using StaticArrays
 using LinearAlgebra
 using ForwardDiff
+using Dates: DateTime
 
 # One-sided q-return Jacobian of the 2D border-collision normal form A = [τ 1; -δ 0].
 _bcnf(τ, δ) = [τ 1.0; -δ 0.0]
@@ -25,7 +26,8 @@ _bcnf(τ, δ) = [τ 1.0; -δ 0.0]
             @test c.period == 1
             @test c.generic
             @test c.continuous === true
-            @test c.continuity_residual == 0.0            # a scalar map is always continuous
+            @test c.continuity_residual == 0.0            # nothing is known of a jump
+            @test any(w -> occursin("continuity is assumed", w), c.warnings)
             # Persistence product carries the fold verdict.
             persist = (1 - aL) * (1 - aR)
             comp = (1 + aL) * (1 + aR)
@@ -82,6 +84,48 @@ _bcnf(τ, δ) = [τ 1.0; -δ 0.0]
         @test c.continuity_residual > c.continuity_tolerance
         @test occursin("not continuous", c.inference)
         @test occursin("no chaos", c.inference)
+    end
+
+    @testset "A jump of the map is refused, whatever the slopes" begin
+        border = SwitchingEvent("border", (x, p) -> x[1])
+        classify(rule, dim, point) = border_collision_at_cycle(
+            DiscreteMap(rule, dim, [:mu], "Jump"; switching_events=[border]), [point], [0.0]).classification
+        scalar(jump) = (x, p) -> SVector((x[1] > 0 ? -0.4 : 0.4) * x[1] + (x[1] > 0 ? jump : 0.0))
+        planar(jump) = (x, p) -> SVector((x[1] > 0 ? -0.4 : 0.4) * x[1] + 0.2x[2] + (x[1] > 0 ? jump : 0.0), 0.3x[1])
+        for (rule, dim, point) in ((scalar, 1, [0.0]), (planar, 2, [0.0, 0.0]))
+            @test classify(rule(0.0), dim, point).status == :ok
+            @test classify(rule(0.0), dim, point).continuity_residual < 1e-10
+            for jump in (0.3, 1e-4)
+                refused = classify(rule(jump), dim, point)
+                @test refused.status == :noncontinuous
+                @test refused.scenario == :undetermined
+                @test refused.continuity_residual ≈ jump rtol=1e-3
+            end
+        end
+        # Steep branches hide the jump in the difference of the images at a finite distance.
+        for (slope, jump) in ((0.5, 1e-7), (5.0, 1e-6), (100.0, 1e-5), (1e4, 3e-3), (1e4, -3e-3))
+            steep = classify((x, p) -> SVector((slope + (x[1] > 0)) * x[1] + (x[1] > 0 ? jump : 0.0)), 1, [0.0])
+            @test steep.status == :noncontinuous
+            @test steep.jump ≈ jump rtol=1e-3
+        end
+        # A continuous map with a root singularity has no jump.
+        for power in (1/2, 1/3, 1/4)
+            root = classify((x, p) -> SVector(x[1] > 0 ? 0.4x[1] - x[1]^power : 0.4x[1]), 1, [0.0])
+            @test root.jump == 0.0
+        end
+        for (slope, factor) in ((1.0, 0.01), (0.9, 0.003), (5.0, 0.05), (30.0, 0.01))
+            mixed = classify((x, p) -> SVector(x[1] > 0 ? slope * x[1] - factor * sqrt(x[1]) : 0.4x[1]), 1, [0.0])
+            @test mixed.jump == 0.0
+        end
+        rooted = classify((x, p) -> SVector(x[1] > 0 ? -2.9e-4 + 44x[1] - 0.0756sqrt(x[1]) : 99x[1]), 1, [0.0])
+        @test rooted.jump ≈ -2.9e-4 rtol=0.05
+        # A map with a second change of slope very close to the border is continuous.
+        for d in (1e-8, 3e-8, 3e-7)
+            kink = classify((x, p) -> SVector(x[1] < 0 ? 0.2x[1] : x[1] < d ? 3x[1] : 3d + 0.1(x[1] - d)), 1, [0.0])
+            @test kink.jump == 0.0
+        end
+        @test border_collision_classify([0.4;;], [-0.4;;]; jump=0.3).status == :noncontinuous
+        @test border_collision_classify([0.4;;], [-0.4;;]; jump=0.0).status == :ok
     end
 
     @testset "Unusable switching normals are invalid" begin
@@ -297,6 +341,24 @@ _bcnf(τ, δ) = [τ 1.0; -δ 0.0]
         @test pt.classification.transversal === true
         @test pt.classification.transversality_measure !== nothing
         @test abs(pt.classification.transversality_measure) > 1e-6
+    end
+
+    @testset "A branch point exactly on the border" begin
+        slope(x) = x > 0 ? -0.4 : 0.4
+        sys = DiscreteMap((x, p) -> SVector(slope(x[1]) * x[1] + p[1]), 1, [:mu], "Exact sample";
+                          switching_events=[SwitchingEvent("border", (x, p) -> x[1])])
+        scan(params) = border_collision_points(sys, BranchResult(CombinedBranchResult(
+            Any[(param=p, x1=p / (1 - slope(p)), stable=true) for p in params], Any[]),
+            1, sys.name, :mu, DateTime(2026, 1, 1)), [0.0])
+        for params in ([-0.2, -0.1, 0.0, 0.1, 0.2], [0.1, 0.0, -0.1])
+            point = only(scan(params))
+            @test point.param ≈ 0.0 atol=1e-7
+            @test point.classification.status == :ok
+            @test point.classification.scenario == :persistence
+        end
+        # The branch ends on the border or stays on one side.
+        @test isempty(scan([-0.2, -0.1, 0.0]))
+        @test isempty(scan([-0.2, -0.1]))
     end
 
     @testset "An off-border colliding phase is projected before the one-sided Jacobians" begin
@@ -556,9 +618,20 @@ _bcnf(τ, δ) = [τ 1.0; -δ 0.0]
         @test order[3].left_parent == "L"
         @test order[3].right_parent == "R"
 
-        scalar = border_scenario_predict(reshape([0.4], 1, 1), reshape([-1.5], 1, 1);
-            switching_normal=[1.0], max_farey_level=1)
+        # The order belongs to maps with a jump between two increasing, contracting branches.
+        continuous = border_scenario_predict([0.4;;], [-1.5;;]; switching_normal=[1.0])
+        @test continuous.status == :ok
+        @test continuous.predicted_cascade == :none
+        @test isempty(continuous.period_adding_rungs)
+        steep = border_scenario_predict([0.4;;], [-1.5;;]; switching_normal=[1.0], jump=-1.0)
+        @test steep.status == :refused
+        @test isempty(steep.period_adding_rungs)
+
+        scalar = border_scenario_predict([0.5;;], [0.5;;]; switching_normal=[1.0], jump=-1.0, max_farey_level=1)
+        # With an upward jump two fixed points coexist.
+        @test border_scenario_predict([0.5;;], [0.5;;]; switching_normal=[1.0], jump=1.0).status == :refused
         @test scalar.status == :ok
+        @test scalar.classification.status == :noncontinuous
         @test scalar.model == :scalar_pwl
         @test scalar.predicted_cascade == :period_adding_order
         @test scalar.robust_chaos_verdict == :not_applicable
@@ -595,25 +668,61 @@ _bcnf(τ, δ) = [τ 1.0; -δ 0.0]
     end
 
     @testset "Scenario verification sweep and serialization" begin
-        selector = function (x, p)
-            p[1] < 1.0 && return SVector(0.2)
-            p[1] < 2.0 && return SVector(1.0 - x[1])
-            x[1] < 0.4 && return SVector(0.6)
-            x[1] < 0.8 && return SVector(0.9)
-            return SVector(0.2)
-        end
-        sys = DiscreteMap(selector, 1, [:a], "Period selector")
-        prediction = border_scenario_predict(reshape([0.4], 1, 1), reshape([-1.5], 1, 1);
-            switching_normal=[1.0], max_farey_level=1)
+        # x -> x/2 + μ on the left of the border and x/2 + μ - 1 on its right. The word LLR is stable for
+        # 1/7 < μ < 2/7, LR for 1/3 < μ < 2/3 and LRR for 5/7 < μ < 6/7.
+        sys = DiscreteMap((x, p) -> SVector(x[1] / 2 + p[1] - (x[1] > 0 ? 1.0 : 0.0)), 1, [:mu], "Jump map";
+                          switching_events=[SwitchingEvent("border", (x, p) -> x[1])])
+        point = border_collision_at_cycle(sys, [[0.0]], [0.0])
+        @test point.classification.status == :noncontinuous
+        prediction = border_scenario_predict(point; max_farey_level=2)
+        @test prediction.predicted_cascade == :period_adding_order
         verification = border_scenario_verify(sys, prediction;
-            param_index=1, base_params=[0.0], param_min=0.5, param_max=2.5,
-            param_steps=3, initial_point=[0.1], transient=8, max_period=4,
-            expected_periods=[1, 2, 3], required_prefix_length=3)
+            param_index=1, base_params=[0.0], param_min=-0.1, param_max=1.1,
+            param_steps=5, initial_point=[0.1], transient=100, max_period=8, required_prefix_length=5)
         @test verification.status == :ok
-        @test verification.observed_periods == [1, 2, 3]
+        @test verification.observed_periods == [1, 3, 2, 3, 1]
         @test verification.consistency_passed
-        @test verification.matched_prefix_length == 3
-        @test length(verification.observed_runs) == 3
+        @test verification.matched_prefix_length == 5
+        @test length(verification.observed_runs) == 5
+        # A fine sweep meets further periods between those of the list.
+        sweep(prediction; kwargs...) = border_scenario_verify(sys, prediction; param_index=1, base_params=[0.0],
+            param_min=-0.1, param_max=1.1, initial_point=[0.1], transient=200, kwargs...)
+        full = border_scenario_predict(point)
+        for steps in (101, 1001)
+            fine = sweep(full; param_steps=steps)
+            @test fine.required_prefix_length == 9
+            @test fine.consistency_passed
+            @test length(fine.observed_runs) > 9
+        end
+        # A period smaller than the sum of its neighbours contradicts the order: 2 cannot lie between 1 and 4.
+        @test sweep(full; param_steps=5).matched_prefix_length == 1
+
+        # The same map seen by a cycle of period 2: all periods are doubled.
+        double = DiscreteMap((x, p) -> SVector(x[1] <= 5 ? 10 + x[1] / 2 + p[1] - (x[1] > 0) : x[1] - 10), 1, [:mu],
+                             "Jump map in two steps"; switching_events=[SwitchingEvent("border", (x, p) -> x[1])])
+        twofold = border_scenario_predict(border_collision_at_cycle(double, [[0.0], [10.0]], [0.0]))
+        @test twofold.classification.period == 2
+        @test border_scenario_verify(double, twofold; param_index=1, base_params=[0.0], param_min=-0.1, param_max=1.1,
+            param_steps=401, initial_point=[0.1], transient=400, max_period=24).consistency_passed
+        @test_throws ArgumentError border_scenario_verify(double, twofold; param_index=1, base_params=[0.0],
+            param_min=-0.1, param_max=1.1, param_steps=401, initial_point=[0.1], max_period=8)
+
+        # Period incrementing starts alike but leaves out the 5 between 3 and 2.
+        incrementing = DiscreteMap((x, p) -> SVector(x[1] > 0 ? -x[1] / 2 + p[1] - 1 : x[1] / 2 + p[1]), 1, [:mu],
+                                   "Incrementing"; switching_events=[SwitchingEvent("border", (x, p) -> x[1])])
+        @test !border_scenario_verify(incrementing, full; param_index=1, base_params=[0.0], param_min=-0.1,
+            param_max=1.1, param_steps=400, initial_point=[0.1], transient=200).consistency_passed
+
+        # Without a prediction or expected periods there is nothing to compare with.
+        continuous = border_scenario_predict([0.4;;], [-1.5;;]; switching_normal=[1.0])
+        unchecked = border_scenario_verify(sys, continuous;
+            param_index=1, base_params=[0.0], param_min=0.5, param_max=0.5, param_steps=1, initial_point=[0.1])
+        @test unchecked.status == :refused
+        @test !unchecked.consistency_passed
+        listed = border_scenario_verify(sys, continuous;
+            param_index=1, base_params=[0.0], param_min=0.5, param_max=0.5, param_steps=1, initial_point=[0.1],
+            transient=100, expected_periods=[2])
+        @test listed.consistency_passed
 
         pdata = serialize_border_scenario_prediction(prediction)
         @test pdata["format"] == "border-scenario-prediction-v1"
@@ -622,6 +731,7 @@ _bcnf(τ, δ) = [τ 1.0; -δ 0.0]
         @test p2.model == prediction.model
         @test [r.word for r in p2.period_adding_rungs] == [r.word for r in prediction.period_adding_rungs]
         @test p2.classification.scenario == prediction.classification.scenario
+        @test p2.classification.jump == prediction.classification.jump ≈ -1.0
 
         vdata = serialize_border_scenario_verification(verification)
         @test vdata["format"] == "border-scenario-verification-v1"
@@ -651,6 +761,12 @@ _bcnf(τ, δ) = [τ 1.0; -δ 0.0]
         @test_throws ArgumentError border_scenario_verify(logistic, robust_prediction;
             param_index=1, base_params=[3.9], param_min=3.9, param_max=4.0, param_steps=5,
             initial_point=[0.2], lyapunov_method=:tangent)
+        # At r > 4 the orbit escapes, which is no evidence of an aperiodic attractor.
+        escaping = border_scenario_verify(logistic, robust_prediction;
+            param_index=1, base_params=[4.1], param_min=4.1, param_max=4.3, param_steps=3, initial_point=[0.2],
+            required_chaotic_fraction=0.0)
+        @test escaping.observed_periods == [0, 0, 0]
+        @test escaping.aperiodic_fraction == 0.0
         cdata = serialize_border_scenario_verification(chaos_check)
         c2 = deserialize_border_scenario_verification(cdata)
         @test c2.verification_kind == :finite_time_chaos

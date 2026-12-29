@@ -6,7 +6,7 @@
 # shapes. Internal helpers are reached through the `DynamicsKit.` prefix.
 
 using DynamicsKit: _ode_field, _field_jacobian, _ConnectingProblem, _FrozenBC,
-    _validate_geometry, _connection_deficiency, _transport_variational, _flip_tests,
+    _validate_geometry, _connection_deficiency, _transport_normal, _flip_tests, _saddle_frame,
     _detect_special_points, _LocusPoint, _gauss_newton, _ConnectingSeed, _seed_vector,
     _resample_states, _cycle_monodromy, _floquet_split, _validate_saddle_cycle_geometry,
     _refresh_bc, _slot_T, _augmented_residual, _FloquetSplit,
@@ -219,8 +219,10 @@ end
         @test res.connection_kind == :cycle_connection
         @test length(res.primary_values) >= 3
         @test maximum(res.residuals) <= 5e-5
-        errs = [abs(res.primary_values[i] - (1 - 2 * res.secondary_values[i]) / sqrt(2))
-                for i in eachindex(res.primary_values)]
+        # The time interval of the orbit is chosen for the requested parameter interval; the last step can leave it.
+        inside = findall(a -> cont.p_min <= a <= cont.p_max, res.secondary_values)
+        errs = [abs(res.primary_values[i] - (1 - 2 * res.secondary_values[i]) / sqrt(2)) for i in inside]
+        @test length(inside) >= 3
         @test maximum(errs) < 4e-2
         @test res.diagnostics["deficiency"] == 1
         @test res.diagnostics["source_unstable_floquet_dim"] == 1
@@ -425,8 +427,34 @@ end
     res = homoclinic_orbit_continuation(sys, cfg; primary_param_index=2, orbit_guess=U0,
                                         saddle_guess=[1.0, 0.0], truncation_time=T0)
     @test length(res.corrector_paths) == length(res.primary_values)
+    # The curve leaves the seed at -1 in both directions.
+    @test issorted(res.secondary_values)
+    @test first(res.secondary_values) < -1.15
+    @test last(res.secondary_values) > -0.87
     @test all(p -> p in (:newton, :fallback), res.corrector_paths)
     @test res.diagnostics["fallback_points"] == count(==(:fallback), res.corrector_paths)
+end
+
+@testset "Strong contraction gives no inclination flip" begin
+    # A planar homoclinic loop with a transverse direction that contracts at least by exp(-q T / M) per mesh interval.
+    function loop!(du, u, p, t)
+        du[1] = u[2]
+        du[2] = u[1] - 1.5u[1]^2 + p[2] * u[2]
+        du[3] = -p[1] * (1 + u[1]) * u[3]
+        return nothing
+    end
+    section = PoincareSection((u, t, integ) -> u[2]; direction=:up, projection=[1, 3], template=zeros(3))
+    sys = ContinuousODE(loop!, 3, section, [:q, :mu], "Loop with a transverse direction"; default_params=[4.8, 0.0])
+    T = 16.0
+    ts = range(-T / 2, T / 2, length=201)
+    orbit = reduce(hcat, [[sech(t / 2)^2, -sech(t / 2)^2 * tanh(t / 2), 0.0] for t in ts])
+    cont = ContinuationConfig(p_min=4.8, p_max=8.2, ds=0.2, dsmax=0.2, param_index=1, newton_tol=1e-10, max_steps=25)
+    cfg = ConnectingOrbitConfig(continuation=cont, n_mesh=60, bothside=false, test_orbit_flip=true,
+                                test_inclination_flip=true)
+    res = homoclinic_orbit_continuation(sys, cfg; primary_param_index=2, orbit_guess=orbit,
+                                        saddle_guess=zeros(3), truncation_time=T, base_params=[4.8, 0.0])
+    @test maximum(res.secondary_values) > 8
+    @test !any(sp -> sp.kind == :ifs, res.special_points)
 end
 
 @testset "Equilibrium heteroclinic (Nagumo front)" begin
@@ -453,42 +481,59 @@ end
     @test hi - lo > 0.05
 end
 
-@testset "Inclination-flip test function (adjoint transport)" begin
-    # (a) Forward variational transport matches the analytic fundamental matrix on
-    # a constant-Jacobian (linear) field: v_end ∝ exp(A T) v0.
-    A = [-0.5 0.0 0.0; 0.0 -2.0 0.0; 0.0 0.3 1.0]
-    linfield(u, p) = A * collect(u)
-    probA = _ConnectingProblem(linfield, [0.0], 1, 1, 3, 200, :homoclinic, 1.0, 1.0)
+@testset "Flip test functions" begin
+    # Linear field with the flow along e₃: the transported direction is exp(A T) v0 without its e₃ part.
+    A = [-0.5 0.4 0.0; 0.0 -2.0 0.0; 0.0 0.3 1.0]
+    prob = _ConnectingProblem((u, p) -> A * collect(u), [0.0], 1, 1, 3, 200, :homoclinic, 1.0, 1.0)
     T = 1.3
-    vend = _transport_variational(probA, zeros(3, 201), T, [0.0], [1.0, 1.0, 1.0])
-    analytic = exp(A * T) * [1.0, 1.0, 1.0]
-    analytic ./= norm(analytic)
-    dot(vend, analytic) < 0 && (analytic .*= -1)
-    @test norm(vend .- analytic) < 1e-4
+    U = permutedims(hcat(zeros(201), zeros(201), exp.(range(0, T, length=201))))
+    for (backward, v0) in ((false, [1.0, 1.0, 0.0]), (true, [0.3, -1.0, 0.0]))
+        carried = _transport_normal(prob, U, T, [0.0], reshape(normalize(v0), 3, 1); backward=backward)
+        exact = exp(A * (backward ? -T : T)) * v0
+        exact[3] = 0.0
+        @test vec(carried) ≈ normalize(exact) atol=1e-3
+    end
 
-    # (b) Availability is driven by the real spectrum, not fabricated. A 3D saddle
-    # with two stable and one unstable eigenvalue makes the stable inclination flip
-    # available and the unstable one unavailable; a 2D saddle makes both
-    # unavailable (a single weak/strong split does not exist).
+    # Two stable and one unstable eigenvalue allow the tests on the stable side only, a planar saddle allows none.
     B = [1.0 0.0 0.0; 0.0 -0.5 0.0; 0.0 0.0 -2.0]
     probB = _ConnectingProblem((u, p) -> B * collect(u), [0.0], 1, 1, 3, 50, :homoclinic, 1.0, 1.0)
-    tB = _flip_tests(probB, zeros(3, 51), zeros(3), 2.0, [0.0];
+    orbit = reduce(hcat, [exp(B * t) * [0.1, 1.0, 1.0] for t in range(0, 2, length=51)])
+    tB = _flip_tests(probB, orbit, zeros(3), 2.0, [0.0], _saddle_frame(B);
                      test_orbit_flip=true, test_inclination_flip=true)
-    @test tB[:ifs][2] == :available
+    @test tB[:ifs][2] == tB[:ofs][2] == :available
     @test isfinite(tB[:ifs][1])
-    @test tB[:ifu][2] == :unavailable
-    @test tB[:ofs][2] == :available
-    @test tB[:ofu][2] == :unavailable
+    @test tB[:ifu][2] == tB[:ofu][2] == :unavailable
+    # exp(2B) [0.1, 1, 1] has the component exp(-1) along the leading stable eigenvector e₂.
+    @test abs(tB[:ofs][1]) ≈ exp(-1) / norm([0.1exp(2), exp(-1), exp(-4)])
 
     C = [1.0 0.0; 0.0 -1.0]
     probC = _ConnectingProblem((u, p) -> C * collect(u), [0.0], 1, 1, 2, 50, :homoclinic, 1.0, 1.0)
-    tC = _flip_tests(probC, zeros(2, 51), zeros(2), 2.0, [0.0];
+    tC = _flip_tests(probC, orbit[1:2, :], zeros(2), 2.0, [0.0], _saddle_frame(C);
                      test_orbit_flip=true, test_inclination_flip=true)
-    @test tC[:ifs][2] == :unavailable
-    @test tC[:ifu][2] == :unavailable
-    @test isnan(tC[:ifs][1])
+    @test all(tC[code][2] == :unavailable && isnan(tC[code][1]) for code in (:ifs, :ifu, :ofs, :ofu))
 
-    # (c) A sign crossing of an available test function is classified as the typed
+    @testset "Eigenvectors keep their orientation" begin
+        P = [1.0 0.2 0.1; 0.0 1.0 0.3; 0.4 0.0 1.0]
+        spectrum(values) = P * Diagonal(values) / P
+        reference = _saddle_frame(spectrum([-0.5, -2.0, 1.0]))
+        mirror(side, signs) = DynamicsKit._SaddleSide(side.basis * Diagonal(signs),
+            DynamicsKit._LeadingDirection(-side.leading.right, -side.leading.left, :available))
+        mirrored = DynamicsKit._SaddleFrame(mirror(reference.stable, [-1.0, 1.0]), mirror(reference.unstable, [-1.0]))
+        for previous in (reference, mirrored)
+            frame = _saddle_frame(spectrum([-0.52, -1.9, 1.1]), previous)
+            @test dot(frame.stable.leading.right, previous.stable.leading.right) > 0
+            @test dot(frame.stable.leading.left, frame.stable.leading.right) > 0
+            @test det(frame.stable.basis' * previous.stable.basis) > 0
+            @test det(frame.unstable.basis' * previous.unstable.basis) > 0
+            @test frame.stable.leading.status == :available
+        end
+        # The second eigenvalue becomes the leading one, so the sign cannot be carried over.
+        @test _saddle_frame(spectrum([-0.5, -0.4, 1.0]), reference).stable.leading.status == :degenerate
+        focus = P * [-0.5 1.0 0.0; -1.0 -0.5 0.0; 0.0 0.0 1.0] / P
+        @test _saddle_frame(focus, reference).stable.leading.status == :degenerate
+    end
+
+    # A sign crossing of an available test function is classified as the typed
     # inclination-flip point with interpolated parameters and a bounded quality.
     mkpt(sec, val) = _LocusPoint(Float64[], 0.0, sec, 5.0, Float64[], Float64[], 1.0, 1.0,
                                  1e-12, :newton, Dict(:ifs => val), Dict(:ifs => :available),
@@ -503,12 +548,78 @@ end
     @test 0.0 < sp.quality <= 1.0
     @test isapprox(sp.secondary_param, 0.1 + 0.4 / 0.7 * 0.1; atol=1e-6)
 
+    # A change of sign through samples that are exactly zero counts once. Zeros without one are no event.
+    @test [sp.secondary_param for sp in _detect_special_points([mkpt(0.0, -1.0), mkpt(0.1, 0.0), mkpt(0.2, 0.0),
+                                                                 mkpt(0.3, 1.0)])] == [0.1]
+    for values in ((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (-1.0, 0.0, 0.0), (-1.0, 0.0, -1.0))
+        @test isempty(_detect_special_points([mkpt(0.1i, v) for (i, v) in enumerate(values)]))
+    end
+
     # A crossing of an :unavailable test function must not fabricate a point.
     hidden = [_LocusPoint(Float64[], 0.0, 0.0, 5.0, Float64[], Float64[], 1.0, 1.0, 1e-12,
                           :newton, Dict(:ifs => -1.0), Dict(:ifs => :unavailable), zeros(1, 1)),
               _LocusPoint(Float64[], 0.0, 0.1, 5.0, Float64[], Float64[], 1.0, 1.0, 1e-12,
                           :newton, Dict(:ifs => 1.0), Dict(:ifs => :unavailable), zeros(1, 1))]
     @test isempty(_detect_special_points(hidden))
+end
+
+# Sandstede's model (AUTO-07p manual, demo `san`). For μ = μ̃ = 0 the loop y² = x²(1 - x), z = 0 is homoclinic to
+# the origin, whose eigenvalues are a ± b and c.
+function hc_sandstede_system()
+    function f!(du, u, p, t)
+        x, y, z = u
+        a, b, c, α, β, γ, μ, μt = p
+        w = μt - α * z
+        du[1] = a * x + b * y - a * x^2 + w * x * (2 - 3x)
+        du[2] = b * x + a * y - 1.5b * x^2 - 1.5a * x * y - 2w * y
+        du[3] = c * z + μ * x + γ * x * y + α * β * (x^2 * (1 - x) - y^2)
+        nothing
+    end
+    section = PoincareSection((u, t, integ) -> u[2]; direction=:up, projection=[1, 3], template=zeros(3))
+    ContinuousODE(f!, 3, section, [:a, :b, :c, :α, :β, :γ, :μ, :μt], "Sandstede"; default_params=zeros(8))
+end
+
+# On the loop x = 1 - s², y = s(1 - s²) with ds/dt = -(1 - s²)(a s + b)/2.
+function hc_sandstede_loop(a, b, T; K=4001)
+    speed(s) = -(1 - s^2) * (a * s + b) / 2
+    h = T / (K - 1)
+    s = zeros(K)
+    middle = (K + 1) ÷ 2
+    for (step, range) in ((1, middle:K-1), (-1, middle:-1:2)), i in range
+        k1 = speed(s[i])
+        k2 = speed(s[i] + step * h * k1 / 2)
+        s[i + step] = s[i] + step * h * speed(s[i] + step * h * k2 / 2)
+    end
+    return permutedims(hcat(1 .- s .^ 2, s .* (1 .- s .^ 2), zeros(K)))
+end
+
+@testset "Flips of Sandstede's model" begin
+    sys = hc_sandstede_system()
+    trace(params, secondary, T, M; range, dsmax, max_steps) = homoclinic_orbit_continuation(
+        sys, ConnectingOrbitConfig(continuation=ContinuationConfig(
+            p_min=range[1], p_max=range[2], ds=dsmax, dsmax=dsmax, param_index=secondary, max_steps=max_steps,
+            newton_tol=1e-9), n_mesh=M, bothside=false);
+        primary_param_index=8, orbit_guess=hc_sandstede_loop(params[1], params[2], T), saddle_guess=zeros(3),
+        truncation_time=T, base_params=params)
+
+    # Inclination flip at α = 1.23086 according to the AUTO-07p manual.
+    for (T, M) in ((12.0, 100), (20.0, 160))
+        inclination = trace([0.25, 1.0, -2.0, 0.9, 1.0, 0.0, 0.0, 0.0], 4, T, M;
+                            range=(0.8, 1.6), dsmax=0.08, max_steps=9)
+        event = only(inclination.special_points)
+        @test event.kind == :ifs
+        @test event.secondary_param ≈ 1.23086 atol=0.05
+        @test all(==(:available), inclination.test_statuses[:ifs])
+        @test minimum(abs, inclination.test_functions[:ofs]) > 0.9
+    end
+
+    # The loop lies in the plane z = 0 at μ = 0, where the leading eigenvector is the z-axis.
+    orbit = trace([0.5, 3.0, -2.0, 1.0, 0.0, 0.0, -0.05, 0.0], 7, 8.0, 100;
+                  range=(-0.1, 0.06), dsmax=0.02, max_steps=8)
+    event = only(orbit.special_points)
+    @test event.kind == :ofs
+    @test event.secondary_param ≈ 0.0 atol=1e-3
+    @test issorted(orbit.test_functions[:ofs]; rev=first(orbit.test_functions[:ofs]) > 0)
 end
 
 @testset "Saddle-cycle Floquet numerics and geometry" begin
@@ -533,6 +644,21 @@ end
     split_stable = _floquet_split(mono_stable)
     @test split_stable.nu == 0
     @test_throws ArgumentError _validate_saddle_cycle_geometry(split_stable, 3)
+end
+
+@testset "Floquet conditions with a complex pair in four dimensions" begin
+    P = [1.0 0.2 0.5 0.1; 0.0 1.0 0.3 0.4; 0.4 0.0 1.0 0.2; 0.1 0.6 0.0 1.0]
+    pair = [0.3 0.4; -0.4 0.3]
+    for (block, others) in ((pair, [1.0, 2.5]), (5pair, [1.0, 0.2]))
+        split = _floquet_split(P * cat(block, Diagonal(others); dims=(1, 2)) / P)
+        # A condition removes the directions of its own multipliers and no other.
+        pair_is_stable = block === pair
+        start_free, end_free = pair_is_stable ? (P[:, 4:4], P[:, 1:2]) : (P[:, 1:2], P[:, 4:4])
+        @test norm(split.Ws_left' * start_free) < 1e-10
+        @test norm(split.Wu_left' * end_free) < 1e-10
+        @test size(split.Ws_left, 2) == 4 - size(start_free, 2)
+        @test size(split.Wu_left, 2) == 4 - size(end_free, 2)
+    end
 end
 
 @testset "Saddle-cycle homoclinic correction (end to end)" begin
@@ -575,6 +701,29 @@ end
     @test_throws ArgumentError saddle_cycle_homoclinic_continuation(
         sys, bad_index_cfg; cycle_states=cyc, cycle_period=Tc,
         orbit_guess=U0, truncation_time=T0)
+
+    # The system is symmetric under rotation, so any reference point gives the same connection.
+    φ = 2π * 99 / 399
+    rotation = [cos(φ) -sin(φ) 0.0; sin(φ) cos(φ) 0.0; 0.0 0.0 1.0]
+    rotated = saddle_cycle_homoclinic_continuation(sys, cfg; cycle_states=cyc, cycle_period=Tc,
+                                                   orbit_guess=rotation * U0, truncation_time=T0,
+                                                   reference_index=100)
+    @test rotated.saddles[:, 1] ≈ cyc[:, 100]
+    @test rotated.return_times ≈ res.return_times rtol=1e-6
+    @test rotation * res.orbits[1].states ≈ rotated.orbits[1].states atol=1e-4
+    @test_throws ArgumentError saddle_cycle_homoclinic_continuation(
+        sys, cfg; cycle_states=cyc, cycle_period=Tc, orbit_guess=U0, truncation_time=T0,
+        reference_index=size(cyc, 2) + 1)
+
+    # A short orbit ends far enough from the cycle to depend on the multiplier directions at the reference point.
+    _, _, short_guess, short_time = hc_genuine_saddle_cycle_seed(half=2π)
+    strict = ConnectingOrbitConfig(
+        continuation=ContinuationConfig(p_min=-1.2, p_max=-0.8, ds=0.05, param_index=2, newton_tol=1e-7),
+        kind=:saddle_cycle, n_mesh=160)
+    short = saddle_cycle_homoclinic_continuation(sys, strict; cycle_states=cyc, cycle_period=Tc,
+                                                 orbit_guess=rotation * short_guess,
+                                                 truncation_time=short_time, reference_index=100)
+    @test short.residuals[1] <= 1e-7
 
     # Reject a non-saddle cycle at the public API.
     cfg_bad = ConnectingOrbitConfig(
@@ -882,9 +1031,63 @@ struct _HCBranchStub sol::Vector{_HCSolStub} end
     @test_throws ArgumentError homoclinic_orbit_continuation(sys, one_src, cfg_same)
 end
 
-# --- Finding 1: projector refresh at successful return ------------------------
+# The stable cycle of ẋ = y, ẏ = β1 + x² + (β2 - x) y grows into a homoclinic loop of the saddle (√-β1, 0).
+@testset "Seed from a collocation branch" begin
+    f!(du, u, p, t) = (du[1] = u[2]; du[2] = p[1] + u[1]^2 + (p[2] - u[1]) * u[2]; nothing)
+    section = PoincareSection((u, t, integ) -> u[2]; direction=:up, projection=[1], template=zeros(2))
+    sys = ContinuousODE(f!, 2, section, [:β1, :β2], "BT-cycle"; default_params=[-1.0, -0.85],
+                        tspan_hint=10.0, default_initial_state=[-0.4, 0.0])
+    cycles = continuation_orbit_collocation(sys, CollocationConfig(
+        continuation=ContinuationConfig(p_min=-0.86, p_max=-0.6, ds=0.005, dsmax=0.02, param_index=2, max_steps=45),
+        bothside=false))
+    periods = orbit_branch_periods(cycles)
+    @test maximum(periods) > 2 * minimum(periods)
+    config(; kwargs...) = ConnectingOrbitConfig(;
+        continuation=ContinuationConfig(p_min=-1.3, p_max=-0.7, ds=0.05, param_index=1, max_steps=2,
+                                        newton_tol=1e-9), n_mesh=200, bothside=false, kwargs...)
+    longest = homoclinic_orbit_continuation(sys, cycles, config())
+    shorter = homoclinic_orbit_continuation(sys, cycles, config(source_index=findfirst(>(9.0), periods)))
+    @test longest.source_index == argmax(periods)
+    @test longest.saddles[:, 1] ≈ [1.0, 0.0] atol=1e-8
+    @test longest.primary_values[1] ≈ shorter.primary_values[1] atol=2e-4
+    # The cycles end at the homoclinic value.
+    @test longest.primary_values[1] ≈ maximum(orbit_branch_parameters(cycles)) atol=2e-3
 
-@testset "Projector refresh on successful return (Finding 1)" begin
+    linked = OrbitBranchResult(cycles.branch, cycles.coll, cycles.period, cycles.base_params, cycles.param_index,
+                               [1], cycles.system_name, cycles.param_name, cycles.method, cycles.timestamp)
+    @test_throws "linked_param_indices" homoclinic_orbit_continuation(sys, linked, config())
+end
+
+@testset "Orbit cut open at unequal time steps" begin
+    angle(t) = 2π * t / 3
+    t = [0.0, 0.1, 0.4, 0.5, 1.1, 1.5, 1.6, 2.4, 2.9, 3.0]
+    fine = sort(unique(vcat(t, range(0, 3, length=400))))
+    cycle = permutedims(hcat(cos.(angle.(fine)), sin.(angle.(fine))))
+    states, duration = DynamicsKit._open_cycle(fine, cycle, 150, 60)
+    @test 2.9 < duration < 3.0
+    phases = [mod2pi(atan(states[2, j], states[1, j]) - angle(fine[150])) for j in 2:60]
+    @test all(isapprox.(diff(phases), angle(duration) / 60; atol=2e-3))
+end
+
+@testset "Linked parameters are rejected" begin
+    linked_config(kind) = ConnectingOrbitConfig(
+        continuation=ContinuationConfig(p_min=-1.0, p_max=1.0, ds=0.05, param_index=2, linked_param_indices=[1]),
+        kind=kind, n_mesh=60)
+    U, T = hc_bt_seed()
+    @test_throws "linked_param_indices" homoclinic_orbit_continuation(
+        hc_bt_system(), linked_config(:homoclinic); primary_param_index=1, orbit_guess=U, truncation_time=T)
+    cycle, period, orbit, duration = hc_genuine_saddle_cycle_seed()
+    @test_throws "linked_param_indices" saddle_cycle_homoclinic_continuation(
+        hc_genuine_saddle_cycle_system(), linked_config(:saddle_cycle); cycle_states=cycle, cycle_period=period,
+        orbit_guess=orbit, truncation_time=duration)
+    source, target, period, orbit, duration, _ = hc_cycle_connection_seed()
+    @test_throws "linked_param_indices" cycle_connection_continuation(
+        hc_cycle_connection_system(), linked_config(:cycle_connection); primary_param_index=1,
+        source_cycle_states=source, source_cycle_period=period, target_cycle_states=target,
+        target_cycle_period=period, orbit_guess=orbit, truncation_time=duration)
+end
+
+@testset "Projector refresh on successful return" begin
     # Verify that the returned residual from _gauss_newton reflects fresh projectors
     # at the converged z, even when projector_refresh > 1.  To expose a stale-projector
     # residual we compare the claimed residual from _gauss_newton against what you get
@@ -920,9 +1123,7 @@ end
     end
 end
 
-# --- Finding 2: saddle-cycle unconverged correction rejected -----------------
-
-@testset "Saddle-cycle convergence rejection (Finding 2)" begin
+@testset "Saddle-cycle convergence rejection" begin
     sys = hc_saddle_cycle_system()
     ω = 1.0
     Tc = 2π / ω
@@ -950,9 +1151,7 @@ end
         orbit_guess=U_bad, truncation_time=0.1)
 end
 
-# --- Finding 3: finite-positive truncation_time requirement ------------------
-
-@testset "Truncation time finite-positive validation (Finding 3)" begin
+@testset "Truncation time finite-positive validation" begin
     sys = hc_bt_system()
     U0, T0 = hc_bt_seed()
     cont = ContinuationConfig(p_min=-1.2, p_max=-0.8, ds=0.05, param_index=1, max_steps=1)
@@ -988,13 +1187,9 @@ end
     end
 end
 
-# --- Finding 4: focus-spectrum double-real tests are unavailable -------------
-
-@testset "Saddle-focus double-real tests unavailable (Finding 4)" begin
+@testset "Eigenvalue test functions" begin
     # A 3D saddle-focus has one real unstable eigenvalue and a complex conjugate stable pair.
     # ẋ = x, ẏ = -0.3y + ω·z, ż = -ω·y - 0.3z  → eigenvalues: 1, -0.3 ± iω
-    # The leading stable eigenvalues are complex (focus), so :drs/:nds must be
-    # :unavailable, not :available with a fabricated zero value.
     ω_focus = 1.5
     A_focus = [1.0 0.0 0.0; 0.0 -0.3 ω_focus; 0.0 -ω_focus -0.3]
     tf_focus = DynamicsKit._eigen_test_functions(A_focus)
@@ -1003,11 +1198,9 @@ end
     @test !haskey(tf_focus, :nns)
     @test tf_focus[:sh][2] == :available
 
-    # Double-real stable tests are unavailable (leading stable pair is complex).
-    @test haskey(tf_focus, :drs)
-    @test tf_focus[:drs][2] == :unavailable
-    @test isnan(tf_focus[:drs][1])
-    @test !haskey(tf_focus, :nds)
+    @test tf_focus[:drs][1] ≈ -4ω_focus^2
+    @test tf_focus[:drs][2] == :available
+    @test tf_focus[:nds][1] ≈ 1.0 - 0.6
 
     # nsf (neutral saddle-focus) is present and available.
     @test haskey(tf_focus, :nsf)
@@ -1018,10 +1211,37 @@ end
     tf_saddle = DynamicsKit._eigen_test_functions(A_saddle)
     @test haskey(tf_saddle, :drs)
     @test tf_saddle[:drs][2] == :available
-    @test isfinite(tf_saddle[:drs][1])
+    @test tf_saddle[:drs][1] ≈ 1.5^2
     @test haskey(tf_saddle, :nns)
     @test !haskey(tf_saddle, :sh)
     @test !haskey(tf_saddle, :nds)
+
+    # Along each family the named function changes sign once, at 0.5, and no other event is reported.
+    pair(re, im) = [re im; -im re]
+    block(parts...) = cat(parts...; dims=(1, 2))
+    families = (
+        (:drs, r -> block([3.0;;], [-1.0 1.0; r - 0.5 -1.0])),
+        (:dru, r -> block([-3.0;;], [1.0 1.0; r - 0.5 1.0])),
+        (:nds, r -> block([0.1 + r;;], pair(-0.3, 2.0))),
+        (:ndu, r -> block([-0.1 - r;;], pair(0.3, 2.0))),
+        (:tls, r -> block([3.0;;], pair(-1.0, 2.0), [-0.5 - r;;])),
+        (:tlu, r -> block([-3.0;;], pair(1.0, 2.0), [0.5 + r;;])),
+        (:nsf, r -> block([r;;], pair(-0.5, 2.0))),
+        (:nff, r -> block(pair(r, 1.0), pair(-0.5, 2.0))),
+        (:nns, r -> block([r;;], [-0.5;;], [-0.9;;])),
+    )
+    for (code, family) in families
+        points = map(range(0.33, 0.68, length=8)) do r
+            tests = DynamicsKit._eigen_test_functions(family(r))
+            _LocusPoint(Float64[], 0.0, r, 5.0, zeros(3), zeros(3), 1.0, 1.0, 1e-12, :newton,
+                        Dict(k => v[1] for (k, v) in tests), Dict(k => v[2] for (k, v) in tests), zeros(3, 31))
+        end
+        event = only(_detect_special_points(points))
+        @test event.kind == code
+        @test event.secondary_param ≈ 0.5 atol=1e-8
+    end
+    # One real eigenvalue and one of a complex pair cannot merge.
+    @test DynamicsKit._eigen_test_functions(block([1.0;;], [-0.5;;], pair(-1.0, 2.0)))[:drs][2] == :unavailable
 
     # A crossing of a :unavailable double-real test must NOT produce a special point.
     # Build two locus points with the focus saddle Jacobian.
@@ -1046,9 +1266,7 @@ end
     @test length(nns_points) == 1
 end
 
-# --- Finding 5: saddle-cycle extra unit-circle multiplier rejection ----------
-
-@testset "Extra unit-circle multiplier rejection (Finding 5)" begin
+@testset "Extra unit-circle multiplier rejection" begin
     # [0.5, -1, 2]: -1 is a unit-circle multiplier that is NOT trivial (+1).
     # The corrected validation must reject this, because -1 indicates period-doubling.
     split_neg1 = DynamicsKit._FloquetSplit(
@@ -1075,9 +1293,7 @@ end
     @test_throws ArgumentError DynamicsKit._validate_saddle_cycle_geometry(split_stable, 3)
 end
 
-# --- Finding 6: special-float round-trip through diagnostics -----------------
-
-@testset "Special-float round-trip in diagnostics (Finding 6)" begin
+@testset "Special-float round-trip in diagnostics" begin
     sys = hc_bt_system()
     U0, T0 = hc_bt_seed()
     cont = ContinuationConfig(p_min=-1.2, p_max=-0.8, ds=0.05, param_index=1,
@@ -1132,9 +1348,7 @@ end
         "value" => "nan")
 end
 
-# --- Finding 7: per-sample test_statuses round-trip ---------------------------
-
-@testset "Per-sample test_statuses round-trip (Finding 7)" begin
+@testset "Per-sample test_statuses round-trip" begin
     sys = hc_bt_system()
     U0, T0 = hc_bt_seed()
     cont = ContinuationConfig(p_min=-1.4, p_max=-0.7, ds=0.05, param_index=1,

@@ -86,7 +86,7 @@ function find_periodic_skeleton(sys::DiscreteMap, periods::AbstractVector{Int},
 
     pv = inject_param(params, param_index, param_value, linked_param_indices)
 
-    initial_points = _discrete_skeleton_initial_points(lo, hi, n_initial; seed_points=seed_points)
+    initial_points = _skeleton_initial_points(lo, hi, n_initial; min_grid=3, seed_points=seed_points)
 
     results = NamedTuple{(:period, :point, :multipliers, :stable), Tuple{Int, Vector{Float64}, Vector{ComplexF64}, Bool}}[]
     found_points = Vector{Float64}[]
@@ -137,21 +137,6 @@ function find_periodic_skeleton(sys::DiscreteMap, periods::AbstractVector{Int},
     return results
 end
 
-function _discrete_skeleton_initial_points(lo::AbstractVector, hi::AbstractVector, n_initial::Int;
-                                           seed_points::Union{Nothing, AbstractVector}=nothing)
-    preferred = _prepare_seed_points(seed_points, lo, hi, n_initial)
-    grid_n_initial = isempty(preferred) ? n_initial : max(3, cld(n_initial, 2))
-    spacing = _seed_point_spacing(lo, hi, grid_n_initial) .* 0.5
-    initial_points = copy(preferred)
-
-    grids = [range(lo[d], hi[d], length=grid_n_initial) for d in eachindex(lo)]
-    for point in Iterators.product(grids...)
-        _push_unique_seed_point!(initial_points, Float64[point...], spacing)
-    end
-
-    return initial_points
-end
-
 function find_periodic_skeleton(sys::ContinuousODE, periods::AbstractVector{Int},
                                 param_value::Float64;
                                 n_initial::Int=12,
@@ -199,10 +184,11 @@ function find_periodic_skeleton(sys::ContinuousODE, periods::AbstractVector{Int}
         collect(Float64, search_min), collect(Float64, search_max)
     end
 
-    initial_points = _continuous_skeleton_initial_points(
+    initial_points = _skeleton_initial_points(
         lo,
         hi,
         n_initial;
+        min_grid=4,
         seed_points=seed_points
     )
 
@@ -280,14 +266,14 @@ function find_periodic_skeleton(sys::ContinuousODE, periods::AbstractVector{Int}
     return results
 end
 
-function _continuous_skeleton_initial_points(lo::AbstractVector, hi::AbstractVector, n_initial::Int;
-                                             seed_points::Union{Nothing, AbstractVector}=nothing)
+function _skeleton_initial_points(lo::AbstractVector, hi::AbstractVector, n_initial::Int;
+                                  min_grid::Int, seed_points::Union{Nothing, AbstractVector}=nothing)
     preferred = _prepare_seed_points(seed_points, lo, hi, n_initial)
-    grid_n_initial = isempty(preferred) ? n_initial : max(4, cld(n_initial, 2))
+    grid_n_initial = isempty(preferred) ? n_initial : max(min_grid, cld(n_initial, 2))
     spacing = _seed_point_spacing(lo, hi, grid_n_initial) .* 0.5
     initial_points = copy(preferred)
 
-    grids = [range(lo[d], hi[d], length=grid_n_initial) for d in eachindex(lo)]
+    grids = [_seed_axis(lo[d], hi[d], grid_n_initial) for d in eachindex(lo)]
     for point in Iterators.product(grids...)
         _push_unique_seed_point!(initial_points, Float64[point...], spacing)
     end
@@ -317,6 +303,9 @@ function _prepare_seed_points(seed_points::Union{Nothing, AbstractVector},
 
     return prepared
 end
+
+# A single point lies in the middle of the interval.
+_seed_axis(lo, hi, n::Int) = n == 1 ? [(lo + hi) / 2] : range(lo, hi, length=n)
 
 function _seed_point_spacing(lo::AbstractVector, hi::AbstractVector, n_initial::Int)
     denom = max(n_initial - 1, 1)

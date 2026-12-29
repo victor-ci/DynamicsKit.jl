@@ -43,50 +43,22 @@ function _floquet_split(M::AbstractMatrix; tol::Float64=1e-6)
     ws_idx = vcat(stable, center)
     # End BC annihilates unstable ∪ center (→ endpoint lies in stable subspace).
     wu_idx = vcat(unstable, center)
-    Ws_left = _real_left_basis(Winv, ws_idx)
-    Wu_left = _real_left_basis(Winv, wu_idx)
+    Ws_left = _real_span(transpose(Winv[ws_idx, :]))
+    Wu_left = _real_span(transpose(Winv[wu_idx, :]))
     return _FloquetSplit(vals, ns, nu, nc, Ws_left, Wu_left)
 end
 
-# Real orthonormal basis of the left eigenvectors `idx`, which may be complex pairs.
-function _real_left_basis(Winv::AbstractMatrix, idx::Vector{Int})
-    isempty(idx) && return Matrix{Float64}(undef, size(Winv, 2), 0)
-    cols = Vector{Vector{Float64}}()
-    for i in idx
-        w = Winv[i, :]
-        push!(cols, real.(w))
-        if any(abs.(imag.(w)) .> 1e-12)
-            push!(cols, imag.(w))
-        end
-    end
-    A = reduce(hcat, cols)
-    F = qr(A)
-    r = rank(A; rtol=1e-10)
-    Q = Matrix(F.Q)
-    return Q[:, 1:min(r, size(Q, 2))]
-end
-
-function _real_right_basis(V::AbstractMatrix, idx::Vector{Int})
-    isempty(idx) && return Matrix{Float64}(undef, size(V, 1), 0)
-    cols = Vector{Vector{Float64}}()
-    for i in idx
-        v = V[:, i]
-        push!(cols, real.(v))
-        if any(abs.(imag.(v)) .> 1e-12)
-            push!(cols, imag.(v))
-        end
-    end
-    A = reduce(hcat, cols)
-    F = qr(A)
-    r = rank(A; rtol=1e-10)
-    Q = Matrix(F.Q)
-    return Q[:, 1:min(r, size(Q, 2))]
+# Real orthonormal basis of the span of the columns of `V`, which may contain complex pairs.
+function _real_span(V::AbstractMatrix)
+    isempty(V) && return Matrix{Float64}(undef, size(V, 1), 0)
+    F = svd(hcat(real.(V), imag.(V)))
+    return F.U[:, 1:count(>(1e-10 * F.S[1]), F.S)]
 end
 
 function _floquet_right_unstable_basis(M::AbstractMatrix; tol::Float64=1e-4)
     E = eigen(Matrix{Float64}(M))
     idx = findall(μ -> abs(μ) > 1 + tol, E.values)
-    return _real_right_basis(E.vectors, idx)
+    return _real_span(E.vectors[:, idx])
 end
 
 function _validate_saddle_cycle_geometry(split::_FloquetSplit, n::Int; tol_trivial::Float64=1e-6)

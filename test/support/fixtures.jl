@@ -2,7 +2,7 @@ module TestFixtures
 
 using DynamicsKit
 
-export henon_atlas_payload, radial_oscillator, with_temp_workbench_dirs
+export henon_atlas_payload, henon_two_cycle, radial_oscillator, with_temp_workbench_dirs
 
 function henon_atlas_payload(; run_config=Dict{String, Any}(), payload=Dict{String, Any}())
     base_run_config = Dict{String, Any}(
@@ -39,6 +39,12 @@ function henon_atlas_payload(; run_config=Dict{String, Any}(), payload=Dict{Stri
     )
     merge!(base_payload, payload)
     return base_payload
+end
+
+# One point of the period-2 orbit of the Hénon map at b = 0.3; `side = -1` gives the other one.
+function henon_two_cycle(a, side=1)
+    half_gap = sqrt(4a - 3 * 0.7^2) / 2a
+    return (0.7 / 2a + side * half_gap, 0.3 * (0.7 / 2a - side * half_gap))
 end
 
 function radial_oscillator(; speed=1.0, direction=:up, level=0.0)

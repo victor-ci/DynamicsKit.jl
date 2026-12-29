@@ -112,7 +112,11 @@ function _bsp_prediction_inference(model::Symbol, verdict::Symbol, conditions, r
         verdict === :inside_bcnf_rc_wedge && return "The one-sided Jacobians fall in the basic 2-D BCNF robust-chaos wedge, but the evaluated trapping inequality is not positive. No robust-chaos scenario is predicted from the published BCNF criteria."
         return "The one-sided Jacobians do not satisfy the continuous 2-D BCNF robust-chaos hypotheses, so no robust-chaos scenario is predicted."
     elseif model === :scalar_pwl
-        return "The scalar one-sided slopes support only the Farey/Stern-Brocot symbolic period-adding order. Admissibility and parameter-window existence require the piecewise-linear offsets and a verification sweep."
+        rungs === nothing && return "The scalar map is taken to be continuous at the " *
+            "border. The period-adding order is a result for maps with a jump, so no scenario is predicted."
+        return "The scalar map jumps at the border between two increasing, contracting branches, so its periods " *
+            "follow the Farey/Stern-Brocot period-adding order as the offsets vary. Which of them occur along a " *
+            "parameter requires a verification sweep."
     end
     return "The border-collision data do not meet the supported scenario-prediction hypotheses."
 end
@@ -123,7 +127,7 @@ end
 List the itineraries in the period-adding structure of one-dimensional piecewise-linear maps by rotation number.
 
 Between two neighbours lies the itinerary that joins both, with the sum of their periods (Farey order). `max_level` is
-the number of such insertions. The structure is known for maps that are discontinuous at the border.
+the number of such insertions. The structure holds for maps with a jump between two increasing, contracting branches.
 
 # References
 - A. Granados, L. Alsedà, M. Krupa, "The Period Adding and Incrementing Bifurcations: From Rotation Theory to
@@ -150,20 +154,33 @@ trapping inequality (first reference) and the homoclinic inequality (second refe
 - `:outside_bcnf_rc`: the eigenvalues do not have the required order, or a determinant is greater than 1.
 
 This applies close to the collision and to one sign of the normal-form parameter; `border_scenario_verify` tests the
-map itself. For a one-dimensional map only the list of `border_period_adding_order` is returned. That order is
-a result for discontinuous maps; for a continuous map it only lists possible itineraries. Other dimensions, and a
-classification whose status is not `:ok`, give status `:refused`.
+map itself.
 
-With `classification`, an existing result is used and `A_L`, `A_R` and the tolerances are ignored.
+For a one-dimensional map that jumps downwards at the border (`jump < 0`), with both slopes between 0 and 1, the
+prediction is the list of `border_period_adding_order` (third reference). It applies to parameter values for which
+points just left of the border are mapped to the right and points just right of it to the left. For a continuous
+one-dimensional map nothing is predicted (`predicted_cascade = :none`). For a cycle of period `q` the Jacobians and
+the order belong to the `q`-fold map, so the periods of the map itself are `q` times those of the list.
+
+The status is `:refused` in these cases:
+
+- a one-dimensional map that jumps upwards, or that jumps and has a slope outside 0 to 1;
+- a map with more than two dimensions;
+- any other classification whose status is not `:ok`.
+
+With `classification`, an existing result is used and `A_L`, `A_R`, `jump` and the tolerances are ignored.
 
 # References
 - S. Banerjee, J. A. Yorke, C. Grebogi, "Robust Chaos", Phys. Rev. Lett. 80 (1998),
   https://doi.org/10.1103/PhysRevLett.80.3049
 - P. Glendinning, "Robust chaos revisited", Eur. Phys. J. Spec. Top. 226 (2017),
   https://doi.org/10.1140/epjst/e2017-70058-2
+- A. Granados, L. Alsedà, M. Krupa, "The Period Adding and Incrementing Bifurcations: From Rotation Theory to
+  Applications", SIAM Rev. 59 (2017), https://doi.org/10.1137/140996598
 """
 function border_scenario_predict(A_L::AbstractMatrix, A_R::AbstractMatrix;
                                  switching_normal=nothing,
+                                 jump::Union{Nothing, Real}=nothing,
                                  classification::Union{Nothing, BorderCollisionClassification}=nothing,
                                  period::Integer=1,
                                  transversality::Union{Nothing, Real}=nothing,
@@ -173,26 +190,40 @@ function border_scenario_predict(A_L::AbstractMatrix, A_R::AbstractMatrix;
                                  stability_tol::Float64=1e-8,
                                  transversality_tol::Float64=1e-9)
     c = classification === nothing ? border_collision_classify(A_L, A_R;
-        switching_normal=switching_normal, period=period, continuity_tol=continuity_tol,
+        switching_normal=switching_normal, jump=jump, period=period, continuity_tol=continuity_tol,
         transversality=transversality, eigen_tol=eigen_tol, stability_tol=stability_tol,
         transversality_tol=transversality_tol) : classification
     warnings = copy(c.warnings)
-    if c.status !== :ok
-        push!(warnings, "Scenario prediction is refused because the border-collision classification status is $(c.status).")
-        return BorderScenarioPrediction(status=:refused, model=:unsupported, classification=c,
-            predicted_cascade=:undetermined, inference=_bsp_prediction_inference(:unsupported, :not_applicable, nothing, nothing),
-            warnings=warnings, convention=_BORDER_SCENARIO_CONVENTION)
-    end
-
+    refuse(reason) = BorderScenarioPrediction(status=:refused, model=:unsupported, classification=c,
+        predicted_cascade=:undetermined,
+        inference=_bsp_prediction_inference(:unsupported, :not_applicable, nothing, nothing),
+        warnings=push!(warnings, reason), convention=_BORDER_SCENARIO_CONVENTION)
     n = size(c.jacobian_L, 1)
-    if n == 1
+    if n == 1 && c.status === :noncontinuous && c.transversal !== false
+        slopes = (only(c.jacobian_L), only(c.jacobian_R))
+        all(slope -> 0 < slope < 1, slopes) || return refuse(
+            "The period-adding order needs a slope between 0 and 1 on both sides of the jump; got $slopes.")
+        c.jump !== nothing && c.jump < 0 || return refuse(
+            "The period-adding order needs a map that jumps downwards, jump < 0; got jump = $(c.jump). If the " *
+            "map jumps upwards, a fixed point can exist on each side.")
         rungs = _bsp_farey_rungs(max_farey_level)
-        push!(warnings, "Scalar period-adding order is symbolic; one-sided slopes alone do not prove admissible periodicity regions.")
+        push!(warnings, "The slopes alone do not decide which periods of the order occur along a parameter.")
         return BorderScenarioPrediction(status=:ok, model=:scalar_pwl, classification=c,
             predicted_cascade=:period_adding_order, robust_chaos_verdict=:not_applicable,
             period_adding_rungs=rungs,
-            validity_region=Dict("hypotheses" => "scalar discontinuous piecewise-linear normal form with admissible offsets"),
+            validity_region=Dict("hypotheses" => "scalar map with a downward jump between two increasing " *
+                "contractions; points next to the border are mapped to the other side"),
             inference=_bsp_prediction_inference(:scalar_pwl, :not_applicable, nothing, rungs),
+            warnings=warnings, convention=_BORDER_SCENARIO_CONVENTION)
+    end
+    c.status === :ok || return refuse(
+        "Scenario prediction is refused because the border-collision classification status is $(c.status).")
+
+    if n == 1
+        return BorderScenarioPrediction(status=:ok, model=:scalar_pwl, classification=c,
+            predicted_cascade=:none, robust_chaos_verdict=:not_applicable,
+            validity_region=Dict("hypotheses" => "scalar map without a jump at the border"),
+            inference=_bsp_prediction_inference(:scalar_pwl, :not_applicable, nothing, nothing),
             warnings=warnings, convention=_BORDER_SCENARIO_CONVENTION)
     elseif n == 2
         params = _bsp_bcnf_parameters(c.jacobian_L, c.jacobian_R)
@@ -210,10 +241,7 @@ function border_scenario_predict(A_L::AbstractMatrix, A_R::AbstractMatrix;
             warnings=warnings, convention=_BORDER_SCENARIO_CONVENTION)
     end
 
-    push!(warnings, "Only scalar period-adding order and two-dimensional BCNF robust-chaos criteria are implemented.")
-    return BorderScenarioPrediction(status=:refused, model=:unsupported, classification=c,
-        predicted_cascade=:undetermined, inference=_bsp_prediction_inference(:unsupported, :not_applicable, nothing, nothing),
-        warnings=warnings, convention=_BORDER_SCENARIO_CONVENTION)
+    return refuse("Only scalar period-adding order and two-dimensional BCNF robust-chaos criteria are implemented.")
 end
 
 border_scenario_predict(point::BorderCollisionPoint; kwargs...) =
@@ -271,7 +299,8 @@ end
 
 function _bsp_default_expected_periods(prediction::BorderScenarioPrediction)
     prediction.predicted_cascade === :period_adding_order || return Int[]
-    return Int[r.period for r in prediction.period_adding_rungs]
+    # The predicted periods count iterations of the return map of the colliding cycle.
+    return Int[prediction.classification.period * r.period for r in prediction.period_adding_rungs]
 end
 
 function _bsp_is_robust_candidate(prediction::BorderScenarioPrediction)
@@ -287,15 +316,21 @@ end
 Sweep one parameter of a map and compare the result with a prediction of `border_scenario_predict`.
 
 Every parameter value starts from `initial_point`. An observed period of 0 means that no period up to `max_period` was
-found or that the orbit diverged.
+found or that the orbit diverged; `aperiodic_fraction` counts only the first case.
 
 - A robust-chaos candidate passes if the Lyapunov exponent exceeds `lyapunov_min` in at least the fraction
-  `required_chaotic_fraction` of the sweep, and the observed period is 0 in at least the same fraction. This is
-  evidence over a finite time.
-- For any other prediction the observed periods, in sweep order and without zeros and repetitions, must begin with the
-  first `required_prefix_length` entries (by default up to three) of `expected_periods` or of the predicted order. If
-  there is nothing to expect, one observed period is enough to pass.
-- If no scenario was predicted (`predicted_cascade = :none`), the status is `:refused` and no sweep is run.
+  `required_chaotic_fraction` of the sweep, and `aperiodic_fraction` is at least
+  `required_chaotic_fraction` too. This is evidence over a finite time.
+- For the period-adding order the observed periods, in sweep order and without zeros and repetitions, must contain the
+  first `required_prefix_length` entries (by default all) of the predicted order. Between two of them only periods at
+  least as large as their sum may occur, as the order demands, and no orbit may diverge. The sweep has to start where
+  the first of them occurs and be fine enough to meet all that are required. A short prefix does not distinguish
+  period adding from other sequences, such as period incrementing.
+- With `expected_periods`, which are ignored for a robust-chaos candidate, the observed periods must begin with the
+  first `required_prefix_length` entries (by default up to three) of that list.
+- `max_period` must not be below the largest period that is required.
+- If there is neither a predicted scenario nor a list of `expected_periods`, the status is `:refused` and no sweep is
+  run.
 """
 function border_scenario_verify(sys::DiscreteMap, prediction::BorderScenarioPrediction;
                                 param_index::Integer,
@@ -326,13 +361,22 @@ function border_scenario_verify(sys::DiscreteMap, prediction::BorderScenarioPred
         "lyapunov_method must be :auto, :variational or :two_trajectory; got $(repr(lyapunov_method))."))
     0 <= required_chaotic_fraction <= 1 || throw(ArgumentError(
         "required_chaotic_fraction must be in [0, 1]; got $required_chaotic_fraction."))
-    if prediction.predicted_cascade === :none
+    robust_candidate = _bsp_is_robust_candidate(prediction)
+    expected = isempty(expected_periods) ? _bsp_default_expected_periods(prediction) : collect(Int, expected_periods)
+    if !robust_candidate && isempty(expected)
         return BorderScenarioVerification(status=:refused, prediction_status=prediction.status,
             verification_kind=:not_applicable, param_values=Float64[], observed_periods=Int[],
             positive_lyapunov_fraction=NaN, aperiodic_fraction=NaN,
             matched_prefix_length=0, required_prefix_length=0, consistency_passed=false,
-            inference="No scenario was predicted (predicted_cascade = :none); there is nothing to verify.")
+            inference="No scenario was predicted (predicted_cascade = :$(prediction.predicted_cascade)) and no " *
+                      "expected_periods were given; there is nothing to verify.")
     end
+    from_prediction = isempty(expected_periods)
+    required = required_prefix_length > 0 ? Int(required_prefix_length) :
+               from_prediction ? length(expected) : min(3, length(expected))
+    longest = maximum(first(expected, required); init=0)
+    robust_candidate || longest <= max_period || throw(ArgumentError(
+        "max_period = $max_period is below the period $longest that has to be found."))
     pvals = param_steps == 1 ? [Float64(param_min)] :
             collect(range(Float64(param_min), Float64(param_max), length=Int(param_steps)))
     periods = Int[]
@@ -341,7 +385,7 @@ function border_scenario_verify(sys::DiscreteMap, prediction::BorderScenarioPred
     base = collect(Float64, base_params)
     linked = collect(Int, linked_param_indices)
     window = Int(max_period) + 1
-    robust_candidate = _bsp_is_robust_candidate(prediction)
+    escaped = 0
     # Resolved once, so that the whole sweep uses the same method.
     exponent_method = robust_candidate ?
         _resolve_map_lyapunov_method(sys, lyapunov_method,
@@ -352,8 +396,8 @@ function border_scenario_verify(sys::DiscreteMap, prediction::BorderScenarioPred
         params = inject_param(base, Int(param_index), p, linked)
         orbit = _bsp_iterate_window(sys, params, initial_point;
             transient=Int(transient), window=window, divergence_cutoff=divergence_cutoff)
-        detected = length(orbit) == window ? _detect_period(orbit, Int(max_period), precision) : 0
-        push!(periods, detected)
+        isempty(orbit) && (escaped += 1)
+        push!(periods, isempty(orbit) ? 0 : _detect_period(orbit, Int(max_period), precision))
         if robust_candidate
             estimate = _estimate_discrete_map_largest_lyapunov(
                 sys,
@@ -374,7 +418,7 @@ function border_scenario_verify(sys::DiscreteMap, prediction::BorderScenarioPred
         finite_ok = [isfinite(lyaps[i]) && lyap_statuses[i] === :ok for i in eachindex(lyaps)]
         resolved = count(identity, finite_ok)
         positive = count(i -> finite_ok[i] && lyaps[i] > lyapunov_min, eachindex(lyaps))
-        high_period = count(==(0), periods)
+        high_period = count(==(0), periods) - escaped
         denom = max(length(pvals), 1)
         positive_fraction = positive / denom
         aperiodic_fraction = high_period / denom
@@ -390,6 +434,7 @@ function border_scenario_verify(sys::DiscreteMap, prediction::BorderScenarioPred
             "positiveFraction" => positive_fraction,
             "aperiodicOrHighPeriod" => high_period,
             "aperiodicFraction" => aperiodic_fraction,
+            "escaped" => escaped,
             "lyapunovMinimum" => lyapunov_min,
             "lyapunovMethod" => String(exponent_method),
             "requiredFraction" => required_chaotic_fraction,
@@ -403,19 +448,21 @@ function border_scenario_verify(sys::DiscreteMap, prediction::BorderScenarioPred
             consistency_passed=passed, inference=inference)
     end
     observed_sequence = _bsp_positive_sequence(periods)
-    expected = isempty(expected_periods) ? _bsp_default_expected_periods(prediction) :
-               collect(Int, expected_periods)
-    required = Int(required_prefix_length)
-    required == 0 && (required = isempty(expected) ? 0 : min(3, length(expected)))
+    # Between two neighbours of the order lie only the periods made up of both.
     matched = 0
-    for i in 1:min(length(observed_sequence), length(expected))
-        observed_sequence[i] == expected[i] || break
-        matched += 1
+    for period in observed_sequence
+        matched == length(expected) && break
+        if period == expected[matched + 1]
+            matched += 1
+        else
+            from_prediction && matched > 0 && period >= expected[matched] + expected[matched + 1] || break
+        end
     end
-    passed = required == 0 ? !isempty(observed_sequence) : matched >= required
+    passed = matched >= required && !(from_prediction && escaped > 0)
     inference = passed ?
         "Observed period sequence matched $matched predicted prefix entries." :
-        "Observed period sequence matched $matched predicted prefix entries; required $required."
+        "Observed period sequence matched $matched predicted prefix entries; required $required." *
+        (from_prediction && escaped > 0 ? " The check fails if any orbit diverges; diverged orbits: $escaped." : "")
     return BorderScenarioVerification(status=:ok, prediction_status=prediction.status,
         verification_kind=:period_sequence, param_values=pvals, observed_periods=periods,
         observed_runs=runs,

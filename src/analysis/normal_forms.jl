@@ -12,9 +12,10 @@ const _CODIM2_GENERALIZED_FLIP_CONVENTION =
 const _CODIM2_BAUTIN_CONVENTION =
     "Bautin/Chenciner radial reduction: e is the r^4 coefficient in the unit-circle amplitude ratio after the first Lyapunov coefficient vanishes; e<0 and e>0 are the supercritical and subcritical radial cases."
 const _CODIM2_FOLD_FLIP_CONVENTION =
-    "Fold-flip nondegeneracy record: one simple multiplier is near +1 and one simple multiplier is near -1; gaps are reported for the nearest representatives."
+    "Fold-flip: distances of the nearest multipliers from +1 and -1; no normal form is computed."
 const _CODIM2_RESONANCE_CONVENTION =
-    "Strong-resonance nondegeneracy record: the unit-circle pair angle is checked against the requested root of unity and all reported multiplier gaps are retained."
+    "Strong resonance: distances of the nearest multiplier from the resonant value and from the unit circle; " *
+    "no normal form is computed."
 
 _normal_form_name(kind::Symbol) =
     kind === :fold ? :b : kind === :pd ? :c : kind === :ns ? :d :
@@ -440,6 +441,8 @@ _codim2_locus_kind(kind::Symbol) =
     kind === :fold_flip ? :fold_flip :
     throw(ArgumentError("Unsupported codim-2 normal-form kind $(repr(kind))."))
 
+const _CODIM2_COEFFICIENT_TOL = 1e-8
+
 function _codim2_unavailable(kind::Symbol, status::Symbol, convention::String)
     return _codim2_normal_form_result(kind, Symbol[], Float64[], :unclassified, status, convention)
 end
@@ -656,9 +659,7 @@ function _codim2_bautin_normal_form(sys::DynamicalSystem, x, params, period::Int
                                       criticality, status, convention)
 end
 
-function _codim2_fold_flip_normal_form(multipliers::AbstractVector{<:Number};
-                                       critical_tol::Float64,
-                                       coefficient_tol::Float64)
+function _codim2_fold_flip_normal_form(multipliers::AbstractVector{<:Number}; critical_tol::Float64)
     convention = _CODIM2_FOLD_FLIP_CONVENTION
     isempty(multipliers) && return _codim2_unavailable(:fold_flip, :multipliers_unavailable, convention)
     fold_gaps = abs.(multipliers .- 1)
@@ -669,11 +670,10 @@ function _codim2_fold_flip_normal_form(multipliers::AbstractVector{<:Number};
         return _codim2_unavailable(:fold_flip, :multipliers_unavailable, convention)
     fold_count = count(<=(critical_tol), fold_gaps)
     flip_count = count(<=(critical_tol), flip_gaps)
-    status = (fold_count == 1 && flip_count == 1 && fold_gap <= critical_tol &&
-              flip_gap <= critical_tol) ? :ok : :degenerate
-    criticality = status === :ok ? :nondegenerate : :degenerate
+    status = fold_count == 1 && flip_count == 1 ? :ok :
+             fold_count == 0 || flip_count == 0 ? :not_critical : :degenerate
     return _codim2_normal_form_result(:fold_flip, (:fold_gap, :flip_gap),
-                                      (fold_gap, flip_gap), criticality, status, convention)
+                                      (fold_gap, flip_gap), :unclassified, status, convention)
 end
 
 function _codim2_resonance_normal_form(kind::Symbol, multipliers::AbstractVector{<:Number};
@@ -684,12 +684,10 @@ function _codim2_resonance_normal_form(kind::Symbol, multipliers::AbstractVector
     target_root = kind === :resonance_1_1 ? 1.0 + 0.0im : -1.0 + 0.0im
     idx = argmin(abs.(multipliers .- target_root))
     m = multipliers[idx]
-    agap = abs(m - target_root)
-    rgap = abs(abs(m) - 1)
-    status = (agap <= critical_tol && rgap <= critical_tol) ? :ok : :degenerate
-    criticality = status === :ok ? :nondegenerate : :degenerate
-    return _codim2_normal_form_result(kind, (:angle_gap, :unit_circle_gap, :target_angle),
-                                      (agap, rgap, target_angle), criticality, status, convention)
+    gap = abs(m - target_root)
+    status = gap <= critical_tol ? :ok : :not_critical
+    return _codim2_normal_form_result(kind, (:multiplier_gap, :unit_circle_gap, :target_angle),
+                                      (gap, abs(abs(m) - 1), target_angle), :unclassified, status, convention)
 end
 
 """
@@ -702,21 +700,22 @@ Classify a codimension-two point of a map or Poincaré map.
 - `:generalized_flip`: fifth-order coefficient, for one-dimensional maps only; otherwise `:reduction_unavailable`.
 - `:bautin`: radial fourth-order coefficient, fitted to map values in four directions around the point. If the
   directions differ by more than 5 %, the status is `:reduction_unavailable`.
-- `:fold_flip`, `:resonance_1_1`, `:resonance_1_2`: no normal form is computed. `coefficients` holds the distances of
-  the given `multipliers` from their critical values, and `:ok` means only that these are within `critical_tol`.
+- `:fold_flip`, `:resonance_1_1`, `:resonance_1_2`: no normal form is computed, so `criticality` is `:unclassified`.
+  `coefficients` holds the distances of the given `multipliers` from their critical values, and `:ok` means only that
+  these are within `critical_tol`, otherwise the status is `:not_critical`. Without `multipliers` the status is
+  `:multipliers_unavailable`.
 
 The first three need a point where the coefficient of `map_normal_form` vanishes to within `coefficient_tol`,
-otherwise the status is `:not_codim2`. Points from `codim2_special_points` are not corrected and often fail this.
-`:degenerate` means that the computed coefficient is itself within `coefficient_tol` of zero or, for the last three
-kinds, that the distances are too large; without `multipliers` these kinds give `:multipliers_unavailable`. For the
-other statuses see `map_normal_form`.
+otherwise the status is `:not_codim2`. `:degenerate` means that the computed coefficient is itself within
+`coefficient_tol` of zero or, for `:fold_flip`, that more than one multiplier is within `critical_tol` of +1 or of -1.
+For the other statuses see `map_normal_form`.
 """
 function codim2_normal_form(sys::DynamicalSystem, kind::Symbol, state::AbstractVector,
                             params::AbstractVector; period::Int=1,
                             multipliers::AbstractVector{<:Number}=ComplexF64[],
                             normal_form_fd_step::Float64=3e-3,
                             critical_tol::Float64=1e-4,
-                            coefficient_tol::Float64=1e-8,
+                            coefficient_tol::Float64=_CODIM2_COEFFICIENT_TOL,
                             singular_tol::Float64=1e-9,
                             resonance_tol::Float64=1e-6,
                             eigenvector_tol::Float64=1e-8,
@@ -735,9 +734,7 @@ function codim2_normal_form(sys::DynamicalSystem, kind::Symbol, state::AbstractV
         "Codim-2 normal-form kind must be one of $(join(_CODIM2_SPECIAL_POINT_KINDS, ", ")); got $(repr(kind))."))
 
     if kind === :fold_flip
-        return _codim2_fold_flip_normal_form(multipliers;
-                                             critical_tol=critical_tol,
-                                             coefficient_tol=coefficient_tol)
+        return _codim2_fold_flip_normal_form(multipliers; critical_tol=critical_tol)
     elseif kind in (:resonance_1_1, :resonance_1_2)
         return _codim2_resonance_normal_form(kind, multipliers;
                                              critical_tol=critical_tol)

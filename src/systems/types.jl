@@ -893,8 +893,8 @@ end
 
 A point of a connecting-orbit curve at which one of the test functions of the library changes sign.
 
-Some test functions differ from the published ones, so a detected point is a candidate that needs an independent
-check.
+The test functions are evaluated on a truncated orbit and compared between samples, so a detected point is a candidate
+that needs an independent check.
 
 # Fields
 - `kind`, `label`: code of the test function and its name, see `homoclinic_special_point_label`.
@@ -928,8 +928,10 @@ Curve of connecting orbits in two parameters.
 - `saddles`, `target_saddles`: source and target equilibrium or cycle phase point, one column per sample; equal for
   a homoclinic orbit.
 - `test_functions`, `test_statuses`: value and status per test and sample: `:available`, `:unavailable` (the
-  eigenvalues do not allow the test, value `NaN`) or `:degenerate` (complex leading eigenvalues in a flip test).
-- `special_points`: sign changes of the test functions; empty for `:saddle_cycle` and `:cycle_connection`.
+  eigenvalues do not allow the test, value `NaN`) or `:degenerate` (flip test where the leading eigenvalue is
+  complex or where another real eigenvalue has just become the leading one).
+- `special_points`: events of the test functions, see `homoclinic_special_point_label`; empty for `:saddle_cycle` and
+  `:cycle_connection`.
 - `orbits`: selected orbits.
 - `residuals`: residual norm of the boundary-value problem.
 - `corrector_paths`: `:newton`, or `:fallback` if the damped pseudo-inverse iteration was needed.
@@ -1172,8 +1174,8 @@ Reduced coefficients or test values of a codimension-two point of a map.
 - `coefficient_names`, `coefficients`: names and values in the same order. Cusp, generalised flip and Bautin points
   have a normal-form coefficient. Fold-flip and resonance points only have the distances of the multipliers from
   their critical values.
-- `criticality`: class given by the sign of the coefficient, or `:unclassified`. For fold-flip and resonance points
-  `:nondegenerate` says only that the multipliers are close enough to their critical values.
+- `criticality`: class given by the sign of the coefficient, or `:unclassified`. Fold-flip and resonance
+  points are always `:unclassified`.
 - `status`: `:ok`, `:degenerate`, or the reason why the reduction is missing.
 - `convention`: definition of the coefficients.
 """
@@ -1611,7 +1613,10 @@ near the collision. For chaos see `border_scenario_predict`.
 - `companion_admissible`: `nothing`, because the Jacobians do not decide it.
 - `transversality_measure`, `transversal`: change of the guard per unit of the parameter, and whether it is
   not zero.
-- `continuous`, `continuity_residual`, `continuity_tolerance`: test of the continuity of the map at the border.
+- `continuous`, `continuity_residual`, `continuity_tolerance`: test of the continuity of the map at the border. The
+  residual is the larger of the mismatch of the Jacobians and the magnitude of `jump`.
+- `jump`: jump of the map at the border, signed for a scalar map, see `border_collision_classify`. A value of 0
+  can also mean that a difference was found but not confirmed as a jump; `nothing` means that it was not measured.
 - `generic`: whether all conditions of the classification hold.
 - `inference`, `warnings`, `convention`: explanation in words, problems, and sign conventions.
 """
@@ -1655,6 +1660,7 @@ struct BorderCollisionClassification
     continuous::Union{Nothing, Bool}
     continuity_residual::Union{Nothing, Float64}
     continuity_tolerance::Float64
+    jump::Union{Nothing, Float64}
 
     generic::Bool
 
@@ -1699,6 +1705,7 @@ function BorderCollisionClassification(;
         continuous::Union{Nothing, Bool}=nothing,
         continuity_residual::Union{Nothing, Real}=nothing,
         continuity_tolerance::Real=NaN,
+        jump::Union{Nothing, Real}=nothing,
         generic::Bool=false,
         jacobian_L::AbstractMatrix=Matrix{Float64}(undef, 0, 0),
         jacobian_R::AbstractMatrix=Matrix{Float64}(undef, 0, 0),
@@ -1723,7 +1730,7 @@ function BorderCollisionClassification(;
         collect(ComplexF64, companion_multipliers),
         transversal, transversality_measure === nothing ? nothing : Float64(transversality_measure),
         continuous, continuity_residual === nothing ? nothing : Float64(continuity_residual),
-        Float64(continuity_tolerance),
+        Float64(continuity_tolerance), jump === nothing ? nothing : Float64(jump),
         generic,
         Matrix{Float64}(jacobian_L), Matrix{Float64}(jacobian_R),
         String(inference), collect(String, warnings), String(convention))
@@ -1816,8 +1823,7 @@ Expected dynamics beyond a border collision, see `border_scenario_predict`.
   `:byg_trapping_candidate` (trapping inequality only), `:inside_bcnf_rc_wedge`, `:outside_bcnf_rc` or
   `:not_applicable`.
 - `robust_chaos_conditions`, `validity_region`: evaluated inequalities, and the assumptions of the prediction.
-- `period_adding_rungs`: the period-adding order. It is a result for discontinuous maps of one variable, so for a
-  continuous map it only lists possible itineraries.
+- `period_adding_rungs`: the period-adding order, for a map of one variable with a jump at the border.
 - `inference`, `warnings`, `convention`: explanation in words, problems, and version of the conventions.
 """
 struct BorderScenarioPrediction
@@ -1866,7 +1872,8 @@ Comparison of a parameter sweep with a `BorderScenarioPrediction`.
 - `param_values`, `observed_periods`: swept values and detected periods; `0` means none found or diverged.
 - `observed_runs`: consecutive samples with equal period. For chaos the last entry is a Lyapunov summary.
 - `lyapunov_exponents`, `lyapunov_statuses`: exponents per iteration and their estimation statuses.
-- `positive_lyapunov_fraction`, `aperiodic_fraction`: fractions of all samples; `NaN` if not applicable.
+- `positive_lyapunov_fraction`, `aperiodic_fraction`: fractions of all samples; `NaN` if not applicable. Diverged
+  orbits do not count as aperiodic.
 - `matched_prefix_length`, `required_prefix_length`: number of leading periods that agree with the expected
   sequence, and the number needed.
 - `inference`, `warnings`: explanation in words, and problems.

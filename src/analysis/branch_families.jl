@@ -169,17 +169,28 @@ function _branch_family_overlap(a::_BranchFamilySignature, b::_BranchFamilySigna
 end
 
 function _branch_family_sample_distance(a::_BranchFamilySample, b::_BranchFamilySample)
-    length(a.canonical_orbit) == length(b.canonical_orbit) || return Inf
     raw = norm(a.canonical_orbit .- b.canonical_orbit) / sqrt(length(a.canonical_orbit))
     return raw / max(a.scale, b.scale, 1.0)
 end
 
+# Repeats every point of the sorted orbit `count` times, so that orbits of different period have the same length.
+function _branch_family_repeat(signature::_BranchFamilySignature, count::Int)
+    count == 1 && return signature.samples
+    return map(signature.samples) do sample
+        points = reshape(sample.canonical_orbit, :, signature.period)
+        _BranchFamilySample(sample.param, vec(repeat(points, inner=(1, count))), sample.scale)
+    end
+end
+
 function _branch_family_distance(a::_BranchFamilySignature, b::_BranchFamilySignature)
     (isempty(a.samples) || isempty(b.samples)) && return Inf
+    common = lcm(a.period, b.period)
+    samples_a = _branch_family_repeat(a, common ÷ a.period)
+    samples_b = _branch_family_repeat(b, common ÷ b.period)
     distances = Float64[]
-    for sa in a.samples
+    for sa in samples_a
         best = Inf
-        for sb in b.samples
+        for sb in samples_b
             best = min(best, _branch_family_sample_distance(sa, sb))
         end
         isfinite(best) && push!(distances, best)
@@ -214,11 +225,12 @@ end
 
 Group continuation branches whose orbits lie close together into families, in the order of `branches`.
 
-Each branch is sampled at up to `sample_count` points. Two branches match if their parameter ranges overlap
-by at least `min_overlap_fraction` of the shorter range and the median distance between their orbits is at most
-`distance_tolerance`. This is the root-mean-square distance divided by the span of the orbit, or by 1 if the span
-is smaller. Branches of different period never match, even with `same_period_only=false`. `params` is required for
-a map.
+Each branch is sampled at up to `sample_count` points. Two branches match if their parameter ranges overlap by at
+least `min_overlap_fraction` of the shorter range and the median distance between their orbits is at most
+`distance_tolerance`. This is the root-mean-square distance divided by the span of the orbit, or by 1 if the span is
+smaller. With `same_period_only=false`, branches of different period are compared too, with each orbit repeated up to
+the least common multiple of the periods, so that a period-doubled branch can match its parent. `params` is required
+for a map.
 """
 function branch_family_assignments(sys::DynamicalSystem,
                                    branches::AbstractVector{<:BranchResult};

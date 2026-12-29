@@ -51,7 +51,7 @@ function _bcb_continuity_residual(D::AbstractMatrix, switching_normal, tol::Floa
         return (residual, residual <= tol)
     end
 
-    n == 1 && return (0.0, true)                 # always rank one, so a jump goes unnoticed
+    n == 1 && return (0.0, true)                 # always rank one
     svals = svdvals(Matrix{Float64}(D))
     isempty(svals) && return (0.0, true)
     residual = (length(svals) >= 2 ? svals[2] : 0.0) / max(svals[1], 1.0)
@@ -87,8 +87,8 @@ function _bcb_inference(scenario::Symbol, status::Symbol, classification_period:
                         stable_L, stable_R, companion_exists, companion_stable)
     disclaimer = "Stability is reported separately; no chaos, robust chaos, period-adding, or " *
                  "torus-creation verdict is inferred from spectral radius."
-    status === :noncontinuous && return "The map is not continuous at the switching manifold " *
-        "(the rank-one continuity condition failed); border-collision classification is defined " *
+    status === :noncontinuous && return "The map is not continuous at the switching manifold: its " *
+        "values or its Jacobians on the two sides do not match. Border-collision classification is defined " *
         "only for continuous piecewise-smooth maps and is therefore not issued. " * disclaimer
     status === :nontransversal && return "The border crossing is not transverse, so a generic " *
         "border-collision scenario is not issued. " * disclaimer
@@ -144,13 +144,17 @@ is negative and on the side where it is positive. The signs of two products deci
 - `det(I + A_L) det(I + A_R)`: negative if a companion cycle of twice the period appears.
 
 A scenario is given only for status `:ok`; the other statuses are explained at `BorderCollisionClassification`.
-Continuity is tested on the Jacobians alone: `A_L - A_R` must have rank one, with rows parallel to `switching_normal`
-if it is given. A jump of the map itself is not detected. Stability is reported separately. For chaos after the
-collision see `border_scenario_predict`.
+For a continuous map, `A_L - A_R` has rank one, with rows parallel to `switching_normal`. This is tested, but it does
+not reveal every jump and is always true for a scalar map; `border_collision_at_cycle` and `border_collision_points`
+also measure the `jump`. Stability is reported separately. For chaos after the collision see
+`border_scenario_predict`.
 
 # Keyword arguments
 Selected keywords:
 - `switching_normal`: gradient of the guard at the colliding point.
+- `jump`: distance between the images of the two sides of the border, divided by their norm if that is above 1. For a
+  scalar map it is signed: image on the positive side minus image on the negative side, along `switching_normal`. A
+  magnitude above `continuity_tol` gives the status `:noncontinuous`; `nothing` means that it was not measured.
 - `transversality`: rate of change of the guard with the parameter. Up to `transversality_tol` in magnitude the status
   is `:nontransversal`; without it the crossing is not tested.
 - `period`: period of the cycle, only recorded in the result.
@@ -162,6 +166,7 @@ Selected keywords:
 """
 function border_collision_classify(A_L::AbstractMatrix, A_R::AbstractMatrix;
                                     switching_normal=nothing,
+                                    jump::Union{Nothing, Real}=nothing,
                                     period::Integer=1,
                                     transversality::Union{Nothing, Real}=nothing,
                                     continuity_tol::Float64=1e-8,
@@ -221,6 +226,13 @@ function border_collision_classify(A_L::AbstractMatrix, A_R::AbstractMatrix;
 
     residual, continuous = _bcb_continuity_residual(AL - AR, switching_normal, continuity_tol)
     normal_usable = switching_normal === nothing || continuous !== nothing
+    if normal_usable && jump !== nothing
+        residual = max(residual, abs(Float64(jump)))
+        continuous = continuous && abs(jump) <= continuity_tol
+    end
+    n == 1 && jump === nothing &&
+        push!(warnings, "The slopes of a scalar map cannot reveal a jump at the border and no `jump` was given or " *
+                        "could be measured; continuity is assumed.")
     !normal_usable &&
         push!(warnings, "The supplied switching normal must be a finite, nonzero vector with " *
                         "one entry per state dimension.")
@@ -283,7 +295,7 @@ function border_collision_classify(A_L::AbstractMatrix, A_R::AbstractMatrix;
         companion_multipliers=companion_multipliers,
         transversal=transversal, transversality_measure=transversality,
         continuous=continuous, continuity_residual=residual, continuity_tolerance=continuity_tol,
-        generic=generic, jacobian_L=AL, jacobian_R=AR,
+        jump=jump, generic=generic, jacobian_L=AL, jacobian_R=AR,
         inference=inference, warnings=warnings)
 end
 
@@ -420,6 +432,34 @@ function _bcb_phase_jacobian(sys::DiscreteMap, state::AbstractVector, params::Ab
                         collect(Float64, state), fd_step)
 end
 
+# Limit of three values whose differences shrink by a constant factor (Aitken's delta-squared extrapolation).
+function _geometric_limit(first, second, third)
+    ratio = first == second ? 0.0 : clamp((third - second) / (second - first), 0.0, 0.9)
+    return third + (third - second) * ratio / (1 - ratio)
+end
+
+# Jump of the map at the border point `x`, relative to the size of the images: the difference between the images of two
+# points on either side, extrapolated to distance zero. For a scalar map it has the sign of the change along `grad`.
+# This is exact for a jump plus one power of the distance, which includes a root. The extrapolated value is used if two
+# extrapolations agree within 10 % and it is above 1 % of the last difference. Otherwise the jump is the last difference
+# if that is more than half of the largest one, and 0 if not. `nothing` if the points do not lie on different sides.
+function _bcb_jump(F, guard, x::AbstractVector, grad::AbstractVector)
+    direction = grad ./ norm(grad)
+    gaps = map((1e-7, 1e-8, 1e-9, 1e-10) .* max(1.0, norm(x))) do δ
+        below, above = x .- δ .* direction, x .+ δ .* direction
+        guard(below) < 0 < guard(above) || return nothing
+        image_below, image_above = F(below), F(above)
+        return (image_above .- image_below) ./ max(norm(image_below), norm(image_above), 1.0)
+    end
+    all(gap -> gap !== nothing && all(isfinite, gap), gaps) || return nothing
+    coarse, jump = _geometric_limit.(gaps[1:3]...), _geometric_limit.(gaps[2:4]...)
+    if norm(jump) <= 0.01 * norm(gaps[4]) || norm(jump .- coarse) > 0.1 * norm(jump)
+        norm(gaps[4]) > 0.5 * maximum(norm, gaps) || return 0.0
+        jump = gaps[4]
+    end
+    return length(x) == 1 ? dot(direction, jump) : norm(jump)
+end
+
 # --- cycle-level classification ---
 
 function _bcb_reconstruct_orbit(sys::DiscreteMap, seed::AbstractVector, params::AbstractVector,
@@ -529,7 +569,9 @@ function _bcb_cycle_return_jacobians(sys::DiscreteMap, orbit::AbstractVector, pa
     A_pos, r_pos, ok_pos = _bcb_one_sided_jacobian(Fstep, x_border, grad, +1;
         base_delta=jacobian_base_delta, steps=jacobian_steps, rel_tol=jacobian_rel_tol,
         guard=guard)
-    (A_neg === nothing || A_pos === nothing) && return (nothing, nothing, grad, false, r_neg, r_pos, 0.0)
+    failed(r_linked) = (A_L=nothing, A_R=nothing, grad=grad, converged=false, r_neg=r_neg, r_pos=r_pos,
+                        r_linked=r_linked, jump=nothing)
+    (A_neg === nothing || A_pos === nothing) && return failed(0.0)
 
     interior_neg = Dict{Int, Matrix{Float64}}()
     interior_pos = Dict{Int, Matrix{Float64}}()
@@ -547,7 +589,7 @@ function _bcb_cycle_return_jacobians(sys::DiscreteMap, orbit::AbstractVector, pa
             J, r_side, ok = _bcb_one_sided_jacobian(Fstep, l_border, l_grad, side;
                 base_delta=jacobian_base_delta, steps=jacobian_steps, rel_tol=jacobian_rel_tol,
                 guard=lguard)
-            J === nothing && return (nothing, nothing, grad, false, r_neg, r_pos, Inf)
+            J === nothing && return failed(Inf)
             sided[side] = J
             linked_converged &= ok
             r_linked = max(r_linked, r_side)
@@ -571,7 +613,8 @@ function _bcb_cycle_return_jacobians(sys::DiscreteMap, orbit::AbstractVector, pa
         A_R = Jp * A_R
     end
     converged = ok_neg && ok_pos && linked_converged
-    return (A_L, A_R, grad, converged, r_neg, r_pos, r_linked)
+    jump = _bcb_jump(_normal_form_map(sys, params, q), guard, x_border, grad)
+    return (; A_L, A_R, grad, converged, r_neg, r_pos, r_linked, jump)
 end
 
 function _bcb_classify_located_cycle(sys::DiscreteMap, orbit::AbstractVector, params::AbstractVector,
@@ -589,7 +632,7 @@ function _bcb_classify_located_cycle(sys::DiscreteMap, orbit::AbstractVector, pa
     itinerary[colliding_phase] = 0
 
     linked = get(located, :linked, Tuple{Int, Int, Int, Int, Int}[])
-    A_L, A_R, grad, jac_converged, r_neg, r_pos, r_linked = _bcb_cycle_return_jacobians(
+    (; A_L, A_R, grad, converged, r_neg, r_pos, r_linked, jump) = _bcb_cycle_return_jacobians(
         sys, orbit, params, event, comp, colliding_phase;
         jacobian_base_delta=jacobian_base_delta, jacobian_steps=jacobian_steps,
         jacobian_rel_tol=jacobian_rel_tol, events=events, linked=linked)
@@ -607,6 +650,7 @@ function _bcb_classify_located_cycle(sys::DiscreteMap, orbit::AbstractVector, pa
     end
 
     extra = String[]
+    jump === nothing && push!(extra, "The jump of the map at the border could not be measured.")
     side_name(s) = s > 0 ? "guard-positive" : "guard-negative"
     for (phase, ei, lcomp, s_neg, s_pos) in linked
         push!(extra, s_neg == s_pos ?
@@ -617,17 +661,17 @@ function _bcb_classify_located_cycle(sys::DiscreteMap, orbit::AbstractVector, pa
             "collision; each return Jacobian takes that phase's Jacobian from the side it occupies " *
             "($(side_name(s_neg)) with A_L, $(side_name(s_pos)) with A_R).")
     end
-    jac_converged || push!(extra, "One-sided return Jacobians did not fully converge under " *
+    converged || push!(extra, "One-sided return Jacobians did not fully converge under " *
         "δ-refinement (residuals: negative=$(round(r_neg, sigdigits=3)), positive=$(round(r_pos, sigdigits=3))" *
         (isempty(linked) ? ")." : ", linked phases=$(round(r_linked, sigdigits=3)))."))
 
-    classification = border_collision_classify(A_L, A_R; switching_normal=grad, period=q,
+    classification = border_collision_classify(A_L, A_R; switching_normal=grad, jump=jump, period=q,
         transversality=transversality, continuity_tol=continuity_tol, eigen_tol=eigen_tol,
         stability_tol=stability_tol, transversality_tol=transversality_tol, extra_warnings=extra)
 
     return BorderCollisionPoint(param, orbit, colliding_phase, itinerary, event.name, comp,
                                 located.guard_values, q, classification,
-                                refine_converged && jac_converged && classification.status === :ok)
+                                refine_converged && converged && classification.status === :ok)
 end
 
 """
@@ -735,14 +779,16 @@ end
 
 # Every midpoint is solved from the interpolated state and then from both ends of the bracket, because a Newton step
 # with finite differences across the border can stall. A solution counts only if it has the full period, begins at the
-# same phase and lies near the seed, so that another cycle is not followed. The better end of the branch step is the
-# fallback. `brackets` lists the successive (p_lo, orbit_lo, p_hi, orbit_hi).
+# same phase and lies near the seed. The fallback is the better end of the branch step. If `on_border`, a (parameter,
+# orbit) exactly on the border, is given, it is the result. `brackets` lists the successive (p_lo, orbit_lo, p_hi,
+# orbit_hi).
 function _bcb_refine_crossing(sys::DiscreteMap, event::SwitchingEvent, comp::Int,
                               base::Vector{Float64}, param_index::Int, linked::Vector{Int},
                               period::Int, p_lo::Float64, p_hi::Float64,
                               x_lo::Vector{Float64}, x_hi::Vector{Float64}, phi_lo::Float64;
                               iterations::Int, tol::Float64, max_iter::Int,
-                              fd_step::Float64, endpoint_orbits=nothing, phi_hi::Float64=NaN)
+                              fd_step::Float64, endpoint_orbits=nothing, phi_hi::Float64=NaN,
+                              on_border=nothing)
     t_lo, t_hi = 0.0, 1.0
     phi_low = phi_lo
     best = nothing
@@ -763,6 +809,7 @@ function _bcb_refine_crossing(sys::DiscreteMap, event::SwitchingEvent, comp::Int
             push!(brackets, (p_lo, orbit_lo, p_hi, orbit_hi))
         end
     end
+    on_border === nothing || ((best, best_abs) = (on_border, 0.0))
     dim = sys.dim
     p_prev = NaN
     for _ in 1:iterations
@@ -848,7 +895,8 @@ Find and classify the border collisions along a branch of a continuous piecewise
 
 A collision is a change of sign, between two branch points, of the guard value at the phase nearest to the border. It
 is refined by bisection in the parameter, where the cycle is solved again at every step, and classified as in
-`border_collision_at_cycle`. The slope of the guard value between the two points is the transversality measure.
+`border_collision_at_cycle`. The slope of the guard value between the two points is the transversality
+measure. A branch that ends on the border gives no collision there.
 
 Another phase may lie on a border at the same time. It is accepted if the side it occupies before and after the
 collision can be established, otherwise the status is `:multiple_border_phases`. If two borders are crossed together
@@ -924,21 +972,23 @@ function border_collision_points(sys::DiscreteMap, branch::BranchResult, base_pa
                 phi[i] = _bcb_nearest_border_value(orbits[i], event, comp, local_params)
             end
             for i in 1:(n - 1)
-                (isfinite(phi[i]) && isfinite(phi[i + 1])) || continue
-                opposite = (phi[i] < 0 && phi[i + 1] > 0) || (phi[i] > 0 && phi[i + 1] < 0)
-                opposite || continue
+                # Samples exactly on the border belong to the interval around them.
+                next = findnext(!iszero, phi, i + 1)
+                next === nothing && break
+                sign(phi[i]) * sign(phi[next]) < 0 || continue
                 seed_lo = orbits[i][1]
-                seed_hi = orbits[i + 1][1]
+                seed_hi = orbits[next][1]
                 refined = _bcb_refine_crossing(sys, event, comp, base, param_index, linked, period,
-                    params[i], params[i + 1], seed_lo, seed_hi, phi[i];
+                    params[i], params[next], seed_lo, seed_hi, phi[i];
                     iterations=refine_iterations, tol=tol,
                     max_iter=max_iter, fd_step=fd_step,
-                    endpoint_orbits=(orbits[i], orbits[i + 1]), phi_hi=phi[i + 1])
+                    endpoint_orbits=(orbits[i], orbits[next]), phi_hi=phi[next],
+                    on_border=next > i + 1 ? (params[i + 1], orbits[i + 1]) : nothing)
                 refined === nothing && continue
                 p_star, orbit_star = refined.param, refined.orbit
                 local_params = inject_param(base, param_index, p_star, linked)
-                span = params[i + 1] - params[i]
-                transversality = span == 0 ? nothing : (phi[i + 1] - phi[i]) / span
+                span = params[next] - params[i]
+                transversality = span == 0 ? nothing : (phi[next] - phi[i]) / span
                 params_at = p -> inject_param(base, param_index, isnan(p) ? p_star : p, linked)
                 side_hint = (entry, primary) -> _bcb_linked_sides(entry, primary, refined.brackets,
                     touch_events, params_at, orbit_star, tol)
@@ -971,12 +1021,12 @@ function border_collision_points(sys::DiscreteMap, branch::BranchResult, base_pa
                 # refusals stand.
                 if point.classification.status === :noncontinuous
                     lo_params = inject_param(base, param_index, params[i], linked)
-                    hi_params = inject_param(base, param_index, params[i + 1], linked)
+                    hi_params = inject_param(base, param_index, params[next], linked)
                     for (k, l) in pairs(located.linked)
                         l[4] == l[5] && continue
                         alt = _bcb_relink(orbit_star, local_params, touch_events, located, k)
                         g_lo = _bcb_guard_components(touch_events[l[2]], orbits[i][l[1]], lo_params)[l[3]]
-                        g_hi = _bcb_guard_components(touch_events[l[2]], orbits[i + 1][l[1]], hi_params)[l[3]]
+                        g_hi = _bcb_guard_components(touch_events[l[2]], orbits[next][l[1]], hi_params)[l[3]]
                         alt_point = classify(alt, span == 0 ? nothing : (g_hi - g_lo) / span)
                         if alt_point.classification.status === :ok
                             point = alt_point

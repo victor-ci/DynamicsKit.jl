@@ -384,8 +384,8 @@ function _atlas_branch_switching_followups(sys::DynamicalSystem,
             duplicate = 0
             for branch in branches
                 length(new_records) >= max_new && break
-                if _is_duplicate_branch(branch, existing, 5e-3, 0.75) ||
-                   _atlas_branch_overlap_duplicate(branch, existing, 5e-3, 0.75)
+                if _atlas_branch_overlap_duplicate(sys, branch, existing, base_params,
+                                                   cont_config.linked_param_indices; kwargs...)
                     duplicate += 1
                     continue
                 end
@@ -613,8 +613,12 @@ function _atlas_attempt_window_recovery(sys::DynamicalSystem,
         )))
 
         for branch in branches
-            existing = [record.branch for record in vcat(branch_records, new_records)]
-            _is_duplicate_branch(branch, existing, 5e-3, 0.75) && continue
+            records = vcat(branch_records, new_records)
+            # Coverage is counted per window, so an orbit known in another window is kept.
+            same_window = [record.branch for record in records if record.window_id == parent_window.id]
+            _atlas_branch_overlap_duplicate(sys, branch, same_window, base_params, cont_config.linked_param_indices;
+                                            solver=solver, reltol=reltol, abstol=abstol,
+                                            min_crossing_time=min_crossing_time) && continue
             branch, auto_refine_diag = _atlas_maybe_auto_refine_branch(
                 sys,
                 branch,

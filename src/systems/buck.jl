@@ -1,41 +1,42 @@
+const _BUCK_R = 1.6        # Ω
+const _BUCK_C = 39.1e-6    # F
+
+# Time until the comparator opens the switch, for a constant output voltage. Negative if the current starts above the
+# reference, so that the switch does not close, and Inf if the output voltage keeps the current from rising.
+function _buck_on_time(x, p, L)
+    V, I = x[1], x[2]
+    Iref, Ein = p[1], p[2]
+    I >= Iref && return L * (Iref - I) / Ein    # only the sign matters
+    tn = L * (Iref - I) / (Ein - V)
+    return V < Ein ? tn : oftype(tn, Inf)
+end
+
 function _buck_rule(x, p; L=2.2e-6, T=1/0.5e6)
     Vn, In = x[1], x[2]
     Iref, Ein = p[1], p[2]
-
-    R = 1.6
-    C = 39.1e-6
-
-    # Time to reach Iref with the switch closed, for a constant output voltage.
-    tn = L * (Iref - In) / (Ein - Vn)
+    R, C = _BUCK_R, _BUCK_C
+    on_time = _buck_on_time(x, p, L)
 
     a = -1 / (2 * R * C)
     b = sqrt(1 / (L * C) - 1 / (4 * R^2 * C^2))
-    c1 = In - Ein / R
-    c2 = (1 / b) * ((Ein - Vn) / L - a * (In - Ein / R))
     c3 = Vn - Ein
     c4 = (a / b) * (Vn + Ein) + In / (b * C)
-    k1 = Iref
-    Vc0 = exp(a * tn) * (c3 * cos(b * tn) + c4 * sin(b * tn)) + Ein
-    k2 = (-1 / (b * L)) * (Vc0 + a * L * Iref)
 
-    if tn >= T
+    if on_time >= T
+        c1 = In - Ein / R
+        c2 = (1 / b) * ((Ein - Vn) / L - a * (In - Ein / R))
         In_next = exp(a * T) * (c1 * cos(b * T) + c2 * sin(b * T)) + Ein / R
         Vn_next = exp(a * T) * (c3 * cos(b * T) + c4 * sin(b * T)) + Ein
     else
-        In_next = exp(a * (T - tn)) * (k1 * cos(b * (T - tn)) + k2 * sin(b * (T - tn)))
-        Vn_next = -L * exp(a * (T - tn)) * ((k1 * a + k2 * b) * cos(b * (T - tn)) + (k2 * a - k1 * b) * sin(b * (T - tn)))
+        tn, k1 = on_time > 0 ? (on_time, Iref) : (zero(on_time), In)
+        Vc0 = exp(a * tn) * (c3 * cos(b * tn) + c4 * sin(b * tn)) + Ein
+        k2 = (-1 / (b * L)) * (Vc0 + a * L * k1)
+        off = T - tn
+        In_next = exp(a * off) * (k1 * cos(b * off) + k2 * sin(b * off))
+        Vn_next = -L * exp(a * off) * ((k1 * a + k2 * b) * cos(b * off) + (k2 * a - k1 * b) * sin(b * off))
     end
 
     SVector(Vn_next, In_next)
-end
-
-function _buck_switching_time_guard(x, p; L=2.2e-6, T=1/0.5e6)
-    Vn, In = x[1], x[2]
-    Iref, Ein = p[1], p[2]
-    denom = Ein - Vn
-    denom == 0 && return Inf
-    tn = L * (Iref - In) / denom
-    return tn - T
 end
 
 """
@@ -51,9 +52,12 @@ reference (A) and input voltage (V). The load `R = 1.6 Ω` and the capacitor `C 
     t_on = L (Iref - I)/(Ein - V)
 
 The formula for `t_on` treats the output voltage as constant while the switch is closed, and the current is
-then set to `Iref`. The switch stays closed for the whole period when `t_on >= T`. A state with `I > Iref`
-gives a negative `t_on`, which only `buck_converter_description` clamps at zero. The filter must be
-underdamped, `L < 4R²C`.
+then set to `Iref`. The switch stays open for the whole period if the period starts with `I >= Iref`. Otherwise it stays
+closed for the whole period if `t_on >= T` or `V >= Ein`. Because the current is set to `Iref`, the map jumps at
+`t_on = T`, so a border collision there is `:noncontinuous`. The switching events are the borders `t_on = T` and
+`t_on = 0`.
+
+The filter must be underdamped, `L < 4R²C`; `buck_converter_description` has no such limit.
 
 At `Ein = 5` period 2 appears near `Iref = 2.1` and chaos near 2.7.
 
@@ -65,12 +69,21 @@ At `Ein = 5` period 2 appears near `Iref = 2.1` and chaos near 2.7.
 function buck_converter(; L::Float64=2.2e-6, T::Float64=1/0.5e6)
     (L > 0 && T > 0) ||
         throw(ArgumentError("buck_converter requires positive circuit constants: L=$L, T=$T."))
+    L < 4 * _BUCK_R^2 * _BUCK_C || throw(ArgumentError(
+        "buck_converter requires an underdamped filter, L < 4R²C = $(4 * _BUCK_R^2 * _BUCK_C); got L=$L."))
     f = (x, p) -> _buck_rule(x, p; L=L, T=T)
     events = [
         SwitchingEvent(
             "switch-time-period-border",
-            (x, p) -> _buck_switching_time_guard(x, p; L=L, T=T);
+            (x, p) -> _buck_on_time(x, p, L) - T;
             description="Switching time tn reaches the clock period T; the map changes between switched and unswitched cycles.",
+            tolerance=1e-9,
+            scale=T
+        ),
+        SwitchingEvent(
+            "switch-time-lower-border",
+            (x, p) -> _buck_on_time(x, p, L);
+            description="The current is already at the reference at the clock edge.",
             tolerance=1e-9,
             scale=T
         )

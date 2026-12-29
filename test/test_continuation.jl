@@ -1120,6 +1120,8 @@
         @test length(sig_b.sample_states) >= 3
         # Should NOT be classified as duplicates with reasonable state tolerance.
         @test !DynamicsKit._is_duplicate_signature(sig_a, [sig_b], 1e-6, 0.1)
+        @test !is_duplicate_branch(branch_a, [branch_b], 1e-6, 0.1)
+        @test is_duplicate_branch(branch_a, [branch_b, branch_a], 1e-6, 0.1)
     end
 
     @testset "Phase 2: period-N continuation rejects period < 1" begin

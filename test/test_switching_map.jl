@@ -212,17 +212,12 @@ using StaticArrays
         @test sys_gen.dim         == 2
         @test sys_gen.param_names == [:Iref, :Ein]
         @test sys_gen.name        == "Buck Converter"
-        @test length(switching_events(sys_gen)) == 1
+        @test [event.name for event in switching_events(sys_gen)] ==
+              [event.name for event in switching_events(sys_hand)]
 
         # Grid of (x, p) covering normal operation (tn ∈ (0, T)) and the
-        # tn ≥ T rail (comparator never trips → full ON period).
-        #
-        # NOTE: the original buck_converter uses un-clamped tn even when
-        # tn < 0 (I > Iref), which effectively runs the ON-phase in negative
-        # time.  The generated switching_map clamps durations to [0, T] per
-        # boost convention, so the two models differ for tn < 0; those cases
-        # are intentionally excluded from this parity test.  Normal operation
-        # and the tn ≥ T rail are algebraically identical.
+        # tn ≥ T rail (comparator never trips → full ON period), V ≥ Ein
+        # (likewise) and I > Iref (the switch stays open).
         L = 2.2e-6; T = 1/0.5e6
         normal_cases = [
             (SVector(5.0, 0.5), [0.8, 10.0]),   # tn ≈ 1.3e-7 << T
@@ -237,22 +232,14 @@ using StaticArrays
             (SVector(9.9, 0.1), [0.8, 10.0]),   # tn ≈ 1.5e-5 >> T
             (SVector(9.5, 0.1), [0.8, 10.0]),   # tn = L*0.7/0.5 = 3.1e-6 > T
         ]
+        other_cases = [(SVector(V, I), [0.8, 10.0]) for V in (5.0, 10.0, 10.5) for I in (0.5, 0.8, 1.2)]
 
-        max_delta = 0.0
-        for (x, p) in [normal_cases; sat_cases]
+        for (x, p) in [normal_cases; sat_cases; other_cases]
             x_hand = sys_hand.f(x, p)
             x_gen  = sys_gen.f(x, p)
             @test all(isfinite.(x_gen))
-            delta = maximum(abs.(x_gen .- x_hand))
-            max_delta = max(max_delta, delta)
-            @test delta < 1e-10   # algebraic parity (floating-point rounding only)
+            @test maximum(abs.(x_gen .- x_hand)) < 1e-10   # algebraic parity (floating-point rounding only)
         end
-        @test max_delta < 1e-10
-
-        # Degenerate case: Ein = Vn → tn = Inf → generated map clamps to T (full ON).
-        # (The original buck_converter has an unguarded cos(Inf) path; tested here
-        #  for the generated map only.)
-        @test all(isfinite.(sys_gen.f(SVector(8.0, 0.2), [0.5, 8.0])))
 
         # A negative raw ON duration skips the mode and must not apply its
         # comparator boundary override.
@@ -367,7 +354,6 @@ using StaticArrays
         full_on = only(filter(event -> event.name == "switch-time-period-border", switching_events(short))).guard
         @test full_on(above, [p; 2e-7]) > 0
         @test short.f(above, [p; 2e-7]) ≈ on(above, 2e-7)
-        @test length(switching_events(switching_map(plain))) == 1
         @test_throws ArgumentError buck_converter_description(blanking=2e-6)
         @test_throws ArgumentError buck_converter_description(blanking=-1e-9)
     end
@@ -600,8 +586,7 @@ using StaticArrays
         desc = buck_converter_description()
         sys  = switching_map(desc)
         evts = switching_events(sys)
-        @test length(evts) == 1
-        @test evts[1].name == "switch-time-period-border"
+        @test [e.name for e in evts] == ["switch-time-period-border", "switch-time-lower-border"]
 
         desc2 = boost_converter_description()
         sys2  = switching_map(desc2)
@@ -610,9 +595,10 @@ using StaticArrays
         @test Set(e.name for e in evts2) ==
               Set(["on-time-lower-border", "on-time-upper-border"])
 
-        buck_singular = only(evts).guard(SVector(10.0, 0.8), [0.8, 10.0])
-        @test isinf(buck_singular)
-        @test !isnan(buck_singular)
+        # With V = Ein the current cannot rise. It never reaches the reference unless it starts there.
+        period_border = evts[1].guard
+        @test period_border(SVector(10.0, 0.7), [0.8, 10.0]) == Inf
+        @test period_border(SVector(10.0, 0.8), [0.8, 10.0]) < 0
 
         boost_singular = [event.guard(SVector(15.0, 1.2), [1.2, 10.0, 20.0, -10_000.0])
                           for event in evts2]
