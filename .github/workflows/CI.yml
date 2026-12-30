@@ -3,12 +3,13 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   schedule:
-    - cron: '0 3 * * 1'   # caches and tests the newest package versions for the week
-  workflow_call:   # lets the release workflow reuse this as a pre-tag gate
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+  workflow_call:
 
-# Cancel superseded runs on the same ref (e.g. new push to a PR branch).
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -17,11 +18,8 @@ permissions:
   contents: read
 
 env:
-  # Exercise the threaded sweep/atlas paths in CI.
   JULIA_NUM_THREADS: '4'
-  # Runner processors differ; compile for a target that all of them support.
-  JULIA_CPU_TARGET: haswell
-  # Newest state of the package registry.
+  JULIA_CPU_TARGET: haswell   # runner processors differ
   JULIA_PKG_SERVER_REGISTRY_PREFERENCE: eager
 
 jobs:
@@ -31,7 +29,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Lower bound = the declared compat floor; "1" tracks the latest 1.x release.
         version: ['1.11', '1']
     steps:
       - uses: actions/checkout@v7
@@ -40,8 +37,8 @@ jobs:
         with:
           version: ${{ matrix.version }}
           lookup-only: true
-      # Compiles all packages with the options of the test jobs, without running a test.
-      - if: steps.packages.outputs.found != 'true'
+      - name: Compile the packages with the options of the test jobs
+        if: steps.packages.outputs.found != 'true'
         uses: julia-actions/julia-runtest@v1
         with:
           coverage: false
@@ -53,6 +50,7 @@ jobs:
           key: ${{ steps.packages.outputs.key }}
 
   test:
+    if: github.ref_type != 'tag'
     name: Tests ${{ matrix.group }} (Julia ${{ matrix.version }})
     needs: packages
     runs-on: ubuntu-latest
@@ -60,7 +58,7 @@ jobs:
       fail-fast: false
       matrix:
         version: ['1.11', '1']
-        group: [1, 2, 3, 4]   # CI_GROUPS in test/runtests.jl
+        group: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/julia-packages
@@ -68,8 +66,57 @@ jobs:
           version: ${{ matrix.version }}
       - uses: julia-actions/julia-runtest@v1
         with:
-          # Strict bounds-checking (`yes`, the default): for a numerical library this catches an
-          # out-of-bounds index hidden by an `@inbounds` hot loop, where `auto` would read garbage.
           check_bounds: 'yes'
           coverage: false
           test_args: ci-${{ matrix.group }}
+
+  docs:
+    name: Documentation
+    needs: packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/julia-packages
+        with:
+          version: '1'
+      # Same versions and options as the test jobs, to reuse the compiled packages.
+      - run: |
+          cp Manifest.toml docs/Manifest.toml
+          julia --project=docs --check-bounds=yes -e 'using Pkg; Pkg.resolve(); Pkg.precompile()'
+      - run: julia --project=docs --check-bounds=yes docs/make.jl
+        env:
+          GKSwstype: '100'
+      - if: github.workflow == 'CI' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
+        uses: actions/upload-artifact@v7
+        with:
+          name: documentation
+          path: docs/build
+          include-hidden-files: true
+          retention-days: 1
+
+  # Runs no build code and restores no cache: the deploy key can write to the repository.
+  publish:
+    name: Publish documentation
+    if: github.workflow == 'CI' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
+    needs: docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: publish-documentation
+      queue: max
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
+        with:
+          version: '1'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: documentation
+          path: docs/build
+      - run: julia --project=@publish -e 'using Pkg; Pkg.add(name="Documenter", version="1")'
+      - run: |
+          : "${DOCUMENTER_KEY:?The secret DOCUMENTER_KEY is not set}"
+          julia --project=@publish docs/deploy.jl
+        env:
+          DOCUMENTER_KEY: ${{ secrets.DOCUMENTER_KEY }}

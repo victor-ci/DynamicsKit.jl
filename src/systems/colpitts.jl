@@ -56,7 +56,7 @@ smaller `C1 = C2` lead to period 2 (20 nF) and period 1 (5 nF).
 
 # References
 - M. P. Kennedy, "Chaos in the Colpitts oscillator", IEEE Trans. Circuits Syst. I 41 (1994),
-  https://doi.org/10.1109/81.331536
+  <https://doi.org/10.1109/81.331536>
 """
 function colpitts_simple_oscillator(;
     C1::Float64 = 40e-9,

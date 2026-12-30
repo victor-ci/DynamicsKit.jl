@@ -897,7 +897,7 @@ The test functions are evaluated on a truncated orbit and compared between sampl
 that needs an independent check.
 
 # Fields
-- `kind`, `label`: code of the test function and its name, see `homoclinic_special_point_label`.
+- `kind`, `label`: code of the test function and its name, see [`homoclinic_special_point_label`](@ref).
 - `branch_index`: curve sample before the sign change.
 - `primary_param`, `secondary_param`: parameter values, interpolated linearly between two samples.
 - `test_value`: `0` at an interpolated point.
@@ -930,8 +930,8 @@ Curve of connecting orbits in two parameters.
 - `test_functions`, `test_statuses`: value and status per test and sample: `:available`, `:unavailable` (the
   eigenvalues do not allow the test, value `NaN`) or `:degenerate` (flip test where the leading eigenvalue is
   complex or where another real eigenvalue has just become the leading one).
-- `special_points`: events of the test functions, see `homoclinic_special_point_label`; empty for `:saddle_cycle` and
-  `:cycle_connection`.
+- `special_points`: events of the test functions, see [`homoclinic_special_point_label`](@ref); empty for
+  `:saddle_cycle` and `:cycle_connection`.
 - `orbits`: selected orbits.
 - `residuals`: residual norm of the boundary-value problem.
 - `corrector_paths`: `:newton`, or `:fallback` if the damped pseudo-inverse iteration was needed.
@@ -1030,7 +1030,7 @@ A point where an orbit touches a switching boundary: `h = 0` and `∇h⋅f = 0`.
 
 # Fields
 - `event_name`, `time`, `state`, `params`: where the contact occurs.
-- `guard_value`, `normal_velocity`, `normal_acceleration`: see `FilippovGuardDiagnostic`.
+- `guard_value`, `normal_velocity`, `normal_acceleration`: see [`FilippovGuardDiagnostic`](@ref).
 - `status`: `:grazing`, or `:degenerate` if the normal acceleration is zero within its tolerance.
 - `converged`: `true` for every returned point.
 """
@@ -1076,7 +1076,7 @@ Grazing curve in two parameters, solved separately at each secondary value.
 # Fields
 - `primary_values`, `secondary_values`: the curve; `primary_values` is `NaN` where no solution was bracketed.
 - `states`: contact states, one column per sample.
-- `guard_values`, `normal_velocities`, `normal_accelerations`: see `FilippovGuardDiagnostic`.
+- `guard_values`, `normal_velocities`, `normal_accelerations`: see [`FilippovGuardDiagnostic`](@ref).
 - `statuses`: `:grazing`, `:degenerate`, `:not_bracketed` (no sign change in the primary interval),
   `:unavailable` (evaluation failed) or `:not_found` (primary value found, contact not confirmed). The last three
   leave `NaN` in the other columns.
@@ -1389,7 +1389,7 @@ Verdicts, score and fractions are read as in `RobustChaosCertificate`.
   searches along lines through the region.
 - `basin_knot_count`, `basin_n_total`, `basin_n_resolved`, `basin_n_chaotic`, `basin_chaotic_fraction`,
   `basin_resolved_fraction`: tested parameter points and their initial conditions.
-- `boundary_margin`: smallest distance to a regime boundary, see `regime_boundary_distances`; `NaN` if unknown.
+- `boundary_margin`: smallest distance to a regime boundary, see [`regime_boundary_distances`](@ref); `NaN` if unknown.
 - `boundary_edge_censored`: `true` if the edge of the map limits a distance, which makes it a lower bound.
 - `counter_evidence`: one message per layer that did not pass, and `boundary:edge_censored` if
   `boundary_edge_censored` is `true`.
@@ -1442,9 +1442,9 @@ Result of `robust_chaos_region_certificate`.
 - `candidate_leaf_count`, `rejected_leaf_count`: cells of the adaptive map with a candidate status, and those in
   regions below the minimum area.
 - `adaptive_budget_used`, `adaptive_total_budget`, `adaptive_budget_exhausted`, `adaptive_uninspected_cell_count`,
-  `adaptive_max_depth_reached`, `adaptive_max_depth_allowed`: effort of the map, see `AdaptiveMapResult`.
-- `lyapunov_method`, `lyapunov_normalization`: method and unit of the exponents, see `LyapunovFieldResult`.
-- `boundary_edge_policy`: treatment of the map edge, see `regime_boundary_distances`.
+  `adaptive_max_depth_reached`, `adaptive_max_depth_allowed`: effort of the map, see [`AdaptiveMapResult`](@ref).
+- `lyapunov_method`, `lyapunov_normalization`: method and unit of the exponents, see [`LyapunovFieldResult`](@ref).
+- `boundary_edge_policy`: treatment of the map edge, see [`regime_boundary_distances`](@ref).
 - `certificate_items`: the individual checks as dictionaries.
 """
 struct RobustChaosRegionResult
@@ -1535,7 +1535,7 @@ One evaluated set of design values.
 - `design_values`: values in the order of the design variables.
 - `certificate`: the `RobustChaosCertificate` of the candidate.
 - `signal_status`: `:ok`, `:diverged` or `:insufficient_samples`.
-- `amplitude`, `spectral_flatness_value`: see `ChaosDesignTarget`; `nothing` unless the signal is `:ok`.
+- `amplitude`, `spectral_flatness_value`: see [`ChaosDesignTarget`](@ref); `nothing` unless the signal is `:ok`.
 - `feasible`: `true` if the certificate is `:certified` and all targets are met.
 - `robust_score`, `amplitude_score`, `flatness_score`, `objective`: scores from 0 to 1 and their product. A high
   objective does not imply that the candidate is feasible.
@@ -1588,10 +1588,10 @@ const _BORDER_COLLISION_CONVENTION =
 """
     BorderCollisionClassification
 
-Outcome of a border collision of a continuous piecewise-smooth map, see `border_collision_classify`.
+Outcome of a border collision of a continuous piecewise-smooth map, see [`border_collision_classify`](@ref).
 
 `L` denotes the side with a negative guard and `R` the positive side. The classification says which cycles exist
-near the collision. For chaos see `border_scenario_predict`.
+near the collision. For chaos see [`border_scenario_predict`](@ref).
 
 # Fields
 - `scenario`: `:persistence` (one cycle on each side of the collision), `:nonsmooth_fold` (two cycles on one side,
@@ -1615,7 +1615,7 @@ near the collision. For chaos see `border_scenario_predict`.
   not zero.
 - `continuous`, `continuity_residual`, `continuity_tolerance`: test of the continuity of the map at the border. The
   residual is the larger of the mismatch of the Jacobians and the magnitude of `jump`.
-- `jump`: jump of the map at the border, signed for a scalar map, see `border_collision_classify`. A value of 0
+- `jump`: jump of the map at the border, signed for a scalar map, see [`border_collision_classify`](@ref). A value of 0
   can also mean that a difference was found but not confirmed as a jump; `nothing` means that it was not measured.
 - `generic`: whether all conditions of the classification hold.
 - `inference`, `warnings`, `convention`: explanation in words, problems, and sign conventions.
@@ -1810,7 +1810,7 @@ end
 """
     BorderScenarioPrediction
 
-Expected dynamics beyond a border collision, see `border_scenario_predict`.
+Expected dynamics beyond a border collision, see [`border_scenario_predict`](@ref).
 
 # Fields
 - `status`: `:ok` or `:refused` (see `warnings`).

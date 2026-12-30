@@ -30,7 +30,7 @@ runs:
       env:
         JULIA: ${{ steps.julia.outputs.julia-version }}
         PROJECT: ${{ hashFiles('Project.toml') }}
-        RELEASE: ${{ github.event_name == 'workflow_dispatch' && github.run_id || '' }}
+        RELEASE: ${{ github.workflow == 'Register' && github.run_id || '' }}
       run: echo "key=packages-$JULIA-$PROJECT-${RELEASE:-$(date -u +%G-W%V)}" >> "$GITHUB_OUTPUT"
     - uses: actions/cache/restore@v6
       id: depot

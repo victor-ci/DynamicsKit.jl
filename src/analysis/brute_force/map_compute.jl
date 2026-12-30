@@ -1173,7 +1173,7 @@ reach.
 `lyapunov_enabled=true` adds a layer that `lyapunov_field(result)` returns. For a flow this layer is always the
 two-trajectory estimate per Poincaré return, regardless of `lyapunov_method`.
 
-`backend` runs the sweep on a GPU, see `ComputeBackend`.
+`backend` runs the sweep on a GPU, see [`ComputeBackend`](@ref).
 """
 function bifurcation_map(sys::DiscreteMap, config::BifurcationMapConfig;
                          initial_point::Union{Nothing, AbstractVector}=nothing,

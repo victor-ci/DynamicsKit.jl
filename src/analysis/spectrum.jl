@@ -21,8 +21,8 @@ end
 
 Compute the one-sided power spectrum of one state variable of a flow.
 
-The signal is sampled every `config.dt` and only its last `config.tail_fraction` is used. See `PowerSpectrumResult`
-for the definition of the power.
+The signal is sampled every `config.dt` and only its last `config.tail_fraction` is used. See
+[`PowerSpectrumResult`](@ref) for the definition of the power.
 """
 function power_spectrum(sys::ContinuousODE, config::PowerSpectrumConfig;
                         params::Vector{Float64}=Float64[],

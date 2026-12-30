@@ -200,7 +200,7 @@ end
 
 Compute a curve of flip (period-doubling), fold or Neimark-Sacker points of a period-`period` orbit in two parameters.
 
-`config.engine` selects the method, see `Codim2Config`: `:slice_tracking` returns a `Codim2CurveResult`, and
+`config.engine` selects the method, see [`Codim2Config`](@ref): `:slice_tracking` returns a `Codim2CurveResult`, and
 `:defining_system` a `Codim2ContinuationResult`. The defining system solves for the fixed point, the critical
 eigenvector and the primary parameter together; the reference uses a smaller, minimally extended system.
 
@@ -209,7 +209,7 @@ keywords, such as the ODE solver settings, go to `continuation_branch`.
 
 # References
 - W. Govaerts, R. Khoshsiar Ghaziani, Yu. A. Kuznetsov, H. G. E. Meijer, "Numerical Methods for Two-Parameter Local
-  Bifurcation Analysis of Maps", SIAM J. Sci. Comput. 29 (2007), https://doi.org/10.1137/060653858
+  Bifurcation Analysis of Maps", SIAM J. Sci. Comput. 29 (2007), <https://doi.org/10.1137/060653858>
 """
 function codim2_curve(sys::DynamicalSystem,
                       config::Codim2Config;

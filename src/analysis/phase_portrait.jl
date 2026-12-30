@@ -38,7 +38,7 @@ end
 
 Integrate a flow and return the last part of its trajectory together with Poincaré section crossings.
 
-See `PhasePortraitResult` for the parts that are kept.
+See [`PhasePortraitResult`](@ref) for the parts that are kept.
 """
 function phase_portrait(sys::ContinuousODE, config::PhasePortraitConfig;
                         params::Vector{Float64}=Float64[],

@@ -1,5 +1,8 @@
 # Built-in systems catalog
 
+> The [documentation site](https://victor-ci.github.io/DynamicsKit.jl/dev/) is replacing this guide. Where the two
+> differ, the reference on the site is correct.
+
 The package exports built-in constructors for discrete maps and continuous ODE systems. The
 [DynamicsKitWorkbench.jl](https://github.com/victor-ci/DynamicsKitWorkbench.jl) package exposes the same systems with documented parameters, defaults, and
 presets; the analyses listed below are library capabilities available to any caller.

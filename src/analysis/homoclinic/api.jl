@@ -43,7 +43,7 @@ product Re μ1 * Re λ1, and `:nch`, Re μ1. The last two approach zero where th
 
 # References
 - A. R. Champneys, Yu. A. Kuznetsov, B. Sandstede, "A Numerical Toolbox for Homoclinic Bifurcation Analysis",
-  Int. J. Bifurcation Chaos 6 (1996), https://doi.org/10.1142/S0218127496000485
+  Int. J. Bifurcation Chaos 6 (1996), <https://doi.org/10.1142/S0218127496000485>
 """
 function homoclinic_special_point_label(kind::Symbol)
     normalized = Symbol(lowercase(String(kind)))
@@ -181,7 +181,7 @@ Selected keywords:
 
 # References
 - W.-J. Beyn, "The Numerical Computation of Connecting Orbits in Dynamical Systems", IMA J. Numer. Anal. 10 (1990),
-  https://doi.org/10.1093/imanum/10.3.379
+  <https://doi.org/10.1093/imanum/10.3.379>
 """
 function connecting_orbit_continuation(sys::ContinuousODE, config::ConnectingOrbitConfig;
                                        primary_param_index::Int,
@@ -256,7 +256,7 @@ end
     homoclinic_orbit_continuation(sys, config::ConnectingOrbitConfig; primary_param_index, orbit_guess,
                                   truncation_time, kwargs...) -> HomoclinicBranchResult
 
-Trace a homoclinic connection to an equilibrium. See `connecting_orbit_continuation`.
+Trace a homoclinic connection to an equilibrium. See [`connecting_orbit_continuation`](@ref).
 """
 function homoclinic_orbit_continuation(sys::ContinuousODE, config::ConnectingOrbitConfig;
                                        primary_param_index::Int, orbit_guess,
@@ -336,7 +336,7 @@ end
                                     target_saddle, orbit_guess, truncation_time, kwargs...) -> HomoclinicBranchResult
 
 Trace a heteroclinic connection between two equilibria, given by the guesses `source_saddle` and `target_saddle`.
-`config.kind` is set to `:heteroclinic`. See `connecting_orbit_continuation`.
+`config.kind` is set to `:heteroclinic`. See [`connecting_orbit_continuation`](@ref).
 """
 function heteroclinic_orbit_continuation(sys::ContinuousODE, config::ConnectingOrbitConfig;
                                          primary_param_index::Int, source_saddle, target_saddle,
@@ -550,7 +550,7 @@ Search for a seed trajectory of `cycle_connection_continuation`.
 From several phases of the source cycle, small displacements to both sides along the unstable Floquet directions are
 integrated forward. The trajectory that comes closest to a sample of the target cycle is returned, with status
 `:found` if the distance is within `distance_tolerance` and `:not_found` otherwise. The returned cycles are rotated so
-that they begin at the selected phases. For the format of the cycles see `saddle_cycle_homoclinic_continuation`.
+that they begin at the selected phases. For the format of the cycles see [`saddle_cycle_homoclinic_continuation`](@ref).
 """
 function cycle_connection_seed(sys::ContinuousODE;
                                source_cycle_states::AbstractMatrix,
@@ -610,7 +610,7 @@ the cycles. The new `truncation_time` must not exceed `config.max_return_time`.
 
 # References
 - E. J. Doedel, B. W. Kooi, G. A. K. van Voorn, Yu. A. Kuznetsov, "Continuation of Connecting Orbits in 3D-ODEs (II):
-  Cycle-to-Cycle Connections", Int. J. Bifurcation Chaos 19 (2009), https://doi.org/10.1142/S0218127409022804
+  Cycle-to-Cycle Connections", Int. J. Bifurcation Chaos 19 (2009), <https://doi.org/10.1142/S0218127409022804>
 """
 function cycle_connection_continuation(sys::ContinuousODE, config::ConnectingOrbitConfig;
                                        primary_param_index::Int,

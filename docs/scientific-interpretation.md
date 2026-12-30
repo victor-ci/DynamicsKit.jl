@@ -1,5 +1,8 @@
 # Scientific interpretation guide
 
+> The [documentation site](https://victor-ci.github.io/DynamicsKit.jl/dev/) is replacing this guide. Where the two
+> differ, the reference on the site is correct.
+
 This guide explains how to read DynamicsKit outputs without over-interpreting them.
 
 ## Brute-force sweeps vs continuation branches

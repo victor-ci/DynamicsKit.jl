@@ -31,7 +31,7 @@ Label `0` means that no period up to `config.max_period` was found: chaos, quasi
 and for a flow also a failed integration or too few section crossings. Label `-1` means that the orbit passed
 `config.divergence_cutoff` or became non-finite.
 
-`cells` takes a `BasinsCellGrid`. `backend` runs the sweep on a GPU, see `ComputeBackend`.
+`cells` takes a `BasinsCellGrid`. `backend` runs the sweep on a GPU, see [`ComputeBackend`](@ref).
 """
 function basins_of_attraction(sys::DiscreteMap, config::BasinsConfig;
                               cells::Union{Nothing, BasinsCellGrid}=nothing,

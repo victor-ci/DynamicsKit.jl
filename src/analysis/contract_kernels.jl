@@ -72,7 +72,7 @@ const detect_continuous_poincare_period = _detect_continuous_poincare_period
 
 Estimate the largest Lyapunov exponent of a map per iteration, with `method` `:two_trajectory` or `:variational`.
 
-The exponent is `NaN` if no estimate was possible. `:auto` is not accepted here; see `LyapunovConfig`.
+The exponent is `NaN` if no estimate was possible. `:auto` is not accepted here; see [`LyapunovConfig`](@ref).
 """
 const estimate_discrete_map_largest_lyapunov = _estimate_discrete_map_largest_lyapunov
 

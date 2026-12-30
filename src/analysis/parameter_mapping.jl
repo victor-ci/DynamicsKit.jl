@@ -16,8 +16,8 @@ end
 """
     build_sweep_params(config::BruteForceConfig, varied_value) -> Vector{Float64}
 
-Return the parameter vector of a one-parameter sweep at `varied_value`. If `config.fixed_params` is empty, all
-parameters that are not swept are zero.
+Return the parameter vector of a one-parameter sweep at `varied_value`. If `config.fixed_params` is empty,
+the vector ends at the last swept index, and the entries that are not swept are zero.
 """
 function build_sweep_params(config::BruteForceConfig, varied_value::Float64)
     required = max(config.param_index, maximum(config.linked_param_indices; init=0))

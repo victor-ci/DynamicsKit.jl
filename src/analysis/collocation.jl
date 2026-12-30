@@ -61,7 +61,7 @@ A right-hand side that depends on time is evaluated at `t = 0` without a warning
 # References
 - E. J. Doedel, H. B. Keller, J. P. Kernevez, "Numerical analysis and control of bifurcation problems (II):
   Bifurcation in infinite dimensions", Int. J. Bifurcation Chaos 1 (1991),
-  https://doi.org/10.1142/S0218127491000555
+  <https://doi.org/10.1142/S0218127491000555>
 """
 function continuation_orbit_collocation(sys::ContinuousODE, config::CollocationConfig;
                                         period::Int=1,

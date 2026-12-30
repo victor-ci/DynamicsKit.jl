@@ -63,7 +63,7 @@ The equations must accept dual numbers. Empty `params` mean zeros for a map and 
 # References
 - G. Benettin, L. Galgani, A. Giorgilli, J.-M. Strelcyn, "Lyapunov Characteristic Exponents for smooth dynamical
   systems and for hamiltonian systems; A method for computing all of them. Part 2: Numerical application",
-  Meccanica 15 (1980), https://doi.org/10.1007/BF02128237
+  Meccanica 15 (1980), <https://doi.org/10.1007/BF02128237>
 """
 function lyapunov_spectrum(sys::DiscreteMap, config::LyapunovSpectrumConfig;
                            params::AbstractVector=Float64[],

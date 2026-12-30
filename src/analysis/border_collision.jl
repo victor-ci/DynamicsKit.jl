@@ -162,7 +162,7 @@ Selected keywords:
 - `stability_tol`: distance of the spectral radius from 1 at which stability is left undetermined (`nothing`).
 
 # References
-- D. J. W. Simpson, "Border-Collision Bifurcations in R^N", SIAM Rev. 58 (2016), https://doi.org/10.1137/15M1006982
+- D. J. W. Simpson, "Border-Collision Bifurcations in R^N", SIAM Rev. 58 (2016), <https://doi.org/10.1137/15M1006982>
 """
 function border_collision_classify(A_L::AbstractMatrix, A_R::AbstractMatrix;
                                     switching_normal=nothing,
@@ -681,9 +681,9 @@ Classify the border collision of a cycle that has one point (phase) on a switchi
 
 `cycle` holds all points of the cycle, or one point from which the map computes the `period` points. They are used as
 given, without a Newton correction. The Jacobians of the `period`-fold map differ only in the colliding phase, where
-they are taken by finite differences on either side of the border. See `border_collision_classify` for the method and
-the statuses. If no phase is within `border_tol` of a border the status is `:unavailable`; if more than one phase or
-guard component is, it is `:multiple_border_phases`.
+they are taken by finite differences on either side of the border. See [`border_collision_classify`](@ref) for the
+method and the statuses. If no phase is within `border_tol` of a border the status is `:unavailable`; if more than one
+phase or guard component is, it is `:multiple_border_phases`.
 
 # Keyword arguments
 Selected keywords:

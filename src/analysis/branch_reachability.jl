@@ -48,7 +48,7 @@ Share of the initial conditions that settles on each branch at one parameter val
 - `n_stability_mismatch`: on an unstable branch.
 - `n_outside_coverage`: no covered branch has this period.
 - `assignment`: index of the branch for each initial condition, `0` without a match.
-- `status`: category code for each initial condition, see `branch_reachability_status_label`.
+- `status`: category code for each initial condition, see [`branch_reachability_status_label`](@ref).
 - `match_distance`: root-mean-square distance to the nearest branch, divided by the span of the larger cycle or by
   1 if the span is smaller; `NaN` without a comparison.
 - `terminal_period`: period of the final orbit, `0` if none was found.
