@@ -307,27 +307,8 @@ function _atlas_base_params(sys::DynamicalSystem,
                             params::Vector{Float64},
                             bf_config::BruteForceConfig,
                             cont_config::ContinuationConfig)
-    required_len = maximum(vcat(
-        [bf_config.param_index, cont_config.param_index, 1],
-        bf_config.linked_param_indices,
-        cont_config.linked_param_indices,
-        sys isa ContinuousODE ? [length(sys.default_params)] : Int[],
-        [length(params), length(bf_config.fixed_params)]
-    ))
-    base = if !isempty(params)
-        copy(params)
-    elseif !isempty(bf_config.fixed_params)
-        copy(bf_config.fixed_params)
-    elseif sys isa ContinuousODE && !isempty(sys.default_params)
-        copy(sys.default_params)
-    else
-        zeros(Float64, required_len)
-    end
-    if length(base) < required_len
-        old_len = length(base)
-        resize!(base, required_len)
-        fill!(@view(base[(old_len + 1):required_len]), 0.0)
-    end
-    return base
+    written = [bf_config.param_index; bf_config.linked_param_indices;
+               cont_config.param_index; cont_config.linked_param_indices]
+    return _resolve_params(sys, isempty(params) ? bf_config.fixed_params : params, written)
 end
 

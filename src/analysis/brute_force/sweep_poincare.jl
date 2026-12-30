@@ -15,10 +15,11 @@ function brute_force_diagram(sys::DiscreteMap, config::BruteForceConfig;
     x0 = isnothing(initial_point) ? zeros(SVector{sys.dim, Float64}) : SVector{sys.dim}(initial_point)
 
     all_points = Vector{Vector{SVector{sys.dim, Float64}}}(undef, length(param_values))
+    base_params = build_sweep_params(sys, config, config.param_min)
 
     Threads.@threads for i in eachindex(param_values)
         a = param_values[i]
-        p = build_sweep_params(config, a)
+        p = inject_param(base_params, config.param_index, a, config.linked_param_indices)
         point = x0
         local_points = SVector{sys.dim, Float64}[]
 
@@ -62,10 +63,11 @@ function brute_force_diagram(sys::ContinuousODE, config::BruteForceConfig;
     n_keep = max(config.iterations - config.transient, 0)
 
     all_points = Vector{Vector{Vector{Float64}}}(undef, length(param_values))
+    base_params = build_sweep_params(sys, config, config.param_min)
 
     Threads.@threads for i in eachindex(param_values)
         a = param_values[i]
-        p = build_sweep_params(config, a)
+        p = inject_param(base_params, config.param_index, a, config.linked_param_indices)
         all_points[i] = _collect_poincare_points(
             sys,
             p;
@@ -291,7 +293,7 @@ function _collect_poincare_points(sys::ContinuousODE, params::AbstractVector;
     final_time = Ref(NaN)
     state_cb = _map_state_termination_callback(divergence_cutoff, terminal_status, final_point, final_time)
     callbacks = CallbackSet(cb, state_cb)
-    prob = ODEProblem(sys.f, u0, (0.0, local_tmax), collect(Float64, params))
+    prob = ODEProblem(sys.f, u0, (0.0, local_tmax), _resolve_params(sys, params))
 
     sol = try
         solve(
@@ -327,9 +329,10 @@ function _collect_poincare_points(sys::ContinuousODE, params::AbstractVector;
     end
 
     final_time = isempty(sol.t) ? local_tmax : Float64(sol.t[end])
-    final_status = terminal_status[] == :running ? :ok : terminal_status[]
-    termination_reason = if terminal_status[] == :diverged || terminal_status[] == :invalid_state
-        terminal_status[]
+    final_status = terminal_status[] != :running ? terminal_status[] :
+                   completed[] || SciMLBase.successful_retcode(sol.retcode) ? :ok : :integration_failed
+    termination_reason = if final_status != :ok
+        final_status
     elseif completed[]
         :requested_crossings_found
     else

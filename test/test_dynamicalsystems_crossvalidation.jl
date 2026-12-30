@@ -49,7 +49,8 @@
         @test DSB.current_state(ds) == SVector(0.1, 0.2)
         DSB.step!(ds)
         @test DSB.current_state(ds) ≈ henon.f(SVector(0.1, 0.2), [1.4, 0.3])
-        @test_throws ArgumentError to_dynamicalsystem(henon; params=Float64[])
+        @test DSB.current_parameters(to_dynamicalsystem(henon; params=[1.4])) == [1.4, 0.3]
+        @test_throws ArgumentError to_dynamicalsystem(henon)
 
         ode = to_dynamicalsystem(rossler)
         @test ode isa DSB.CoupledODEs

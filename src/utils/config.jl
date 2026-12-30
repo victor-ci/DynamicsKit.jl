@@ -325,7 +325,7 @@ the margin between `primary_min` and `primary_max`; without one the point is `:n
 - `primary_index`, `secondary_index`: positions of the two parameters in the parameter vector.
 - `primary_min`, `primary_max`: bisection interval.
 - `secondary_min`, `secondary_max`, `secondary_steps`: `secondary_steps + 1` values, both ends included.
-- `fixed_params`: full parameter vector; empty takes the default parameters of the system.
+- `fixed_params`: full parameter vector.
 - `margin`: which extreme value of the guard along the orbit is brought to zero, `:minimum` or `:maximum`.
 - `root_tolerance`: tolerance of the margin and of the width of the bisection interval.
 - `max_bisection_iterations`: limit of bisection steps.
@@ -401,7 +401,7 @@ Settings of `basins_of_attraction`, the period reached from each point of a grid
 
 # Fields
 - `bif_param`, `param_index`, `fixed_params`: parameter value, its position in the parameter vector, and the full
-  vector in which it is replaced (empty if it is the only parameter).
+  vector in which it is replaced.
 - `x_min`, `x_max`, `x_steps`, `y_min`, `y_max`, `y_steps`: grid of `x_steps + 1` by `y_steps + 1` initial
   conditions.
 - `x_index`, `y_index`: positions of the two varied components in the state vector.
@@ -448,7 +448,7 @@ Settings of `bifurcation_map`, `lyapunov_field` and the coarse grid of `adaptive
   points.
 - `a_index`, `b_index`, `a_linked_param_indices`, `b_linked_param_indices`: positions of the two parameters in the
   parameter vector, and further positions that take the same value.
-- `base_params`: values of the other parameters; missing entries are zero.
+- `base_params`: full parameter vector; the swept positions are overwritten.
 - `max_period`, `precision`, `iterations`: see [`BasinsConfig`](@ref), per grid point.
 - `divergence_cutoff`: see [`BasinsConfig`](@ref).
 - `min_crossing_time`: see [`BruteForceConfig`](@ref).
@@ -567,7 +567,7 @@ Settings of `codim2_curve`, a bifurcation curve in the plane of two parameters.
 - `continuation`: `ContinuationConfig` of the primary parameter.
 - `second_min`, `second_max`, `second_steps`, `second_param_index`, `second_linked_param_indices`: values and
   positions of the secondary parameter, as in `BruteForceConfig`.
-- `fixed_params`: full parameter vector. It may be empty if the system has only the two parameters.
+- `fixed_params`: full parameter vector; the continuation starts from its entry for the primary parameter.
 - `bifurcation_kind`: `:pd` (period doubling), `:fold`, or `:ns` (Neimark-Sacker; `:hopf` means the same).
 - `engine`: `:slice_tracking` continues a branch in the primary parameter at each secondary value and joins the
   bifurcation points found. `:defining_system` solves for the orbit point, the critical eigenvector and the primary
@@ -793,13 +793,14 @@ function _robust_config_base_params_match(
    rhs::AbstractVector,
    varied_indices::AbstractVector{Int},
 )
-   # Omitted trailing entries mean zero, as in the functions that build parameter vectors.
+   # `NaN` stands for a value that is not given; the default of the system is not known here.
    n = max(length(lhs), length(rhs))
    varied = Set(varied_indices)
    for idx in 1:n
        idx in varied && continue
-       left = idx <= length(lhs) ? lhs[idx] : 0.0
-       right = idx <= length(rhs) ? rhs[idx] : 0.0
+       left = idx <= length(lhs) ? lhs[idx] : NaN
+       right = idx <= length(rhs) ? rhs[idx] : NaN
+       isnan(left) && isnan(right) && continue
        _robust_float_repr_equal(left, right) || return false
    end
    return true
@@ -847,7 +848,7 @@ the interval of `lyapunov`, and `basins.bif_param` lies inside it.
         atlas.brute_force.fixed_params,
         lyapunov.fixed_params,
         unique(vcat([lyapunov.param_index], lyapunov.linked_param_indices)),
-    ) "RobustChaosConfig: atlas.brute_force and lyapunov must use the same non-varied base parameters"
+    ) "RobustChaosConfig: for every parameter that is not swept, atlas.brute_force and lyapunov must have the same value or both leave it out"
     @assert all(
         idx <= length(basins.fixed_params) && basins.fixed_params[idx] == basins.bif_param
         for idx in lyapunov.linked_param_indices
@@ -856,7 +857,7 @@ the interval of `lyapunov`, and `basins.bif_param` lies inside it.
         basins.fixed_params,
         lyapunov.fixed_params,
         unique(vcat([lyapunov.param_index], lyapunov.linked_param_indices)),
-    ) "RobustChaosConfig: basins and lyapunov must use the same non-varied base parameters"
+    ) "RobustChaosConfig: for every parameter that is not swept, basins and lyapunov must have the same value or both leave it out"
     @assert lyapunov.param_min <= basins.bif_param <= lyapunov.param_max "RobustChaosConfig: basins.bif_param must lie within [lyapunov.param_min, lyapunov.param_max]"
 end
 
@@ -936,7 +937,7 @@ Settings of `branch_reachability`, the fraction of initial conditions that reach
 # Fields
 - `param_samples`: parameter values examined.
 - `param_index`, `linked_param_indices`: see [`BruteForceConfig`](@ref).
-- `base_params`: full parameter vector; empty takes zeros.
+- `base_params`: full parameter vector; the swept positions are overwritten.
 - `x_min`, `x_max`, `x_steps`, `y_min`, `y_max`, `y_steps`, `x_index`, `y_index`, `ic_template`, `max_period`,
   `precision`, `iterations`, `divergence_cutoff`: see [`BasinsConfig`](@ref).
 - `param_tolerance`: distance by which a parameter value may lie outside the range of a branch and still use it.

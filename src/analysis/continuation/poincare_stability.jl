@@ -1,9 +1,3 @@
-function _resolve_continuous_params(sys::ContinuousODE, params::Vector{Float64})
-    resolved = isempty(params) ? copy(sys.default_params) : copy(params)
-    isempty(resolved) && error("No parameter vector provided for continuous system $(sys.name). Pass `params` or define `default_params` in the system constructor.")
-    return resolved
-end
-
 function _poincare_projected(sys::ContinuousODE, point, params;
                              period::Int=1,
                              solver=Tsit5(),
@@ -429,7 +423,8 @@ function _collect_trajectory_seed_points(sys::ContinuousODE, param_value::Float6
                                          abstol::Float64=1e-8,
                                          tmax::Union{Nothing, Float64}=nothing,
                                          min_crossing_time::Float64=1e-6)
-    local_params = inject_param(params, param_index, param_value, linked_param_indices)
+    base_params = _resolve_params(sys, params, [param_index; linked_param_indices])
+    local_params = inject_param(base_params, param_index, param_value, linked_param_indices)
     return _collect_poincare_points(
         sys,
         local_params;
@@ -558,7 +553,7 @@ function _map_stability(sys::DynamicalSystem,
                         period::Int;
                         tol::Float64=_MAP_STABILITY_UNIT_CIRCLE_TOL,
                         kwargs...)
-    multipliers = _map_multipliers(sys, state, params, period; kwargs...)
+    multipliers = _map_multipliers(sys, state, _resolve_params(sys, params), period; kwargs...)
     return _multipliers_are_stable(multipliers; tol=tol), multipliers
 end
 
@@ -580,7 +575,7 @@ function _branch_points_with_recomputed_stability(sys::DynamicalSystem,
     param_index = findfirst(==(branch.param_name), sys.param_names)
     isnothing(param_index) && error("Cannot recompute branch stability: branch parameter '$(branch.param_name)' is not present in system '$(sys.name)' parameters $(collect(sys.param_names)).")
 
-    base = collect(Float64, base_params)
+    base = _resolve_params(sys, base_params, [param_index; linked_param_indices])
     projected_dim = state_dim(sys)
     period = max(branch.period, 1)
     return map(eachindex(points)) do idx

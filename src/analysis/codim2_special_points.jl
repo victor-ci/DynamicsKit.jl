@@ -293,13 +293,13 @@ function codim2_special_points(
     test_tolerance > 0 || throw(ArgumentError("test_tolerance must be positive."))
     normal_form_fd_step > 0 || throw(ArgumentError("normal_form_fd_step must be positive."))
 
-    base    = collect(Float64, base_params)
     pidx    = param_index
     sidx    = second_param_index
     linked1 = collect(Int, linked_param_indices)
     linked2 = collect(Int, second_linked_param_indices)
 
-    params_ready = !isempty(base) && pidx > 0 && sidx > 0
+    params_ready = !isempty(base_params) && pidx > 0 && sidx > 0
+    base = params_ready ? _resolve_params(sys, base_params, [pidx; linked1; sidx; linked2]) : Float64[]
 
     coefficient_kind = get(_C2SP_COEFFICIENT_KINDS, result.bifurcation_kind, nothing)
     explicit_detect && !params_ready && coefficient_kind in detect_syms && throw(ArgumentError(

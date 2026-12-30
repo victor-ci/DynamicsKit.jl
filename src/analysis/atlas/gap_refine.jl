@@ -1036,8 +1036,7 @@ trajectory can be missed.
 # Keyword arguments
 Selected keywords:
 - `initial_point`: start point of every sampled orbit.
-- `params`: full parameter vector; the default is `config.brute_force.fixed_params`, then the defaults of a flow or
-  zeros for a map.
+- `params`: full parameter vector; the default is `config.brute_force.fixed_params`.
 - `log`: function called with progress messages.
 - `cache_file`, `cache_key`: file for the result. A stored result is returned if the library version agrees and the
   keys, where both are given, are equal; the settings are not compared.

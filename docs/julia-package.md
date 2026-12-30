@@ -42,7 +42,7 @@ bf = brute_force_diagram(sys, BruteForceConfig(
 plot_brute_force(bf)
 ```
 
-`fixed_params` should be the full base parameter vector whenever the system has more than one parameter. The swept parameter overwrites `fixed_params[param_index]`.
+`fixed_params` is the full parameter vector; the swept parameter overwrites `fixed_params[param_index]`. Entries that are `NaN` or missing at the end of the vector are taken from the `default_params` of the system. An error names the parameters that have no default either.
 
 ## Lyapunov diagram
 

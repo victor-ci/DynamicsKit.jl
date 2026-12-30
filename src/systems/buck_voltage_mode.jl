@@ -92,5 +92,6 @@ function buck_voltage_mode(; L::Float64=20e-3, C::Float64=47e-6, T::Float64=400e
             scale=1.0
         )
     ]
-    DiscreteMap(f, 2, [:E, :Vref, :R, :gain], "Buck (voltage-mode)"; switching_events=events)
+    DiscreteMap(f, 2, [:E, :Vref, :R, :gain], "Buck (voltage-mode)"; switching_events=events,
+                default_params=[NaN, 11.3, 22.0, 1.2])
 end

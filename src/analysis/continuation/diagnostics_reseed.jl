@@ -64,7 +64,7 @@ function continuation_branch_diagnostics(sys::DynamicalSystem,
     residual_failures = 0
     multiplier_failures = 0
     period = max(branch.period, 1)
-    base = collect(Float64, base_params)
+    base = _resolve_params(sys, base_params, [param_index; linked_param_indices])
     linked = collect(Int, linked_param_indices)
     switching_states = Vector{Vector{Float64}}()
     switching_params = Vector{Vector{Float64}}()

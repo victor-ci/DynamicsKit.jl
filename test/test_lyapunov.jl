@@ -74,34 +74,6 @@
         @test all(field.classification_status_codes[3, :] .== DynamicsKit._map_lyapunov_status_code(:chaotic_candidate))
     end
 
-    @testset "Lyapunov parameter construction respects full system parameter vectors" begin
-        discrete = DiscreteMap((x, p) -> SVector(p[1] * x[1] + p[2]), 1, [:a, :b], "Two-parameter map")
-        discrete_params = DynamicsKit._lyapunov_params(
-            discrete,
-            LyapunovConfig(param_min=0.0, param_max=1.0, param_steps=1, param_index=1),
-            0.5
-        )
-        @test discrete_params == [0.5, 0.0]
-
-        continuous = ContinuousODE(
-            (du, u, p, t) -> begin
-                du[1] = p[2] * u[1]
-            end,
-            1,
-            PoincareSection((u, t, integrator) -> u[1] - 1.0; direction=:both, projection=[1], template=[1.0]),
-            [:a, :b],
-            "Two-parameter ode";
-            default_initial_state=[1.0],
-            default_params=[0.2, 3.0]
-        )
-        continuous_params = DynamicsKit._lyapunov_params(
-            continuous,
-            LyapunovConfig(param_min=0.0, param_max=1.0, param_steps=1, param_index=1),
-            0.5
-        )
-        @test continuous_params == [0.5, 3.0]
-    end
-
     # -----------------------------------------------------------------------------------
     # Variational continuous Lyapunov estimator tests
     # -----------------------------------------------------------------------------------

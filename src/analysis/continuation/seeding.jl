@@ -489,7 +489,7 @@ function _branches_for_skeleton_param(sys::ContinuousODE, config::ContinuationCo
         config,
         period,
         skeleton_param,
-        base_params;
+        _resolve_params(sys, base_params, [config.param_index; config.linked_param_indices]);
         initial_point=initial_point,
         record=record,
         search_min=search_min,

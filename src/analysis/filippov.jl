@@ -12,13 +12,6 @@ function _filippov_select_event(sys::ContinuousODE, event_name::Union{Nothing, A
         "Continuous system $(sys.name) has no SwitchingEvent named $(repr(event_name))."))
 end
 
-function _filippov_resolve_params(sys::ContinuousODE, params::Vector{Float64})
-    if isempty(params) && isempty(sys.default_params) && isempty(sys.param_names)
-        return Float64[]
-    end
-    return _resolve_continuous_params(sys, params)
-end
-
 function _filippov_guard_scalar(event::SwitchingEvent, state::AbstractVector, params::AbstractVector)
     value = event.guard(state, params)
     value isa Number && return value
@@ -80,7 +73,7 @@ function filippov_guard_diagnostic(sys::ContinuousODE, event::SwitchingEvent,
     derivative_step > 0 || throw(ArgumentError(
         "derivative_step must be positive; got $derivative_step."))
     x = collect(Float64, state)
-    p = _filippov_resolve_params(sys, collect(Float64, params))
+    p = _resolve_params(sys, params)
     length(x) == sys.dim || throw(ArgumentError(
         "Filippov diagnostic state length $(length(x)) does not match system dimension $(sys.dim)."))
     try
@@ -209,7 +202,7 @@ function filippov_grazing_points(sys::ContinuousODE, config::FilippovGrazingConf
                                  reltol::Float64=1e-9,
                                  abstol::Float64=1e-9)
     event = _filippov_select_event(sys, config.event_name)
-    local_params = _filippov_resolve_params(sys, collect(Float64, params))
+    local_params = _resolve_params(sys, params)
     sol = _filippov_solve_trajectory(
         sys, config, local_params, initial_point, solver, reltol, abstol)
     sample_times = collect(range(config.t_start, config.t_stop; length=config.sample_count))
@@ -245,8 +238,7 @@ end
 
 function _filippov_inject2(base::Vector{Float64}, primary_index::Int, primary::Float64,
                            secondary_index::Int, secondary::Float64)
-    required = max(primary_index, secondary_index, length(base))
-    params = length(base) >= required ? copy(base) : vcat(base, zeros(required - length(base)))
+    params = copy(base)
     params[primary_index] = primary
     params[secondary_index] = secondary
     return params
@@ -307,9 +299,7 @@ function filippov_grazing_locus(sys::ContinuousODE, config::FilippovGrazingLocus
     length(sys.param_names) >= required_params || throw(ArgumentError(
         "Filippov grazing locus requires sys.param_names to include primary_index=$(config.primary_index) " *
         "and secondary_index=$(config.secondary_index); got $(length(sys.param_names)) names."))
-    base = isempty(config.fixed_params) ? copy(sys.default_params) : copy(config.fixed_params)
-    isempty(base) && throw(ArgumentError(
-        "Filippov grazing locus requires fixed_params or system default_params."))
+    base = _resolve_params(sys, config.fixed_params, [config.primary_index, config.secondary_index])
     secondary_values = collect(range(
         config.secondary_min, config.secondary_max; length=config.secondary_steps + 1))
     primary_values = fill(NaN, length(secondary_values))
@@ -511,6 +501,6 @@ function filippov_sliding_segments(sys::ContinuousODE, states, params::AbstractV
                                    velocity_tolerance::Float64=1e-9)
     event = _filippov_select_event(sys, event_name)
     return filippov_sliding_segments(
-        event, states, params, f_minus, f_plus;
+        event, states, _resolve_params(sys, params), f_minus, f_plus;
         velocity_tolerance=velocity_tolerance)
 end

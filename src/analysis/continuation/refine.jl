@@ -92,7 +92,7 @@ function _canonicalize_branch_representatives(sys::DiscreteMap,
     param_index = findfirst(==(branch.param_name), sys.param_names)
     isnothing(param_index) && return branch
 
-    base = collect(Float64, base_params)
+    base = _resolve_params(sys, base_params, [param_index; linked_param_indices])
     aligned_points = Any[]
     previous_orbit = nothing
     changed = false
@@ -314,7 +314,7 @@ function _trim_branch_to_period(sys::DynamicalSystem, branch::BranchResult,
         )
         return branch
     end
-    base = collect(Float64, base_params)
+    base = _resolve_params(sys, base_params, [param_index; linked_param_indices])
     tol = isnothing(precision) ?
           (sys isa ContinuousODE ? _PERIOD_TRIM_PRECISION_CONTINUOUS : _PERIOD_TRIM_PRECISION_DISCRETE) :
           precision
@@ -724,7 +724,7 @@ function refine_branch(sys::ContinuousODE, original::BranchResult, config::Refin
     seed_idx = _refinement_seed_index(original, config.from_param, config.to_param)
     seed_point = _branch_point_state(points[seed_idx])
     seed_param = Float64(points[seed_idx].param)
-    base_params = _resolve_continuous_params(sys, params)
+    base_params = _resolve_params(sys, params, [param_index; linked_param_indices])
     local_params = inject_param(base_params, param_index, seed_param, linked_param_indices)
 
     local_config = ContinuationConfig(
@@ -806,6 +806,8 @@ function auto_refine_branch(sys::ContinuousODE, original::BranchResult, base_con
                             on_reseed::Union{Nothing, Function}=nothing)
     refined = original
     current_config = base_config
+    param_index = something(findfirst(==(original.param_name), sys.param_names), 1)
+    base_params = _resolve_params(sys, params, [param_index; linked_param_indices])
 
     for _ in 1:max_passes
         intervals = _continuous_branch_refinement_intervals(
@@ -840,7 +842,7 @@ function auto_refine_branch(sys::ContinuousODE, original::BranchResult, base_con
                 sys,
                 refined,
                 local_refine;
-                params=params,
+                params=base_params,
                 linked_param_indices=linked_param_indices,
                 record=record,
                 search_min=search_min,
@@ -860,7 +862,6 @@ function auto_refine_branch(sys::ContinuousODE, original::BranchResult, base_con
         end
 
         refined = _splice_refined_branches(refined, refined_segments)
-        base_params = _resolve_continuous_params(sys, params)
         refined = _branch_with_recomputed_stability(
             sys,
             refined,
@@ -906,7 +907,8 @@ function auto_refine_branch(sys::DiscreteMap, original::BranchResult, base_confi
                             on_reseed::Union{Nothing, Function}=nothing)
     refined = original
     current_config = base_config
-    base = isempty(params) ? Float64[] : collect(Float64, params)
+    param_index = something(findfirst(==(original.param_name), sys.param_names), 1)
+    base = _resolve_params(sys, params, [param_index; linked_param_indices])
 
     for _ in 1:max_passes
         intervals = _discrete_branch_refinement_intervals(
@@ -976,13 +978,14 @@ function auto_refine_branch(sys::DiscreteMap, original::BranchResult, base_confi
 end
 
 function refine_branch(sys::DiscreteMap, original::BranchResult, config::RefinementConfig;
-                       params::Vector{Float64}=[1.0],
+                       params::Vector{Float64}=Float64[],
                        linked_param_indices::Vector{Int}=Int[],
                        reseed::ReseedConfig=ReseedConfig(),
                        on_reseed::Union{Nothing, Function}=nothing)
     period = original.period
     branch = original.branch
     param_index = something(findfirst(==(original.param_name), sys.param_names), 1)
+    base_params = _resolve_params(sys, params, [param_index; linked_param_indices])
 
     branch_points = collect(branch.branch)
     all_pars = [pt.param for pt in branch_points]
@@ -1005,7 +1008,7 @@ function refine_branch(sys::DiscreteMap, original::BranchResult, config::Refinem
     dim = sys.dim
 
     F_start = (x) -> begin
-        pv = inject_param(params, param_index, start_param, linked_param_indices)
+        pv = inject_param(base_params, param_index, start_param, linked_param_indices)
         sv = SVector{dim}(x)
         for _ in 1:period
             sv = sys.f(sv, pv)
@@ -1041,12 +1044,12 @@ function refine_branch(sys::DiscreteMap, original::BranchResult, config::Refinem
 
     if period == 1
         F = (x, p) -> begin
-            pv = inject_param(params, param_index, p.p, linked_param_indices)
+            pv = inject_param(base_params, param_index, p.p, linked_param_indices)
             Array(sys.f(SVector{dim}(x), pv)) .- x
         end
     else
         F = (x, p) -> begin
-            pv = inject_param(params, param_index, p.p, linked_param_indices)
+            pv = inject_param(base_params, param_index, p.p, linked_param_indices)
             sv = SVector{dim}(x)
             for _ in 1:period
                 sv = sys.f(sv, pv)
@@ -1068,7 +1071,7 @@ function refine_branch(sys::DiscreteMap, original::BranchResult, config::Refinem
         save_sol_every_step=config.save_sol_every_step
     )
     # The continuation starts at the parameter value found in `local_params`.
-    local_params = inject_param(params, param_index, start_param, linked_param_indices)
+    local_params = inject_param(base_params, param_index, start_param, linked_param_indices)
 
     branch = _run_discrete_continuation(sys, local_config, period, x0, F, _default_record,
                                         local_params, reseed, on_reseed)

@@ -29,7 +29,7 @@ function _cd_apply_design(
     required = isempty(variables) ? length(base) :
                max(length(base), maximum(v.param_index for v in variables))
     p = length(base) >= required ? copy(base) :
-        vcat(base, zeros(Float64, required - length(base)))
+        vcat(base, fill(NaN, required - length(base)))
     for (i, var) in enumerate(variables)
         p[var.param_index] = values[i]
     end
@@ -58,7 +58,7 @@ function _cd_build_candidate_config(
     linked   = op.lyapunov.linked_param_indices
     for idx in vcat([bif_slot], linked)
         while length(new_bas_fp) < idx
-            push!(new_bas_fp, 0.0)
+            push!(new_bas_fp, NaN)
         end
         new_bas_fp[idx] = bif_val
     end
@@ -213,7 +213,7 @@ function _cd_evaluate(
     cert   = robust_chaos_certificate(sys, rc_cfg; solver=solver, reltol=reltol,
                                       abstol=abstol, initial_point=initial_point, log=log)
 
-    rep_params = build_basins_params(rc_cfg.basins)
+    rep_params = build_basins_params(sys, rc_cfg.basins)
 
     sig_status, amp, flat =
         if sys isa DiscreteMap

@@ -665,7 +665,7 @@ end
 
 @testset "_adaptive_detection_fn reuses its map parameter buffer" begin
     coarse = _circle_coarse_config(a_steps=1, b_steps=1)
-    template = map_param_template(coarse)
+    template = map_param_template(henon_map(), coarse)
     a_indices = map_a_write_indices(coarse)
     b_indices = map_b_write_indices(coarse)
     points_to_drop = DynamicsKit._map_transient_budget(coarse)

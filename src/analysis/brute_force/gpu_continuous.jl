@@ -167,12 +167,11 @@ function _decode_continuous_gpu_result(uend::AbstractVector, ::Val{D}, ::Val{P},
     status = st_code == 1 ? :periodic :
              st_code == 2 ? :aperiodic_or_high_period :
              st_code == 3 ? :diverged :
-             st_code == 6 ? :invalid_state : :insufficient_crossings
+             st_code == 6 ? :invalid_state :
+             solver_success ? :insufficient_crossings : :integration_failed
     period = status == :periodic ? det_p : 0
     termination_reason = status == :periodic ? :period_detected :
-                         status == :aperiodic_or_high_period ? :max_crossings_reached :
-                         status == :diverged ? :diverged :
-                         status == :invalid_state ? :invalid_state : :insufficient_crossings
+                         status == :aperiodic_or_high_period ? :max_crossings_reached : status
 
     # The state check can end a trajectory before its first crossing; it also writes the final time (slot FT).
     recorded_final_time = cc > 0 || status == :diverged || status == :invalid_state

@@ -41,12 +41,11 @@ const _SOLVER_STEPS_PER_RETURN = 10_000
 
 function _operating_point_run(sys::ContinuousODE, params, initial_point, config::OperatingPointConfig,
                               iterations::Int; solver, reltol, abstol)
-    run = _detect_continuous_poincare_period(sys, params; initial_point=initial_point,
+    return _detect_continuous_poincare_period(sys, params; initial_point=initial_point,
         transient=iterations - config.max_period - 1, max_period=config.max_period,
         precision=config.precision, solver=solver, reltol=reltol, abstol=abstol,
         divergence_cutoff=config.divergence_cutoff, min_crossing_time=config.min_crossing_time,
         maxiters=_SOLVER_STEPS_PER_RETURN * iterations, return_crossing_diagnostics=false)
-    return run.solver_retcode === :MaxIters ? merge(run, (status=:integration_failed,)) : run
 end
 
 const _TIME_SAMPLES = 64
@@ -259,7 +258,7 @@ function classify_operating_point(sys::DynamicalSystem, params::AbstractVector,
                                   solver=select_ode_solver("auto"),
                                   reltol::Float64=1e-8, abstol::Float64=1e-8)
     start = _checked_start(sys, initial_point)
-    parameters = collect(Float64, params)
+    parameters = _resolve_params(sys, params)
     try
         _check_system_function(sys, parameters, start, config)
         first_run = _operating_point_run(sys, parameters, start, config, config.iterations;

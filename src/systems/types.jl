@@ -83,7 +83,7 @@ function PoincareSection(condition::F;
 end
 
 """
-    DiscreteMap(f, dim, param_names, name; switching_events=SwitchingEvent[])
+    DiscreteMap(f, dim, param_names, name; default_params=Float64[], switching_events=SwitchingEvent[])
 
 A map `x_{n+1} = f(x_n, p)`.
 
@@ -93,6 +93,8 @@ A map `x_{n+1} = f(x_n, p)`.
 - `param_names`: names of the parameters, in the order of the parameter vector `p`.
 - `name`: label used in results and plots.
 - `switching_events`: boundaries at which the map changes its form.
+- `default_params`: values used for parameters that are not given. `NaN` marks a parameter without a default; it must be
+  given unless it is swept.
 """
 struct DiscreteMap{F} <: DynamicalSystem
     f::F
@@ -100,11 +102,14 @@ struct DiscreteMap{F} <: DynamicalSystem
     param_names::Vector{Symbol}
     name::String
     switching_events::Vector{SwitchingEvent}
+    default_params::Vector{Float64}
 end
 
 function DiscreteMap(f::F, dim::Int, param_names::Vector{Symbol}, name::String;
+                     default_params::AbstractVector=Float64[],
                      switching_events::AbstractVector{SwitchingEvent}=SwitchingEvent[]) where F
-    DiscreteMap{F}(f, dim, param_names, name, collect(SwitchingEvent, switching_events))
+    DiscreteMap{F}(f, dim, param_names, name, collect(SwitchingEvent, switching_events),
+                   collect(Float64, default_params))
 end
 
 """
@@ -123,7 +128,8 @@ A flow `du/dt = f(u, p, t)` with a Poincaré section. The periodic-orbit analyse
   solver step and the time during which crossings are ignored are fractions of it, so a value that is much too
   large can skip fast returns.
 - `default_initial_state`: full state from which sweeps start if none is given.
-- `default_params`: parameter vector used if none is given.
+- `default_params`: values used for parameters that are not given. `NaN` marks a parameter without a default; it must be
+  given unless it is swept.
 - `switching_events`: boundaries at which the right-hand side changes its form.
 - `f_svector`: the same right-hand side out of place, `(u::SVector, p, t) -> SVector`. A GPU run needs it; with
   `nothing` the system runs on the CPU only.

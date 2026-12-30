@@ -121,6 +121,7 @@ end
 
 @testset "Bifurcation map (2D)" begin
     @testset "Linked map parameter injection" begin
+        sys = DiscreteMap((x, p) -> SVector(p[1] * x[1]), 1, [:a, :b, :c], "Three parameters")
         config = BifurcationMapConfig(
             a_min = 0.0, a_max = 1.0,
             b_min = 0.0, b_max = 1.0,
@@ -130,7 +131,7 @@ end
             base_params = [10.0, 20.0, 30.0, 40.0]
         )
 
-        p = build_map_params(config, 0.25, 0.75)
+        p = build_map_params(sys, config, 0.25, 0.75)
         @test p == [0.25, 0.25, 0.75, 0.75]
 
         empty_link_config = BifurcationMapConfig(
@@ -139,25 +140,18 @@ end
             a_index = 1, b_index = 2,
             base_params = [10.0, 20.0, 30.0]
         )
-        @test build_map_params(empty_link_config, 1.5, 2.5) == [1.5, 2.5, 30.0]
-
-        padded_config = BifurcationMapConfig(
-            a_min = 0.0, a_max = 1.0,
-            b_min = 0.0, b_max = 1.0,
-            a_index = 1, b_index = 3,
-            base_params = [10.0]
-        )
-        @test build_map_params(padded_config, 1.5, 2.5) == [1.5, 0.0, 2.5]
+        @test build_map_params(sys, empty_link_config, 1.5, 2.5) == [1.5, 2.5, 30.0]
     end
 
     @testset "Map parameter buffers reset base values between cells" begin
+        sys = DiscreteMap((x, p) -> SVector(p[1] * x[1]), 1, [:a, :b, :c], "Three parameters")
         config = BifurcationMapConfig(
             a_min = 0.0, a_max = 1.0,
             b_min = 0.0, b_max = 1.0,
             a_index = 1, b_index = 2,
             base_params = [10.0, 20.0, 30.0]
         )
-        template = map_param_template(config)
+        template = map_param_template(sys, config)
         buffer = fill(-1.0, length(template))
         a_indices = map_a_write_indices(config)
         b_indices = map_b_write_indices(config)
@@ -501,6 +495,15 @@ end
         @test get(failed_status["statusCounts"], "integration_failed", 0) == 1
         @test failed_status["statusCodes"][1, 1] == DynamicsKit._map_status_code(:integration_failed)
         @test get(failed_diag["crossing"]["terminationCounts"], "integration_failed", 0) == 1
+
+        escaping_flow = ContinuousODE((du, u, _p, _t) -> (du[1] = u[1]^2; nothing), 1, failing_flow.section,
+            [:a, :b], "Finite-time blow-up"; tspan_hint=10.0, default_initial_state=[1.5], default_params=[0.0, 0.0])
+        _, escaping_diag = DynamicsKit._bifurcation_map(escaping_flow, BifurcationMapConfig(
+            a_min=0.0, a_max=0.0, a_steps=0, b_min=0.0, b_max=0.0, b_steps=0, max_period=2, iterations=3,
+            divergence_cutoff=Inf))
+        @test get(escaping_diag["status"]["statusCounts"], "integration_failed", 0) == 1
+        sample = collect_poincare_points(escaping_flow, [0.0, 0.0]; crossings=2, return_diagnostics=true)
+        @test sample.diagnostics["finalStatus"] == sample.diagnostics["terminationReason"] == "integration_failed"
     end
 
     @testset "Bifurcation map crossing summary (populated periodic cell)" begin

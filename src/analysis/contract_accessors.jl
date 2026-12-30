@@ -124,7 +124,8 @@ const is_duplicate_branch = _is_duplicate_branch
 
 Return the section point after `period` Poincaré returns; `found` is `false` if a return was missed.
 """
-const poincare_projected = _poincare_projected
+poincare_projected(sys::ContinuousODE, point, params; kwargs...) =
+    _poincare_projected(sys, point, _resolve_params(sys, params); kwargs...)
 
 """
     splice_refined_continuous_branches(original::BranchResult, refined_segments::Vector{BranchResult};

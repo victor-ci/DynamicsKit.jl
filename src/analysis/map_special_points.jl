@@ -157,7 +157,9 @@ by bisection in the parameter, where the orbit is solved again at every step. At
 fold lies outside the parameter interval of the two points and is located only to within the step of the branch.
 
 `converged` means that the critical multiplier is within `bifurcation_tol` of its critical value, or within
-`sqrt(bifurcation_tol)` at a fold.
+`sqrt(bifurcation_tol)` at a fold. At a fold it can be `false` only because the steps of the branch are large. If the
+multiplier is far from its critical value, it usually changes abruptly there, at a border collision or where the branch
+jumped to another orbit. A warning names parameter intervals in which such a jump is likely.
 
 # Keyword arguments
 Selected keywords:
@@ -212,6 +214,33 @@ function _map_special_from_sample(kind::Symbol, param::Float64, state::AbstractV
                            critical, phi, period, gap <= _map_converge_threshold(kind, bifurcation_tol))
 end
 
+const _BRANCH_JUMP_FACTOR = 3.0
+
+# The recorded phase of a map orbit can differ from the one the solver continued, so all phases are compared.
+_solver_phases(sys::DiscreteMap, point, period, params) = _branch_point_orbit(sys, point, period, params)
+_solver_phases(::ContinuousODE, point, period, params) = [_branch_point_state(point)]
+
+# The solver records its arclength step in `ds`. If two neighbouring points are much further apart in the same norm,
+# Newton's method has probably converged to another orbit.
+function _warn_of_branch_jumps(sys, points, params, base, param_index, linked, period)
+    all(point -> hasproperty(point, :ds), points) || return
+    phases = [_solver_phases(sys, points[i], period, inject_param(base, param_index, params[i], linked))
+              for i in eachindex(points)]
+    jumps = String[]
+    for i in 1:(length(points) - 1)
+        step = max(abs(points[i].ds), abs(points[i + 1].ds))
+        distance = minimum(zip(phases[i], phases[i + 1]); init=Inf) do (a, b)
+            sqrt((sum(abs2, b - a) / length(a) + (params[i + 1] - params[i])^2) / 2)
+        end
+        isfinite(distance) && distance > _BRANCH_JUMP_FACTOR * step &&
+            push!(jumps, string([round(params[k]; sigdigits=6) for k in (i, i + 1)]))
+    end
+    isempty(jumps) && return
+    shown = join(first(jumps, 3), ", ") * (length(jumps) > 3 ? ", …" : "")
+    @warn "The branch probably jumps to another orbit in $(length(jumps)) parameter interval(s): $shown. " *
+          "Compute the branch again with a smaller `dsmax`."
+end
+
 function _map_special_points_impl(sys, branch, points, base_params, linked_param_indices,
                                   detect, refine_iterations, bifurcation_tol, tol, max_iter,
                                   fd_step, solver, reltol, abstol, tmax, min_crossing_time,
@@ -222,7 +251,7 @@ function _map_special_points_impl(sys, branch, points, base_params, linked_param
     param_index = findfirst(==(branch.param_name), sys.param_names)
     isnothing(param_index) && throw(ArgumentError(
         "branch parameter $(branch.param_name) is not defined by system $(sys.name)."))
-    base = collect(Float64, base_params)
+    base = _resolve_params(sys, base_params, [param_index; linked_param_indices])
     linked = collect(Int, linked_param_indices)
     mult_kwargs = (solver=solver, reltol=reltol, abstol=abstol, tmax=tmax,
                    min_crossing_time=min_crossing_time, ode_jacobian_method=ode_jacobian_method)
@@ -238,6 +267,8 @@ function _map_special_points_impl(sys, branch, points, base_params, linked_param
         mults[i] = _map_special_multipliers(
             sys, states[i], local_params, period; fd_step=fd_step, mult_kwargs...)
     end
+
+    _warn_of_branch_jumps(sys, points, params, base, param_index, linked, period)
 
     specials = MapSpecialPoint[]
     for kind in detect

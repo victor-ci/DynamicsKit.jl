@@ -114,14 +114,14 @@ using Dates: DateTime
         @test f(9, 0, 0, 0.8, 0.0) == :inconclusive
     end
 
-    @testset "Base parameter matching uses canonical trailing zeros" begin
+    @testset "Base parameter matching: an omitted value matches only another omitted value" begin
         f = DynamicsKit._robust_config_base_params_match
-        @test f(Float64[], [0.0], Int[])
-        @test f([0.0], Float64[], Int[])
-        @test f(Float64[], [0.0, 0.0], Int[])
-        @test !f(Float64[], [0.0, 2.0], Int[])
-        @test f([0.5], [0.5, 0.0], [1])
+        @test !f(Float64[], [0.0], Int[])
+        @test !f([0.0], Float64[], Int[])
+        @test f(Float64[], [NaN, NaN], Int[])
+        @test f([0.5], [0.7, NaN], [1])
         @test !f([0.5], [0.5, 2.0], [1])
+        @test f([0.5, 2.0], [0.7, 2.0], [1])
         @test f([0.7], [0.7000000000000001], Int[])
         @test !f([0.7], [0.7000001], Int[])
     end

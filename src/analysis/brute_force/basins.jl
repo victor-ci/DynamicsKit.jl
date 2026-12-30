@@ -49,7 +49,7 @@ function basins_of_attraction(sys::DiscreteMap, config::BasinsConfig;
     ))
     points_to_drop = config.iterations - orbit_len
 
-    p = build_basins_params(config)
+    p = build_basins_params(sys, config)
     base_ic = basins_ic_template(sys, config)
 
     ka_backend, compute_backend_used = _resolve_gpu_backend(
@@ -111,7 +111,7 @@ function basins_of_attraction(sys::ContinuousODE, config::BasinsConfig;
     ))
     points_to_drop = max(config.iterations - crossings_needed, 0)
 
-    p = build_basins_params(config)
+    p = build_basins_params(sys, config)
     base_ic = collect(Float64, basins_ic_template(sys, config))
     periodicity = _basins_periodicity(cells, nx, ny)
 

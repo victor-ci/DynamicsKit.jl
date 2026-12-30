@@ -402,8 +402,6 @@ using Statistics
         @test !occursin("clock_parameter", hint)
         @test_throws "clock_parameter=true" noise_regime(boost_converter(), [4.87], CycleNoise(:T, 0.01);
             initial_point=[15.0, 0.8])
-        @test_throws "must contain a value for T" noise_regime(boost_converter(clock_parameter=true), [4.87],
-            CycleNoise(:T, 0.01); initial_point=[15.0, 0.8])
         @test_throws "is zero" regime(trap(), [0.0], offset_noise(0.01))
         @test_throws "must not be empty" regime(trap(), [1.0], CycleNoise[])
         @test_throws "twice" regime(trap(), [1.0], [offset_noise(0.01), offset_noise(0.02)])

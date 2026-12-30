@@ -13,39 +13,58 @@ function inject_param(base_params::AbstractVector{<:Real}, index::Int, value,
     return p
 end
 
-"""
-    build_sweep_params(config::BruteForceConfig, varied_value) -> Vector{Float64}
+function _check_param_indices(sys::DynamicalSystem, indices, n::Int)
+    all(in(1:n), indices) || throw(ArgumentError(
+        "$(sys.name): parameter index $(first(filter(!in(1:n), indices))) is outside the $n parameters of the system."))
+end
 
-Return the parameter vector of a one-parameter sweep at `varied_value`. If `config.fixed_params` is empty,
-the vector ends at the last swept index, and the entries that are not swept are zero.
-"""
-function build_sweep_params(config::BruteForceConfig, varied_value::Float64)
-    required = max(config.param_index, maximum(config.linked_param_indices; init=0))
-    p = isempty(config.fixed_params) ? zeros(Float64, required) : copy(config.fixed_params)
-    required <= length(p) || throw(ArgumentError(
-        "build_sweep_params: param_index/linked_param_indices reference parameter slot $required, " *
-        "but fixed_params has length $(length(p)). Provide a longer fixed_params or check the indices."))
-    p[config.param_index] = varied_value
-    for idx in config.linked_param_indices
-        p[idx] = varied_value
+# `NaN` counts as missing. Most callers overwrite the positions `written`, so these need no value. The continuation of
+# a map starts from `placeholder` there.
+function _resolve_params(sys::DynamicalSystem, given::AbstractVector{<:Real}, written=Int[]; placeholder=0.0)
+    n = max(length(sys.param_names), length(sys.default_params), length(given))
+    isempty(sys.param_names) && (n = max(n, maximum(written; init=0)))
+    _check_param_indices(sys, written, n)
+    params = fill(NaN, n)
+    copyto!(params, sys.default_params)
+    for (idx, value) in pairs(given)
+        isnan(value) || (params[idx] = value)
     end
-    return p
+    for idx in written
+        isnan(params[idx]) && (params[idx] = placeholder)
+    end
+    label(idx) = idx <= length(sys.param_names) ? String(sys.param_names[idx]) : "p[$idx]"
+    missing_ones = [label(idx) for idx in 1:n if isnan(params[idx])]
+    isempty(missing_ones) || throw(ArgumentError(
+        "$(sys.name): no value for $(join(missing_ones, ", ")). Give the full parameter vector " *
+        "[$(join(label.(1:n), ", "))] or define `default_params` in the system."))
+    return params
 end
 
 """
-    build_basins_params(config::BasinsConfig) -> Vector{Float64}
+    build_sweep_params(sys, config, varied_value) -> Vector{Float64}
 
-Return `config.fixed_params` with `config.bif_param` written at `config.param_index`. If `fixed_params` is empty, the
-result is `[config.bif_param]` and `param_index` has no effect.
+Return the parameter vector at `varied_value` for a `BruteForceConfig` or `LyapunovConfig`. Values missing in
+`config.fixed_params` are taken from `sys.default_params`; an `ArgumentError` names those without a default. `NaN`
+counts as missing.
 """
-function build_basins_params(config::BasinsConfig)
-    if isempty(config.fixed_params)
-        return [config.bif_param]
-    else
-        p = copy(config.fixed_params)
-        p[config.param_index] = config.bif_param
-        return p
-    end
+function build_sweep_params(sys::DynamicalSystem, config::Union{BruteForceConfig, LyapunovConfig},
+                            varied_value::Real)
+    written = [config.param_index; config.linked_param_indices]
+    params = _resolve_params(sys, config.fixed_params, written)
+    params[written] .= varied_value
+    return params
+end
+
+"""
+    build_basins_params(sys, config::BasinsConfig) -> Vector{Float64}
+
+Return the parameter vector of a basin computation, with `config.bif_param` at `config.param_index`. Missing values
+are treated as in [`build_sweep_params`](@ref).
+"""
+function build_basins_params(sys::DynamicalSystem, config::BasinsConfig)
+    params = _resolve_params(sys, config.fixed_params, [config.param_index])
+    params[config.param_index] = config.bif_param
+    return params
 end
 
 """
@@ -68,31 +87,14 @@ function basins_ic_template(sys::DynamicalSystem, config::BasinsConfig)
     return SVector{d, Float64}(config.ic_template)
 end
 
-function _map_required_param_len(config::BifurcationMapConfig)
-    required_len = max(config.a_index, config.b_index, length(config.base_params))
-    for idx in config.a_linked_param_indices
-        required_len = max(required_len, idx)
-    end
-    for idx in config.b_linked_param_indices
-        required_len = max(required_len, idx)
-    end
-    return required_len
-end
-
 """
-    map_param_template(config::BifurcationMapConfig) -> Vector{Float64}
+    map_param_template(sys, config::BifurcationMapConfig) -> Vector{Float64}
 
-Return `config.base_params`, extended with zeros up to the highest parameter index that the map writes.
+Return the parameter vector of a two-parameter map; its swept entries are overwritten at every grid point. Missing
+values are treated as in [`build_sweep_params`](@ref).
 """
-function map_param_template(config::BifurcationMapConfig)
-    required_len = _map_required_param_len(config)
-    p = isempty(config.base_params) ? zeros(required_len) : copy(config.base_params)
-    if length(p) < required_len
-        old_len = length(p)
-        resize!(p, required_len)
-        fill!(@view(p[(old_len + 1):required_len]), 0.0)
-    end
-    return p
+function map_param_template(sys::DynamicalSystem, config::BifurcationMapConfig)
+    return _resolve_params(sys, config.base_params, [map_a_write_indices(config); map_b_write_indices(config)])
 end
 
 """
@@ -147,16 +149,16 @@ function map_params_from_buffer!(buffer::Vector{Float64},
 end
 
 """
-    build_map_params(config::BifurcationMapConfig, a_val, b_val) -> Vector{Float64}
+    build_map_params(sys, config::BifurcationMapConfig, a_val, b_val) -> Vector{Float64}
 
 Return the parameter vector of the map point `(a_val, b_val)`.
 """
-function build_map_params(config::BifurcationMapConfig, a_val::Float64, b_val::Float64)
+function build_map_params(sys::DynamicalSystem, config::BifurcationMapConfig, a_val::Real, b_val::Real)
     return map_params_from_template(
-        map_param_template(config),
+        map_param_template(sys, config),
         map_a_write_indices(config),
         map_b_write_indices(config),
-        a_val,
-        b_val
+        Float64(a_val),
+        Float64(b_val)
     )
 end

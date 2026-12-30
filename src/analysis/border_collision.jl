@@ -710,11 +710,12 @@ function border_collision_at_cycle(sys::DiscreteMap, cycle::AbstractVector, para
                                    transversality_tol::Float64=1e-9)
     isempty(events) && throw(ArgumentError(
         "System $(sys.name) defines no switching events; border_collision_at_cycle needs at least one."))
+    local_params = _resolve_params(sys, params)
     orbit = if !isempty(cycle) && first(cycle) isa AbstractVector
         [collect(Float64, phase) for phase in cycle]
     else
         q = period === nothing ? 1 : Int(period)
-        _bcb_reconstruct_orbit(sys, collect(Float64, cycle), collect(Float64, params), q)
+        _bcb_reconstruct_orbit(sys, collect(Float64, cycle), local_params, q)
     end
     isempty(orbit) && throw(ArgumentError("Could not reconstruct a finite cycle for $(sys.name)."))
     q = period === nothing ? length(orbit) : Int(period)
@@ -727,10 +728,9 @@ function border_collision_at_cycle(sys::DiscreteMap, cycle::AbstractVector, para
         idx = findfirst(==(param_name), sys.param_names)
         idx === nothing && throw(ArgumentError(
             "Parameter $param_name is not defined by system $(sys.name)."))
-        Float64(params[idx])
+        local_params[idx]
     end
 
-    local_params = collect(Float64, params)
     located = _bcb_locate_colliding(sys, orbit, local_params, collect(SwitchingEvent, events), border_tol)
     if located isa Symbol
         status = located === :multiple_border_phases ? :multiple_border_phases : :unavailable
@@ -932,7 +932,7 @@ function border_collision_points(sys::DiscreteMap, branch::BranchResult, base_pa
     param_index = findfirst(==(branch.param_name), sys.param_names)
     param_index === nothing && throw(ArgumentError(
         "branch parameter $(branch.param_name) is not defined by system $(sys.name)."))
-    base = collect(Float64, base_params)
+    base = _resolve_params(sys, base_params, [param_index; linked_param_indices])
     linked = collect(Int, linked_param_indices)
     event_list = collect(SwitchingEvent, events)
     # The system's other borders are checked too, so a phase that lies on one of them at the

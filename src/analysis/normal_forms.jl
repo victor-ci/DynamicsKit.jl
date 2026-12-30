@@ -53,7 +53,7 @@ function _iterate_map(sys::DiscreteMap, state, params, period::Int)
 end
 
 function _normal_form_map(sys::DiscreteMap, params, period::Int; kwargs...)
-    local_params = collect(Float64, params)
+    local_params = _resolve_params(sys, params)
     return x -> _iterate_map(sys, x, local_params, period)
 end
 
@@ -61,7 +61,7 @@ function _normal_form_map(sys::ContinuousODE, params, period::Int;
                           solver=Tsit5(), reltol::Float64=1e-9, abstol::Float64=1e-9,
                           tmax::Union{Nothing, Float64}=nothing,
                           min_crossing_time::Float64=1e-6, kwargs...)
-    local_params = collect(Float64, params)
+    local_params = _resolve_params(sys, params)
     return x -> begin
         next_point, found = _poincare_projected(
             sys, x, local_params; period=period, solver=solver, reltol=reltol,

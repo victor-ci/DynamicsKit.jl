@@ -387,6 +387,10 @@ using StaticArrays
     end
 
     @testset "a solver failure is distinguished from divergence" begin
+        detector = zeros(BE._continuous_gpu_indices(Val(3), Val(4)).LP + 3)
+        decoded(success) = BE._decode_continuous_gpu_result(detector, Val(3), Val(4), 10, 4, 1.0, success)
+        @test decoded(false).status == decoded(false).termination_reason == :integration_failed
+        @test decoded(true).status == decoded(true).termination_reason == :insufficient_crossings
         idx = BE._variational_lyapunov_gpu_indices(Val(3))
         state = zeros(maximum(idx))
         failed = BE._decode_variational_lyapunov_gpu_result(state, Val(3), 10, false)

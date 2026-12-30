@@ -48,7 +48,7 @@ function phase_portrait(sys::ContinuousODE, config::PhasePortraitConfig;
                         abstol::Float64=1e-8,
                         state_names::Vector{Symbol}=_default_state_names(sys.dim))
     config.time_stop > config.time_start || error("Phase portrait time_stop must be greater than time_start.")
-    local_params = _resolve_continuous_params(sys, params)
+    local_params = _resolve_params(sys, params)
     u0, min_crossing_time, initial_dt = _warmup_from_section(
         sys,
         _resolve_initial_state(sys, initial_point),
