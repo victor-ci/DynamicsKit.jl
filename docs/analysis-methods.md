@@ -1150,7 +1150,7 @@ converters.
 
 ```julia
 AffineModeSpec(A, b; duration=nothing, boundary=nothing, events=SwitchingEvent[])
-SwitchingCircuitDescription(modes, period; param_names=Symbol[], name="Switching Circuit", state_dim=nothing)
+SwitchingCircuitDescription(modes, period; param_names=Symbol[], name="Switching Circuit", state_dim=nothing, default_params=Float64[])
 switching_map(desc::SwitchingCircuitDescription; name=nothing) -> DiscreteMap
 buck_converter_description(; L=2.2e-6, T=1/0.5e6, clock_parameter=false, blanking=0.0) -> SwitchingCircuitDescription
 boost_converter_description(; L=1e-3, C=12e-6, T=100e-6, clock_parameter=false) -> SwitchingCircuitDescription

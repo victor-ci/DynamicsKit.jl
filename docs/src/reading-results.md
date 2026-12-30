@@ -22,8 +22,8 @@ statuses:
 | :--- | :--- | :--- |
 | `aperiodic_or_high_period` | chaos, quasiperiodic motion, a period above `max_period`, or an unfinished transient | compute a Lyapunov exponent, increase `max_period` or the transient |
 | `diverged` | the state exceeded `divergence_cutoff`, which is off by default | try other starting points; if all diverge, there may be no attractor here |
-| `insufficient_crossings` | a flow did not cross its section often enough, or the solver stopped early | check section, direction and `tspan_hint`; set a `divergence_cutoff`; pass a stiff `solver` from [`select_ode_solver`](@ref) |
-| `integration_failed` | the equations threw an error, for example the square root of a negative number | check the equations |
+| `insufficient_crossings` | a flow did not cross its section often enough | check section, direction and `tspan_hint` |
+| `integration_failed` | the solver stopped early, or the equations threw an error, for example the square root of a negative number | set a `divergence_cutoff`; pass a stiff `solver` from [`select_ode_solver`](@ref); check the equations |
 | `invalid_state` | the state became `NaN` or infinite, in a map also by escaping while `divergence_cutoff` is off | set a `divergence_cutoff`, try other starting points, check the equations |
 
 [`bifurcation_map`](@ref) returns only the period; the statuses are in the diagnostics of

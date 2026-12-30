@@ -26,9 +26,10 @@ The remaining arguments are the number of state variables, the names of the para
 starts from the origin unless `initial_point` is given. Here the origin is a fixed point of the map, so another point is
 needed.
 
-A sweep changes the first parameter or the one chosen with `param_index`. If the system has several parameters, give all
-of them as `fixed_params`; the entry of the swept parameter is replaced. The `default_params` of a differential equation
-are not used by [`brute_force_diagram`](@ref).
+A sweep changes the first parameter or the one chosen with `param_index`. The other values come from `fixed_params`, a
+full parameter vector in which the entry of the swept parameter is replaced. Entries that are `NaN` or missing at
+the end of the vector are taken from the `default_params` of the system. An error names the parameters that have no
+default either.
 
 ## A differential equation
 
@@ -93,7 +94,7 @@ If `projection` leaves out ``u``, set ``u = 1`` in the `template` as well.
 ### Continuing the periodic orbit
 
 ```@example lorenz
-settings = ContinuationConfig(p_min=150.0, p_max=170.0, ds=0.05, dsmax=0.1,
+settings = ContinuationConfig(p_min=150.0, p_max=170.0, ds=0.05, dsmax=0.05,
                               newton_tol=1e-8, ode_jacobian_method=:variational)
 start = diagram.points[findlast(==(160.0), diagram.params), :]
 branch = continuation_branch(lorenz, settings, 4; initial_point=start, params=[160.0],

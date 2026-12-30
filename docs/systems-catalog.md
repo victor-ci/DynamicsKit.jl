@@ -106,7 +106,7 @@ hand-deriving the period-advance formula.
 | Constructor/type | Purpose |
 | --- | --- |
 | `AffineModeSpec(A, b; duration, boundary, events)` | One operating mode |
-| `SwitchingCircuitDescription(modes, period; param_names, name, state_dim)` | Ordered list of modes + clock |
+| `SwitchingCircuitDescription(modes, period; param_names, name, state_dim, default_params)` | Ordered list of modes + clock |
 | `switching_map(desc)` | Generate a ForwardDiff-compatible `DiscreteMap` |
 | `buck_converter_description()` | Description reproducing `buck_converter()`, with an optional clock parameter and comparator blanking |
 | `boost_converter_description()` | Description reproducing `boost_converter()`, with an optional clock parameter |
