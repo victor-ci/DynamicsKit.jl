@@ -1,8 +1,9 @@
 # DynamicsKit documentation
 
-This directory is the public documentation catalog for **DynamicsKit.jl** — the Julia library for
-scripted bifurcation analysis: parameter sweeps, continuation, atlas discovery, plotting, saving,
-loading, and reproducible experiments.
+The [documentation site](https://victor-ci.github.io/DynamicsKit.jl/dev/) has the introduction and the complete reference.
+
+This directory holds the method guides for **DynamicsKit.jl**, a Julia library for
+bifurcation analysis. They cover parameter sweeps, continuation, the atlas, plotting, and saving and loading results.
 
 > The interactive browser workbench is a **separate package**, [DynamicsKitWorkbench.jl](https://github.com/victor-ci/DynamicsKitWorkbench.jl), which
 > depends on this library. UI/HTTP/frontend instructions live in that repository, not here.

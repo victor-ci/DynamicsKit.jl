@@ -1,5 +1,8 @@
 # Setup and local development
 
+> The [documentation site](https://victor-ci.github.io/DynamicsKit.jl/dev/) is replacing this guide. Where the two
+> differ, the reference on the site is correct.
+
 ## Requirements
 
 - Julia `1.11` or newer.

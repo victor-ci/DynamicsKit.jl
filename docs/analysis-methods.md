@@ -1,5 +1,8 @@
 # Analysis methods
 
+> The [documentation site](https://victor-ci.github.io/DynamicsKit.jl/dev/) is replacing this guide. Where the two
+> differ, the reference on the site is correct.
+
 DynamicsKit provides complementary methods. They answer different scientific questions and should often be compared rather than treated as replacements for one another.
 
 ## Method selection

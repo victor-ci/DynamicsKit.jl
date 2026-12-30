@@ -1,5 +1,8 @@
 # Examples and cookbook workflows
 
+> The [documentation site](https://victor-ci.github.io/DynamicsKit.jl/dev/) is replacing this guide. Where the two
+> differ, the reference on the site is correct.
+
 The `docs/examples/` directory contains executable Julia scripts, one per key analysis capability or
 system reference. This guide shows smaller snippets and points to the longer scripts when a workflow
 deserves a full file.
@@ -302,7 +305,6 @@ map = bifurcation_map(sys, BifurcationMapConfig(
     base_params=params,
     max_period=8,
     iterations=700,
-    transient=500,
 ))
 ```
 

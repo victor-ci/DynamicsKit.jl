@@ -1,5 +1,8 @@
 # Julia package usage
 
+> The [documentation site](https://victor-ci.github.io/DynamicsKit.jl/dev/) is replacing this guide. Where the two
+> differ, the reference on the site is correct.
+
 The package API is designed around a small set of system types, configuration structs, result structs, and plotting/I/O helpers.
 
 ```julia
@@ -1660,22 +1663,23 @@ Continuous ODE:
 ```julia
 using DynamicsKit
 
-function duffing!(du, u, p, t)
-    du[1] = u[2]
-    du[2] = p[1] * u[2] - u[1]^3
+function lorenz!(du, u, p, t)
+    du[1] = 10 * (u[2] - u[1])
+    du[2] = u[1] * (p[1] - u[3]) - u[2]
+    du[3] = u[1] * u[2] - 8 / 3 * u[3]
     return nothing
 end
 
-section = PoincareSection((u, t, integrator) -> u[2];
-    direction=:up,
-    projection=[1],
-    template=[0.0, 0.0],
+section = PoincareSection((u, t, integrator) -> u[3] - 165;
+    direction=:down,
+    projection=[1, 2],
+    template=[0.0, 0.0, 165.0],
 )
 
-duffing = ContinuousODE(duffing!, 2, section, [:mu], "Duffing";
-    tspan_hint=50.0,
-    default_initial_state=[0.1, 0.0],
-    default_params=[0.2],
+lorenz = ContinuousODE(lorenz!, 3, section, [:rho], "Lorenz system";
+    tspan_hint=1.0,
+    default_initial_state=[10.0, 10.0, 165.0],
+    default_params=[160.0],
 )
 ```
 
