@@ -16,7 +16,7 @@ ends in chaos near 0.65, and `u = 0.9` gives the well-known chaotic attractor.
 
 # References
 - S. M. Hammel, C. K. R. T. Jones, J. V. Moloney, "Global dynamical behavior of the optical field in a ring
-  cavity", J. Opt. Soc. Am. B 2 (1985), https://doi.org/10.1364/JOSAB.2.000552
+  cavity", J. Opt. Soc. Am. B 2 (1985), <https://doi.org/10.1364/JOSAB.2.000552>
 """
 function ikeda_map(; a::Float64=0.4, b::Float64=6.0)
     f = function(x, p)

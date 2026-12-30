@@ -371,7 +371,7 @@ flows, `:fd_step_unstable` means that no three steps agreed, which includes the 
 
 # References
 - Yu. A. Kuznetsov, "Elements of Applied Bifurcation Theory", 3rd ed., Springer (2004),
-  https://doi.org/10.1007/978-1-4757-3978-7
+  <https://doi.org/10.1007/978-1-4757-3978-7>
 """
 function map_normal_form(sys::DynamicalSystem, kind::Symbol, state::AbstractVector,
                          params::AbstractVector; period::Int=1,
@@ -708,7 +708,7 @@ Classify a codimension-two point of a map or Poincaré map.
 The first three need a point where the coefficient of `map_normal_form` vanishes to within `coefficient_tol`,
 otherwise the status is `:not_codim2`. `:degenerate` means that the computed coefficient is itself within
 `coefficient_tol` of zero or, for `:fold_flip`, that more than one multiplier is within `critical_tol` of +1 or of -1.
-For the other statuses see `map_normal_form`.
+For the other statuses see [`map_normal_form`](@ref).
 """
 function codim2_normal_form(sys::DynamicalSystem, kind::Symbol, state::AbstractVector,
                             params::AbstractVector; period::Int=1,

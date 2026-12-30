@@ -16,7 +16,7 @@ attractor.
 
 # References
 - O. E. Rössler, "An equation for continuous chaos", Phys. Lett. A 57 (1976),
-  https://doi.org/10.1016/0375-9601(76)90101-8
+  <https://doi.org/10.1016/0375-9601(76)90101-8>
 """
 function rossler_oscillator(; a::Float64=0.2, b::Float64=0.2, c::Float64=5.7)
     f! = function(du, u, p, t)

@@ -557,7 +557,7 @@ paper.
 
 # References
 - M. B. Debbat, A. El Aroudi, R. Bouyadjra, "Bifurcation Analysis of Current Mode Control Ćuk DC-DC Converter",
-  International Journal of Computer Applications 55 (2012), https://doi.org/10.5120/8735-2810
+  International Journal of Computer Applications 55 (2012), <https://doi.org/10.5120/8735-2810>
 """
 function cuk_converter_description(; Vin::Float64=15.0, L1::Float64=75e-3, L2::Float64=75e-3,
                                    rL1::Float64=0.02, rL2::Float64=0.02,
@@ -642,7 +642,7 @@ Period 1 loses stability in a period doubling near `Iref = 5.25`.
 # References
 - M. B. Debbat, A. El Aroudi, R. Giral, L. Martinez-Salamero, "Stability analysis and bifurcations of SEPIC
   DC-DC converter using a discrete-time model", IEEE International Conference on Industrial Technology (2002),
-  https://doi.org/10.1109/ICIT.2002.1189317
+  <https://doi.org/10.1109/ICIT.2002.1189317>
 """
 function sepic_converter_description(; Vin::Float64=24.0, L1::Float64=17.8e-6, L2::Float64=37e-6,
                                      rL1::Float64=0.13, rL2::Float64=0.019,

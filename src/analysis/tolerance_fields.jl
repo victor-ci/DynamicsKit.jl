@@ -20,7 +20,7 @@ Distance of every cell of a two-parameter map to the nearest regime boundary, fr
   map; `Inf` if there is no boundary in that direction.
 - `edge_censored`: with the policy `:censored`, `true` where the edge of the map is nearer than a boundary, so
   `distance` is a lower bound; otherwise `false`.
-- `edge_policy`: see `RegimeBoundaryConfig`.
+- `edge_policy`: see [`RegimeBoundaryConfig`](@ref).
 - `status_evidence`: `true` if status codes were used to tell aperiodic, diverged and unknown cells apart.
 - `convention`: definition of the distance as text.
 """

@@ -74,7 +74,7 @@ At the default values period 2 appears near `Iref = 1.7`, chaos near 2.7 and a p
 # References
 - W. C. Y. Chan, C. K. Tse, "Study of bifurcations in current-programmed DC/DC boost converters: from
   quasiperiodicity to period-doubling", IEEE Trans. Circuits Syst. I 44 (1997),
-  https://doi.org/10.1109/81.645154
+  <https://doi.org/10.1109/81.645154>
 """
 function boost_converter(; L::Float64=1e-3, C::Float64=12e-6, T::Float64=100e-6, clock_parameter::Bool=false)
     (L > 0 && C > 0 && T > 0) ||

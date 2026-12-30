@@ -629,13 +629,13 @@ Selected keywords:
   Fixed parameters and other settings are not checked.
 - `min_crossing_time`: used by the atlas and for the exponents of the initial conditions. The Lyapunov diagram and
   the basin grid take the value in their own settings.
-- `cache_key`, `cache_file`, `cache_enabled`: see `continuation_atlas`. A cached atlas is checked like a supplied
-  `atlas_result`.
+- `cache_key`, `cache_file`, `cache_enabled`: see [`continuation_atlas`](@ref). A cached atlas is checked like a
+  supplied `atlas_result`.
 
 # References
-- V. C. Iheanacho, S. Tjukovs, D. Cirjulina, R. Babajans, S. Migla, D. Pikulins, "DynamicsKit.jl: A
-  Continuation-Based Framework for Bifurcation Analysis and Operational Robustness Assessment of Chaotic
-  Circuits", Preprints.org (2026), https://doi.org/10.20944/preprints202611.0713.v1
+- V. C. Iheanacho, S. Tjukovs, D. Cirjulina, R. Babajans, S. Migla, D. Pikulins, "A Bifurcation-Based Design
+  Procedure for Operationally Robust Chaos in the Vilnius Oscillator", Electronics 16 (2027),
+  <https://doi.org/10.3390/electronics0004707946>
 """
 function robust_chaos_certificate(
     sys::Union{DiscreteMap, ContinuousODE},

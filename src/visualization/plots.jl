@@ -519,7 +519,7 @@ end
 """
     plot_overlay(bf_result::BruteForceResult, branch_results::Vector{BranchResult}; kwargs...) -> Plots.Plot
 
-Plot continuation branches on top of a brute-force diagram; for `system` and `params` see `plot_branches`.
+Plot continuation branches on top of a brute-force diagram; for `system` and `params` see [`plot_branches`](@ref).
 """
 function plot_overlay(bf_result::BruteForceResult, branch_results::Vector{BranchResult};
                       orbital::Int=1,
@@ -609,7 +609,7 @@ end
 
 Plot the period reached from each initial condition.
 
-Diverged cells are black. For the meaning of 0 see `BasinsResult`.
+Diverged cells are black. For the meaning of 0 see [`BasinsResult`](@ref).
 """
 function plot_basins(result::BasinsResult;
                      figsize=(700,600),
@@ -638,7 +638,7 @@ end
 
 Plot the detected period over two parameters.
 
-For the meaning of 0 see `bifurcation_map`.
+For the meaning of 0 see [`bifurcation_map`](@ref).
 """
 function plot_bifurcation_map(result::BifurcationMapResult;
                               figsize=(700,600),
@@ -1084,7 +1084,7 @@ end
 Return the curves that `plot_branches` draws, one per point of the cycle.
 
 Each has the fields `params`, `values`, `stable` and `breaks`. `breaks` holds the indices after which the line must
-be interrupted. Without `sys` there is one curve per branch, see `plot_branches`.
+be interrupted. Without `sys` there is one curve per branch, see [`plot_branches`](@ref).
 """
 const branch_plot_traces = _branch_plot_traces
 

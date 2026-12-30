@@ -226,7 +226,7 @@ trajectory, so its result is the largest transverse exponent: the largest one of
 zero along the flow. The choice of method is described at `BifurcationMapConfig`; the result stores the method and
 the normalisation used.
 
-`backend` runs the sweep on a GPU, see `ComputeBackend`. A flow needs an out-of-place right-hand side and a
+`backend` runs the sweep on a GPU, see [`ComputeBackend`](@ref). A flow needs an out-of-place right-hand side and a
 constant section normal for that, and `:two_trajectory` always runs on the CPU.
 """
 function lyapunov_field(sys::DiscreteMap, config::BifurcationMapConfig;

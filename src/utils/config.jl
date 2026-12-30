@@ -32,7 +32,7 @@ Settings of `lyapunov_diagram`, a one-parameter sweep of the largest Lyapunov ex
 
 # Fields
 - `param_min`, `param_max`, `param_steps`, `param_index`, `linked_param_indices`, `fixed_params`,
-  `min_crossing_time`: see `BruteForceConfig`.
+  `min_crossing_time`: see [`BruteForceConfig`](@ref).
 - `transient`, `iterations`: map iterations or Poincaré returns discarded, and used for the estimate.
 - `perturbation`: initial distance of the two trajectories (`:two_trajectory` only).
 - `neutral_tolerance`: exponents this close to zero are classified as neutral.
@@ -78,7 +78,7 @@ Settings of `lyapunov_spectrum`, the Lyapunov exponents at one parameter point b
 - `k`: number of exponents, largest first; `0` takes all, one per state variable.
 - `transient`, `steps`: factorisation intervals discarded, and used for the estimate.
 - `renorm_dt`: length of one interval in flow time. For a map the interval is one iteration.
-- `divergence_cutoff`: see `LyapunovConfig`.
+- `divergence_cutoff`: see [`LyapunovConfig`](@ref).
 """
 @with_kw struct LyapunovSpectrumConfig
     k::Int = 0
@@ -107,7 +107,7 @@ Settings of pseudo-arclength continuation with BifurcationKit.
 - `max_steps`: step limit per direction.
 - `newton_tol`, `newton_max_iter`: residual tolerance and iteration limit of the corrector.
 - `detect_bifurcation`: `0` off, `1` eigenvalues only, `2` bifurcations detected, `3` also located by bisection.
-- `param_index`, `linked_param_indices`: see `BruteForceConfig`.
+- `param_index`, `linked_param_indices`: see [`BruteForceConfig`](@ref).
 - `a`: strength of the step-size adaptation; a larger value changes the step faster.
 - `detect_fold`: record folds among the special points.
 - `save_sol_every_step`: the full state is stored at every n-th point. Re-seeding reads these states.
@@ -410,7 +410,7 @@ Settings of `basins_of_attraction`, the period reached from each point of a grid
 - `iterations`: map iterations or Poincaré returns per initial condition; the last `max_period + 1` are tested.
 - `precision`: largest distance between an orbit point and its return, relative to the norm of the state, and
   absolute when that norm is below one.
-- `min_crossing_time`: see `BruteForceConfig`.
+- `min_crossing_time`: see [`BruteForceConfig`](@ref).
 - `divergence_cutoff`: state amplitude that counts as diverged; with `Inf` only a non-finite state does.
 """
 @with_kw struct BasinsConfig
@@ -449,9 +449,9 @@ Settings of `bifurcation_map`, `lyapunov_field` and the coarse grid of `adaptive
 - `a_index`, `b_index`, `a_linked_param_indices`, `b_linked_param_indices`: positions of the two parameters in the
   parameter vector, and further positions that take the same value.
 - `base_params`: values of the other parameters; missing entries are zero.
-- `max_period`, `precision`, `iterations`: see `BasinsConfig`, per grid point.
-- `divergence_cutoff`: see `BasinsConfig`.
-- `min_crossing_time`: see `BruteForceConfig`.
+- `max_period`, `precision`, `iterations`: see [`BasinsConfig`](@ref), per grid point.
+- `divergence_cutoff`: see [`BasinsConfig`](@ref).
+- `min_crossing_time`: see [`BruteForceConfig`](@ref).
 - `reuse_neighbor_seeds`: start each grid point from the final state of the previous one. The result then depends
   on the order in which the grid is traversed.
 - `neighbor_transient`: shorter transient for these starts; `nothing` keeps the full one.
@@ -461,7 +461,7 @@ Settings of `bifurcation_map`, `lyapunov_field` and the coarse grid of `adaptive
 - `lyapunov_enabled`: also compute the largest Lyapunov exponent in `bifurcation_map`.
 - `lyapunov_transient`, `lyapunov_iterations`: steps discarded after the period test, and steps of the estimate.
   `nothing` discards 20 steps; `0` iterations takes `8 * max_period`, at least 32.
-- `lyapunov_perturbation`, `lyapunov_neutral_tolerance`: see `LyapunovConfig`.
+- `lyapunov_perturbation`, `lyapunov_neutral_tolerance`: see [`LyapunovConfig`](@ref).
 - `lyapunov_method`: for a map as `method` in `LyapunovConfig`; the choice is made once for the whole grid. For a
   flow in `lyapunov_field`, `:auto` is `:variational` with an exponent per unit time, and `:two_trajectory` gives
   an exponent per Poincaré return on the CPU.
@@ -516,7 +516,7 @@ Settings of `phase_portrait`.
 - `time_start`, `time_stop`: integration interval.
 - `tail_fraction`: last fraction of the saved states that is kept.
 - `poincare_crossings`: number of section crossings, counted from `time_start`; `0` records none.
-- `min_crossing_time`: see `BruteForceConfig`.
+- `min_crossing_time`: see [`BruteForceConfig`](@ref).
 - `max_saved_points`: number of equally spaced samples; `0` saves every solver step.
 - `maxiters`: step limit of the ODE solver.
 """
@@ -683,7 +683,7 @@ certificate.
 - `cache_enabled`: allow the `cache_file` keyword of `continuation_atlas`.
 - `time_budget_s`: time limit in seconds; `nothing` sets none. A run that reaches it cannot be reproduced exactly.
 - `max_recovery_attempts`: limit of window searches; `nothing` sets none. A run that reaches it is reproducible.
-- `reseed`: see `ReseedConfig`.
+- `reseed`: see [`ReseedConfig`](@ref).
 """
 @with_kw struct AtlasConfig
     max_period::Int = 4
@@ -749,7 +749,7 @@ Settings of `refine_branch`, which repeats part of a branch with smaller steps.
 # Fields
 - `from_param`, `to_param`: ends of the parameter interval, in any order.
 - `ds`, `dsmin`, `dsmax`, `max_steps`, `newton_tol`, `newton_max_iter`, `detect_bifurcation`, `a`, `detect_fold`,
-  `save_sol_every_step`, `ode_jacobian_method`: see `ContinuationConfig`.
+  `save_sol_every_step`, `ode_jacobian_method`: see [`ContinuationConfig`](@ref).
 """
 @with_kw struct RefinementConfig
     from_param::Float64
@@ -901,7 +901,7 @@ A design variable must not be a swept or linked parameter of `operating_config`.
 - `operating_config`: `RobustChaosConfig` evaluated for each candidate.
 - `variables`: `ChaosDesignVariable`s, each with its own parameter position.
 - `target`: `ChaosDesignTarget` with the limits a design must meet.
-- `signal`: see `ChaosDesignSignalConfig`.
+- `signal`: see [`ChaosDesignSignalConfig`](@ref).
 - `samples_per_axis`: grid points per variable.
 - `refinement_levels`, `survivors_per_level`: number of finer grids, and best candidates around which each is
   placed.
@@ -935,10 +935,10 @@ Settings of `branch_reachability`, the fraction of initial conditions that reach
 
 # Fields
 - `param_samples`: parameter values examined.
-- `param_index`, `linked_param_indices`: see `BruteForceConfig`.
+- `param_index`, `linked_param_indices`: see [`BruteForceConfig`](@ref).
 - `base_params`: full parameter vector; empty takes zeros.
 - `x_min`, `x_max`, `x_steps`, `y_min`, `y_max`, `y_steps`, `x_index`, `y_index`, `ic_template`, `max_period`,
-  `precision`, `iterations`, `divergence_cutoff`: see `BasinsConfig`.
+  `precision`, `iterations`, `divergence_cutoff`: see [`BasinsConfig`](@ref).
 - `param_tolerance`: distance by which a parameter value may lie outside the range of a branch and still use it.
 - `match_tolerance`: largest distance between the orbit reached and the orbit of the branch, relative to the orbit
   size, and absolute for orbits smaller than one.
@@ -951,7 +951,7 @@ Settings of `branch_reachability`, the fraction of initial conditions that reach
 - `ode_solver`, `ode_reltol`, `ode_abstol`: solver name for `select_ode_solver`, and tolerances (flows only).
 - `ode_fd_step`: finite-difference step for the derivative of the Poincaré map (flows only).
 - `ode_tmax`: time limit of one integration; `Inf` derives it from `tspan_hint` (flows only).
-- `min_crossing_time`: see `BruteForceConfig`.
+- `min_crossing_time`: see [`BruteForceConfig`](@ref).
 """
 @with_kw struct BranchReachabilityConfig
     param_samples::Vector{Float64}
@@ -1080,7 +1080,7 @@ Settings of `tolerance_regime_map`, the probability of each regime when the two 
 - `n_samples`: random samples per cell.
 - `seed`: start value of the random numbers. The result does not depend on the number of threads.
 - `threaded`: use Julia threads.
-- `aperiodic_is_regime`, `diverged_is_regime`: see `RegimeBoundaryConfig`.
+- `aperiodic_is_regime`, `diverged_is_regime`: see [`RegimeBoundaryConfig`](@ref).
 """
 @with_kw struct ToleranceConfig
     tolerance_a::AbstractTolerance = UniformTolerance(0.0)
@@ -1099,7 +1099,7 @@ end
 Settings of `classify_operating_point`.
 
 # Fields
-- `max_period`, `iterations`: see `BasinsConfig`, per run.
+- `max_period`, `iterations`: see [`BasinsConfig`](@ref), per run.
 - `precision`: closure tolerance as in `BasinsConfig`. Rescale a system whose states are very small.
 - `confirmation`: how a closure is confirmed as a stable period.
   - `:stability`: the exact periodic orbit is computed near the closure and must be stable. Otherwise the system is
@@ -1112,8 +1112,8 @@ Settings of `classify_operating_point`.
 - `rerun_tolerance`: relative and absolute ODE tolerance of the second run and of the periodic-orbit computation.
 - `rerun_above`: with `:rerun`, periods up to this value are accepted without a second run; `0` checks every
   period.
-- `divergence_cutoff`: see `BasinsConfig`.
-- `min_crossing_time`: see `BruteForceConfig`.
+- `divergence_cutoff`: see [`BasinsConfig`](@ref).
+- `min_crossing_time`: see [`BruteForceConfig`](@ref).
 """
 @with_kw struct OperatingPointConfig
     max_period::Int = 32
@@ -1329,7 +1329,7 @@ the parameter of `slice_axis`; `atlas` has `brute_force` and `continuation` set.
 - `candidate_statuses`: status symbols of the map cells that can form a region.
 - `min_region_area`: smaller regions are rejected.
 - `min_lyapunov_positive_fraction`, `min_lyapunov_resolved_fraction`, `min_chaotic_basin_fraction`,
-  `min_basin_resolved_fraction`: see `RobustChaosConfig`.
+  `min_basin_resolved_fraction`: see [`RobustChaosConfig`](@ref).
 - `min_atlas_slice_fraction`: fraction of slices that must be searched completely without a stable window. A stable
   window in any slice fails the region.
 - `max_atlas_slices_per_region`, `max_basin_knots_per_region`: atlas slices and basin grids per region.

@@ -70,7 +70,7 @@ At the default values period 1 loses stability in a Neimark-Sacker bifurcation n
 
 # References
 - J. H. B. Deane, D. C. Hamill, "Analysis, simulation and experimental study of chaos in the buck converter",
-  IEEE Power Electronics Specialists Conference (1990), https://doi.org/10.1109/PESC.1990.131228. The circuit
+  IEEE Power Electronics Specialists Conference (1990), <https://doi.org/10.1109/PESC.1990.131228>. The circuit
   values are from this paper, which uses natural sampling.
 """
 function buck_voltage_mode(; L::Float64=20e-3, C::Float64=47e-6, T::Float64=400e-6,

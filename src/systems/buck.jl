@@ -63,7 +63,7 @@ At `Ein = 5` period 2 appears near `Iref = 2.1` and chaos near 2.7.
 
 # References
 - C.-Y. Chang, X. Zhao, F. Yang, C.-E. Wu, "Bifurcation and chaos in high-frequency peak current mode Buck
-  converter", Chinese Physics B 25 (2016), https://doi.org/10.1088/1674-1056/25/7/070504. The component
+  converter", Chinese Physics B 25 (2016), <https://doi.org/10.1088/1674-1056/25/7/070504>. The component
   values used here are not from this paper.
 """
 function buck_converter(; L::Float64=2.2e-6, T::Float64=1/0.5e6)

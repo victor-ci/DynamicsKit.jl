@@ -7,7 +7,7 @@ A measured point whose mode differs from the computed one or that lies outside t
 # Fields
 - `observation_index`, `measured_parameter`, `aligned_parameter`: the point, as measured and on the computed axis.
 - `measured_mode`, `predicted_mode`: modes; `predicted_mode` is `nothing` outside the computed route.
-- `observation_status`: see `ModeSequenceAlignment`.
+- `observation_status`: see [`ModeSequenceAlignment`](@ref).
 - `required_shift`: change of the parameter that would remove the disagreement, in the unit of the computed axis;
   `nothing` if the measured mode does not occur on the route.
 - `margin`, `margin_axis`: distance to the nearest regime boundary and the axis (`:a` or `:b`) along which the point

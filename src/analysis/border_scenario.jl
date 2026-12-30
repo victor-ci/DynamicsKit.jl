@@ -131,7 +131,7 @@ the number of such insertions. The structure holds for maps with a jump between 
 
 # References
 - A. Granados, L. Alsedà, M. Krupa, "The Period Adding and Incrementing Bifurcations: From Rotation Theory to
-  Applications", SIAM Rev. 59 (2017), https://doi.org/10.1137/140996598
+  Applications", SIAM Rev. 59 (2017), <https://doi.org/10.1137/140996598>
 """
 function border_period_adding_order(max_level::Integer=3; left_symbol::AbstractString="L",
                                     right_symbol::AbstractString="R")
@@ -142,7 +142,7 @@ end
     border_scenario_predict(A_L, A_R; kwargs...) -> BorderScenarioPrediction
     border_scenario_predict(point::BorderCollisionPoint; kwargs...) -> BorderScenarioPrediction
 
-Predict what can follow a border collision from the one-sided Jacobians, see `border_collision_classify`.
+Predict what can follow a border collision from the one-sided Jacobians, see [`border_collision_classify`](@ref).
 
 For a two-dimensional map, two inequalities for robust chaos in the piecewise-linear normal form are evaluated: the
 trapping inequality (first reference) and the homoclinic inequality (second reference). The result is
@@ -172,11 +172,11 @@ With `classification`, an existing result is used and `A_L`, `A_R`, `jump` and t
 
 # References
 - S. Banerjee, J. A. Yorke, C. Grebogi, "Robust Chaos", Phys. Rev. Lett. 80 (1998),
-  https://doi.org/10.1103/PhysRevLett.80.3049
+  <https://doi.org/10.1103/PhysRevLett.80.3049>
 - P. Glendinning, "Robust chaos revisited", Eur. Phys. J. Spec. Top. 226 (2017),
-  https://doi.org/10.1140/epjst/e2017-70058-2
+  <https://doi.org/10.1140/epjst/e2017-70058-2>
 - A. Granados, L. Alsedà, M. Krupa, "The Period Adding and Incrementing Bifurcations: From Rotation Theory to
-  Applications", SIAM Rev. 59 (2017), https://doi.org/10.1137/140996598
+  Applications", SIAM Rev. 59 (2017), <https://doi.org/10.1137/140996598>
 """
 function border_scenario_predict(A_L::AbstractMatrix, A_R::AbstractMatrix;
                                  switching_normal=nothing,

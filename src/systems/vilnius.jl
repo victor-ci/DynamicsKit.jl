@@ -40,9 +40,9 @@ periodic windows up to about 0.5, and the orbit returns to period 1 near 0.6.
 
 # References
 - A. Tamaševičius, G. Mykolaitis, V. Pyragas, K. Pyragas, "A simple chaotic oscillator for educational
-  purposes", European Journal of Physics 26 (2005), https://doi.org/10.1088/0143-0807/26/1/007
+  purposes", European Journal of Physics 26 (2005), <https://doi.org/10.1088/0143-0807/26/1/007>
 - A. Ipatovs, C. Iheanacho, D. Pikuļins, S. Tjukovs, A. Litviņenko, "Complete Bifurcation Analysis of the
-  Vilnius Chaotic Oscillator", Electronics 12 (2023), https://doi.org/10.3390/electronics12132861
+  Vilnius Chaotic Oscillator", Electronics 12 (2023), <https://doi.org/10.3390/electronics12132861>
 """
 function vilnius_oscillator(; b::Float64=30.0, ε::Float64=0.2)
     section = PoincareSection(

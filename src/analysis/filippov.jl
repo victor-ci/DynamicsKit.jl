@@ -72,7 +72,7 @@ the evaluation fails, the status is `:unavailable`, the values are `NaN` and `me
 
 # References
 - M. di Bernardo, C. J. Budd, A. R. Champneys, P. Kowalczyk, "Piecewise-smooth Dynamical Systems", Springer (2008),
-  https://doi.org/10.1007/978-1-84628-708-4
+  <https://doi.org/10.1007/978-1-84628-708-4>
 """
 function filippov_guard_diagnostic(sys::ContinuousODE, event::SwitchingEvent,
                                    state::AbstractVector, params::AbstractVector;
@@ -195,7 +195,7 @@ end
 Find the points where one orbit touches a switching boundary.
 
 The orbit is sampled at `config.sample_count` times. A score that combines `h` and `ḣ`, each divided by its
-tolerance, is computed at each time, and its local minima are refined. See `filippov_guard_diagnostic` for the
+tolerance, is computed at each time, and its local minima are refined. See [`filippov_guard_diagnostic`](@ref) for the
 conditions. The integration has no event at the boundary, so the right-hand side must contain any switching.
 
 The status is `:grazing`, `:degenerate` if all points found have `ḧ = 0` within the tolerance, `:not_found` (also if

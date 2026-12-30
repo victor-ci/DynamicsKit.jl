@@ -22,7 +22,7 @@ is stiff near the origin, with the eigenvalue `-a/c`, so use a solver for stiff 
 
 # References
 - Q. Xu, Q. Zhang, N. Wang, H. Wu, B. Bao, "An Improved Memristive Diode Bridge-Based Band Pass Filter
-  Chaotic Circuit", Mathematical Problems in Engineering (2017), https://doi.org/10.1155/2017/2461964
+  Chaotic Circuit", Mathematical Problems in Engineering (2017), <https://doi.org/10.1155/2017/2461964>
 """
 function memristive_diode_bridge(; c::Float64=6.02e-6, k::Float64=0.05)
     c > 0 || throw(ArgumentError("memristive_diode_bridge requires c > 0 (got c=$c); c = 2ρRI_S is a positive diode-bridge scale."))
