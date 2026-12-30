@@ -137,7 +137,8 @@
         rossler = rossler_oscillator()
         linked = ContinuousODE(rossler.f, 3, rossler.section, rossler.param_names, "Linked"; rossler.tspan_hint,
             rossler.default_initial_state, default_params=[0.1, NaN, 2.5])
-        settings = ContinuationConfig(p_min=0.09, p_max=0.11, linked_param_indices=[2], max_steps=5)
+        settings = ContinuationConfig(p_min=0.09, p_max=0.11, linked_param_indices=[2], max_steps=5,
+                                      newton_tol=1e-8, ode_jacobian_method=:variational)
         states(sys, params) = [(q.param, q.x1) for q in branch_points(continuation_branch(sys, settings; params))]
         @test states(linked, Float64[]) == states(linked, [0.1, 0.1, 2.5])
 
