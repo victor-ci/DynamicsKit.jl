@@ -538,14 +538,7 @@ function branch_reachability(sys::DiscreteMap,
             "branch_reachability: basins_crosscheck has $(length(basins_crosscheck)) entries but there are $(length(config.param_samples)) parameter samples."))
     end
 
-    required = max(config.param_index, maximum(config.linked_param_indices; init=0))
-    base_params = if isempty(config.base_params)
-        zeros(Float64, required)
-    else
-        length(config.base_params) >= required || throw(ArgumentError(
-            "branch_reachability: base_params length $(length(config.base_params)) is shorter than the referenced parameter slot $required."))
-        collect(Float64, config.base_params)
-    end
+    base_params = _resolve_params(sys, config.base_params, [config.param_index; config.linked_param_indices])
 
     branch_ids = isempty(config.branch_ids) ?
         ["branch-$(idx)" for idx in eachindex(branches)] : copy(config.branch_ids)
@@ -901,14 +894,7 @@ function branch_reachability(sys::ContinuousODE,
     solver = select_ode_solver(config.ode_solver)
     tmax = _reach_resolve_ode_tmax(config.ode_tmax)
 
-    required = max(config.param_index, maximum(config.linked_param_indices; init=0))
-    base_params = if isempty(config.base_params)
-        zeros(Float64, required)
-    else
-        length(config.base_params) >= required || throw(ArgumentError(
-            "branch_reachability: base_params length $(length(config.base_params)) is shorter than the referenced parameter slot $required."))
-        collect(Float64, config.base_params)
-    end
+    base_params = _resolve_params(sys, config.base_params, [config.param_index; config.linked_param_indices])
 
     branch_ids = isempty(config.branch_ids) ?
         ["branch-$(idx)" for idx in eachindex(branches)] : copy(config.branch_ids)

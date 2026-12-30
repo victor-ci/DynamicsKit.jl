@@ -66,7 +66,7 @@ function find_periodic_skeleton(sys::DiscreteMap, periods::AbstractVector{Int},
                                 search_min::Union{Nothing, AbstractVector}=nothing,
                                 search_max::Union{Nothing, AbstractVector}=nothing,
                                 seed_points::Union{Nothing, AbstractVector}=nothing,
-                                params::Vector{Float64}=[1.0],
+                                params::Vector{Float64}=Float64[],
                                 param_index::Int=1,
                                 linked_param_indices::Vector{Int}=Int[],
                                 tol::Float64=1e-10,
@@ -84,7 +84,8 @@ function find_periodic_skeleton(sys::DiscreteMap, periods::AbstractVector{Int},
     lo = isnothing(search_min) ? fill(-3.0, dim) : collect(search_min)
     hi = isnothing(search_max) ? fill(3.0, dim) : collect(search_max)
 
-    pv = inject_param(params, param_index, param_value, linked_param_indices)
+    base_params = _resolve_params(sys, params, [param_index; linked_param_indices])
+    pv = inject_param(base_params, param_index, param_value, linked_param_indices)
 
     initial_points = _skeleton_initial_points(lo, hi, n_initial; min_grid=3, seed_points=seed_points)
 
@@ -163,7 +164,7 @@ function find_periodic_skeleton(sys::ContinuousODE, periods::AbstractVector{Int}
         isnothing(cached) || return cached
     end
 
-    base_params = _resolve_continuous_params(sys, params)
+    base_params = _resolve_params(sys, params, [param_index; linked_param_indices])
     base_params = inject_param(base_params, param_index, param_value, linked_param_indices)
 
     lo, hi = if isnothing(search_min) || isnothing(search_max)

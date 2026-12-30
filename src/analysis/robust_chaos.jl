@@ -109,18 +109,6 @@ function _rc_validate_atlas_reuse(
     return nothing
 end
 
-function _rc_atlas_base_params(atlas_config::AtlasConfig)
-    bf = atlas_config.brute_force
-    required = max(bf.param_index, maximum(bf.linked_param_indices; init=0))
-    params = isempty(bf.fixed_params) ? zeros(Float64, required) : copy(bf.fixed_params)
-    if length(params) < required
-        old_length = length(params)
-        resize!(params, required)
-        fill!(@view(params[(old_length + 1):required]), 0.0)
-    end
-    return params
-end
-
 function _rc_classify_basin_seed(
     sys::DiscreteMap,
     ic::AbstractVector,
@@ -420,7 +408,7 @@ function _robust_chaos_analysis(
     n_atlas_gaps          = length(_atlas_result.gaps)
     atlas_search_complete = !budget_exceeded && !calibration_refused
 
-    base_params     = _rc_atlas_base_params(config.atlas)
+    base_params     = build_sweep_params(sys, config.atlas.brute_force, config.atlas.brute_force.param_min)
     stable_evidence, unresolved_stability_count = _rc_stable_window_evidence(
         _atlas_result,
         sys,
@@ -481,7 +469,7 @@ function _robust_chaos_analysis(
         basins_of_attraction(sys, config.basins)
     end
 
-    basin_params = build_basins_params(config.basins)
+    basin_params = build_basins_params(sys, config.basins)
     x_grid  = basins_result.x_grid
     y_grid  = basins_result.y_grid
     x_idx   = basins_result.x_index
@@ -653,31 +641,6 @@ end
 @inline _rc_region_cell_center(cell::AdaptiveMapLeafCell) =
     ((cell.a0 + cell.a1) * 0.5, (cell.b0 + cell.b1) * 0.5)
 
-function _rc_region_base_params(config::BifurcationMapConfig, a::Float64, b::Float64)
-    required = max(
-        length(config.base_params),
-        config.a_index,
-        config.b_index,
-        maximum(config.a_linked_param_indices; init=0),
-        maximum(config.b_linked_param_indices; init=0),
-    )
-    params = isempty(config.base_params) ? zeros(Float64, required) : copy(config.base_params)
-    if length(params) < required
-        old_length = length(params)
-        resize!(params, required)
-        fill!(@view(params[(old_length + 1):required]), 0.0)
-    end
-    params[config.a_index] = a
-    params[config.b_index] = b
-    for idx in config.a_linked_param_indices
-        params[idx] = a
-    end
-    for idx in config.b_linked_param_indices
-        params[idx] = b
-    end
-    return params
-end
-
 function _rc_region_coarse_status_codes(result::AdaptiveMapResult)
     na = length(result.coarse_result.a_grid)
     nb = length(result.coarse_result.b_grid)
@@ -827,6 +790,7 @@ function _rc_region_interval_and_secondary(region, axis::Symbol)
 end
 
 function _rc_region_atlas_config(
+    sys::DynamicalSystem,
     config::RobustChaosRegionConfig,
     region_bounds,
     secondary_value::Float64,
@@ -836,7 +800,7 @@ function _rc_region_atlas_config(
     primary_links = axis == :a ? config.map.a_linked_param_indices : config.map.b_linked_param_indices
     a = axis == :a ? (region_bounds.primary_min + region_bounds.primary_max) * 0.5 : secondary_value
     b = axis == :a ? secondary_value : (region_bounds.primary_min + region_bounds.primary_max) * 0.5
-    params = _rc_region_base_params(config.map, a, b)
+    params = build_map_params(sys, config.map, a, b)
     atlas = config.atlas
     bf = config.atlas.brute_force
     ct = config.atlas.continuation
@@ -854,9 +818,9 @@ function _rc_region_atlas_config(
     return atlas2, params
 end
 
-function _rc_region_basin_config(config::RobustChaosRegionConfig, a::Float64, b::Float64)
+function _rc_region_basin_config(sys::DynamicalSystem, config::RobustChaosRegionConfig, a::Float64, b::Float64)
     primary = config.slice_axis == :a ? a : b
-    params = _rc_region_base_params(config.map, a, b)
+    params = build_map_params(sys, config.map, a, b)
     template = config.basins
     basins = Accessors.@set template.bif_param = primary
     basins = Accessors.@set basins.fixed_params = params
@@ -1024,7 +988,7 @@ function _rc_region_layer_verdicts(
     atlas_coverage = Float64[]
     atlas_items = Dict{String, Any}[]
     for secondary in slice_values
-        atlas_cfg, base_params = _rc_region_atlas_config(config, region_bounds, secondary)
+        atlas_cfg, base_params = _rc_region_atlas_config(sys, config, region_bounds, secondary)
         _rc_log!(log, "robust_chaos_region_certificate: atlas slice $(config.slice_axis) secondary=$secondary over [$(region_bounds.primary_min), $(region_bounds.primary_max)]")
         atlas_result = if sys isa ContinuousODE
             continuation_atlas(
@@ -1107,7 +1071,7 @@ function _rc_region_layer_verdicts(
     basin_chaotic = 0
     basin_items = Dict{String, Any}[]
     for (a, b) in basin_centers
-        basin_cfg, params = _rc_region_basin_config(config, a, b)
+        basin_cfg, params = _rc_region_basin_config(sys, config, a, b)
         _rc_log!(log, "robust_chaos_region_certificate: basin knot a=$a b=$b")
         basin_result = if sys isa ContinuousODE
             basins_of_attraction(sys, basin_cfg; solver=solver, reltol=reltol, abstol=abstol)

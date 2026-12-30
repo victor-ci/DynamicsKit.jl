@@ -1,45 +1,3 @@
-function _lyapunov_params(sys::DiscreteMap, config::LyapunovConfig, varied_value::Float64)
-    required_len = max(
-        length(sys.param_names),
-        config.param_index,
-        isempty(config.linked_param_indices) ? 0 : maximum(config.linked_param_indices)
-    )
-    params = isempty(config.fixed_params) ? zeros(Float64, required_len) : copy(config.fixed_params)
-    if length(params) < required_len
-        old_len = length(params)
-        resize!(params, required_len)
-        fill!(@view(params[(old_len + 1):required_len]), 0.0)
-    end
-    params[config.param_index] = varied_value
-    for idx in config.linked_param_indices
-        params[idx] = varied_value
-    end
-    return params
-end
-
-function _lyapunov_params(sys::ContinuousODE, config::LyapunovConfig, varied_value::Float64)
-    params = if !isempty(config.fixed_params)
-        copy(config.fixed_params)
-    else
-        _resolve_continuous_params(sys, Float64[])
-    end
-    required_len = max(
-        length(params),
-        config.param_index,
-        isempty(config.linked_param_indices) ? 0 : maximum(config.linked_param_indices)
-    )
-    if length(params) < required_len
-        old_len = length(params)
-        resize!(params, required_len)
-        fill!(@view(params[(old_len + 1):required_len]), 0.0)
-    end
-    params[config.param_index] = varied_value
-    for idx in config.linked_param_indices
-        params[idx] = varied_value
-    end
-    return params
-end
-
 @inline function _lyapunov_point_classification(exponent::Float64, estimation_status_code::Int, neutral_tolerance::Float64)
     estimation_status_code == _LYAPUNOV_ESTIMATION_STATUS_COLLAPSED && return _LYAPUNOV_STATUS_PERIODIC
     estimation_status_code == _LYAPUNOV_ESTIMATION_STATUS_OK || return _LYAPUNOV_STATUS_UNRESOLVED
@@ -51,7 +9,7 @@ end
 
 # Resolved at the first sweep value. Certificates call this too, so that they record the method of the diagram.
 _lyapunov_diagram_method(sys::DiscreteMap, config::LyapunovConfig, x0::SVector) =
-    _resolve_map_lyapunov_method(sys, config.method, _lyapunov_params(sys, config, config.param_min), x0)
+    _resolve_map_lyapunov_method(sys, config.method, build_sweep_params(sys, config, config.param_min), x0)
 
 """
     lyapunov_diagram(sys, config::LyapunovConfig; initial_point=nothing, kwargs...) -> LyapunovDiagramResult
@@ -73,10 +31,11 @@ function lyapunov_diagram(sys::DiscreteMap, config::LyapunovConfig;
     classifications = fill(:unresolved, length(param_values))
     estimation_statuses = fill(:uncomputed, length(param_values))
     sample_counts = zeros(Int, length(param_values))
+    base_params = build_sweep_params(sys, config, config.param_min)
 
     Threads.@threads for idx in eachindex(param_values)
         param = param_values[idx]
-        params = _lyapunov_params(sys, config, param)
+        params = inject_param(base_params, config.param_index, param, config.linked_param_indices)
         estimate = _estimate_discrete_map_largest_lyapunov(
             sys,
             params,
@@ -122,10 +81,11 @@ function lyapunov_diagram(sys::ContinuousODE, config::LyapunovConfig;
     classifications = fill(:unresolved, length(param_values))
     estimation_statuses = fill(:uncomputed, length(param_values))
     sample_counts = zeros(Int, length(param_values))
+    base_params = build_sweep_params(sys, config, config.param_min)
 
     Threads.@threads for idx in eachindex(param_values)
         param = param_values[idx]
-        params = _lyapunov_params(sys, config, param)
+        params = inject_param(base_params, config.param_index, param, config.linked_param_indices)
         estimate = _estimate_continuous_poincare_largest_lyapunov(
             sys,
             params,
@@ -240,7 +200,7 @@ function lyapunov_field(sys::DiscreteMap, config::BifurcationMapConfig;
     b_vals = collect(range(config.b_min, config.b_max, length=config.b_steps + 1))
     x0 = isnothing(initial_point) ? zeros(SVector{sys.dim, Float64}) : SVector{sys.dim}(initial_point)
     storage = _lyapunov_field_storage(cells, length(a_vals), length(b_vals))
-    param_template = map_param_template(config)
+    param_template = map_param_template(sys, config)
     a_indices = map_a_write_indices(config)
     b_indices = map_b_write_indices(config)
     transient = _map_lyapunov_transient(config)
@@ -353,7 +313,7 @@ function _lyapunov_field_continuous_two_trajectory(sys::ContinuousODE, config::B
     b_vals = collect(range(config.b_min, config.b_max, length=config.b_steps + 1))
     u0 = _resolve_initial_state(sys, initial_point)
     storage = _lyapunov_field_storage(cells, length(a_vals), length(b_vals))
-    param_template = map_param_template(config)
+    param_template = map_param_template(sys, config)
     a_indices = map_a_write_indices(config)
     b_indices = map_b_write_indices(config)
     transient = _map_lyapunov_transient(config)
@@ -391,7 +351,7 @@ function _lyapunov_field_continuous_variational_cpu(sys::ContinuousODE, config::
     b_vals = collect(range(config.b_min, config.b_max, length=config.b_steps + 1))
     u0 = _resolve_initial_state(sys, initial_point)
     storage = _lyapunov_field_storage(cells, length(a_vals), length(b_vals))
-    param_template = map_param_template(config)
+    param_template = map_param_template(sys, config)
     a_indices = map_a_write_indices(config)
     b_indices = map_b_write_indices(config)
     transient = _map_lyapunov_transient(config)
@@ -429,7 +389,7 @@ function _lyapunov_field_continuous_variational_gpu(sys::ContinuousODE, config::
     b_vals = collect(range(config.b_min, config.b_max, length=config.b_steps + 1))
     u0 = _resolve_initial_state(sys, initial_point)
     storage = _lyapunov_field_storage(cells, length(a_vals), length(b_vals))
-    param_template = map_param_template(config)
+    param_template = map_param_template(sys, config)
     a_indices = map_a_write_indices(config)
     b_indices = map_b_write_indices(config)
     transient = _map_lyapunov_transient(config)

@@ -113,7 +113,8 @@ coordinates. It starts at `params[config.param_index]` and runs in both directio
 Selected keywords:
 - `initial_point`: start value close to the orbit. The default is the origin for a map; for a flow an orbit is
   searched with `find_periodic_skeleton`, which uses `n_initial`, `search_min` and `search_max`.
-- `params`: full parameter vector.
+- `params`: full parameter vector. If the swept parameter has neither a given nor a default value, a map starts at
+  `1.0` and a flow throws an `ArgumentError`.
 - `record`: recorder for BifurcationKit; it must return the state as `x1, x2, ...`. Maps accept it only without
   the argument `period`.
 - `reseed`: `ReseedConfig` for resuming a direction that stops inside the range. `on_reseed` is called with the
@@ -123,26 +124,27 @@ Selected keywords:
 """
 function continuation_branch(sys::DiscreteMap, config::ContinuationConfig;
                              initial_point::Union{Nothing, AbstractVector}=nothing,
-                             params::Vector{Float64}=[1.0],
+                             params::Vector{Float64}=Float64[],
                              record::Union{Nothing, Function}=nothing,
                              reseed::ReseedConfig=ReseedConfig(),
                              on_reseed::Union{Nothing, Function}=nothing,
                              trim_to_minimal_period::Bool=false,
                              on_trim::Union{Nothing, Function}=nothing)
     dim = sys.dim
+    base_params = _resolve_params(sys, params, [config.param_index; config.linked_param_indices]; placeholder=1.0)
     x0 = isnothing(initial_point) ? zeros(dim) : collect(Float64, initial_point)
 
     # F(x, p) = 0 at fixed points: f(x,p) - x = 0
     F = (x, p) -> begin
-        pv = inject_param(params, config.param_index, p.p, config.linked_param_indices)
+        pv = inject_param(base_params, config.param_index, p.p, config.linked_param_indices)
         Array(sys.f(SVector{dim}(x), pv)) .- x
     end
 
     rec = isnothing(record) ? _default_record : record
 
-    branch = _run_discrete_continuation(sys, config, 1, x0, F, rec, params, reseed, on_reseed)
+    branch = _run_discrete_continuation(sys, config, 1, x0, F, rec, base_params, reseed, on_reseed)
     return _finalize_minimal_period_trim(
-        sys, branch, params, config.linked_param_indices;
+        sys, branch, base_params, config.linked_param_indices;
         trim_to_minimal_period=trim_to_minimal_period,
         on_trim=on_trim
     )
@@ -251,7 +253,7 @@ end
 
 function continuation_branch(sys::DiscreteMap, config::ContinuationConfig, period::Int;
                              initial_point::Union{Nothing, AbstractVector}=nothing,
-                             params::Vector{Float64}=[1.0],
+                             params::Vector{Float64}=Float64[],
                              reseed::ReseedConfig=ReseedConfig(),
                              on_reseed::Union{Nothing, Function}=nothing,
                              trim_to_minimal_period::Bool=false,
@@ -268,11 +270,12 @@ function continuation_branch(sys::DiscreteMap, config::ContinuationConfig, perio
                                    on_trim=on_trim)
     end
 
+    base_params = _resolve_params(sys, params, [config.param_index; config.linked_param_indices]; placeholder=1.0)
     x0 = isnothing(initial_point) ? zeros(dim) : collect(Float64, initial_point)
 
     # F^period(x, p) - x = 0
     F = (x, p) -> begin
-        pv = inject_param(params, config.param_index, p.p, config.linked_param_indices)
+        pv = inject_param(base_params, config.param_index, p.p, config.linked_param_indices)
         sv = SVector{dim}(x)
         for _ in 1:period
             sv = sys.f(sv, pv)
@@ -280,12 +283,18 @@ function continuation_branch(sys::DiscreteMap, config::ContinuationConfig, perio
         Array(sv) .- x
     end
 
-    branch = _run_discrete_continuation(sys, config, period, x0, F, _default_record, params, reseed, on_reseed)
+    branch = _run_discrete_continuation(sys, config, period, x0, F, _default_record, base_params, reseed, on_reseed)
     return _finalize_minimal_period_trim(
-        sys, branch, params, config.linked_param_indices;
+        sys, branch, base_params, config.linked_param_indices;
         trim_to_minimal_period=trim_to_minimal_period,
         on_trim=on_trim
     )
+end
+
+function _flow_start_params(sys::ContinuousODE, params, config::ContinuationConfig)
+    start_params = _resolve_params(sys, params, config.linked_param_indices)
+    _check_param_indices(sys, [config.param_index], length(start_params))
+    return start_params
 end
 
 function continuation_branch(sys::ContinuousODE, config::ContinuationConfig;
@@ -322,7 +331,7 @@ function continuation_branch(sys::ContinuousODE, config::ContinuationConfig, per
     period >= 1 || throw(ArgumentError(period == 0 ?
         "continuation_branch period must be >= 1, got 0; Π^0(x) - x = 0 is the trivial identity, satisfied everywhere." :
         "continuation_branch period must be >= 1, got $(period)."))
-    base_params = _resolve_continuous_params(sys, params)
+    base_params = _flow_start_params(sys, params, config)
     p0 = base_params[config.param_index]
     x0 = _resolve_continuous_seed(
         sys,
@@ -484,7 +493,7 @@ function continuation_branches(sys::ContinuousODE, config::ContinuationConfig, p
                                 skeleton_cache_resolver::Union{Nothing, Function}=nothing,
                                on_error::Union{Nothing, Function}=nothing)
     results = BranchResult[]
-    base_params = _resolve_continuous_params(sys, params)
+    base_params = _flow_start_params(sys, params, config)
     isnothing(initial_point) || (initial_point = _lift_section_state(sys.section, initial_point, sys.dim))
     skeleton_threaded = isnothing(threaded_skeleton) ? !threaded : threaded_skeleton
     # Off unless requested: a default tied to `threaded` would make the result depend on the thread count.

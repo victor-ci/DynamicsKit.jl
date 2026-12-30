@@ -22,8 +22,6 @@ function _check_noise(sys::DiscreteMap, params, noise)
             "buck_converter_description add the clock period with clock_parameter=true." : ""
         isnothing(index) && throw(ArgumentError("$(sys.name) has no parameter $parameter; it has " *
             "$(join(sys.param_names, ", ")).$clock_hint"))
-        index <= length(params) || throw(ArgumentError(
-            "params must contain a value for $parameter, because its noise is relative."))
         params[index] == 0 && throw(ArgumentError("$parameter is zero, so relative noise has no effect on it."))
         sum(_largest_deviation, filter(source -> source.parameter === parameter, noise)) < 1 ||
             throw(ArgumentError("the noise sources on $parameter are too large together; " *

@@ -98,5 +98,6 @@ function boost_converter(; L::Float64=1e-3, C::Float64=12e-6, T::Float64=100e-6,
         )
     ]
     param_names = clock_parameter ? [:Iref, :E, :R, :Sc, :T] : [:Iref, :E, :R, :Sc]
-    DiscreteMap(f, 2, param_names, "Boost (peak-current)"; switching_events=events)
+    default_params = clock_parameter ? [NaN, 10.0, 20.0, 0.0, T] : [NaN, 10.0, 20.0, 0.0]
+    DiscreteMap(f, 2, param_names, "Boost (peak-current)"; switching_events=events, default_params=default_params)
 end

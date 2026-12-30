@@ -30,5 +30,5 @@ function ikeda_map(; a::Float64=0.4, b::Float64=6.0)
         SVector(1 + u * (x[1] * ct - x[2] * st),
                 u * (x[1] * st + x[2] * ct))
     end
-    DiscreteMap(f, 2, [:u, :a, :b], "Ikeda")
+    DiscreteMap(f, 2, [:u, :a, :b], "Ikeda"; default_params=[NaN, a, b])
 end

@@ -30,13 +30,15 @@ function AffineModeSpec(A, b;
 end
 
 """
-    SwitchingCircuitDescription(modes, period; param_names=Symbol[], name="Switching Circuit", state_dim=nothing)
+    SwitchingCircuitDescription(modes, period; param_names=Symbol[], name="Switching Circuit", state_dim=nothing,
+                                default_params=Float64[])
 
 Modes of a switching circuit in the order in which they follow each other in one clock period, for
 `switching_map`.
 
 `modes` are `AffineModeSpec`s and `period` is a constant or a function `p -> time`. The state dimension is taken
-from the constant matrices and vectors; `state_dim` is needed when all of them are functions.
+from the constant matrices and vectors; `state_dim` is needed when all of them are functions. For `default_params` see
+[`DiscreteMap`](@ref).
 """
 struct SwitchingCircuitDescription{T, M<:Tuple}
     modes::M
@@ -44,12 +46,14 @@ struct SwitchingCircuitDescription{T, M<:Tuple}
     param_names::Vector{Symbol}
     name::String
     state_dim::Int
+    default_params::Vector{Float64}
 end
 
 function SwitchingCircuitDescription(modes, period;
                                      param_names::AbstractVector{Symbol}=Symbol[],
                                      name::AbstractString="Switching Circuit",
-                                     state_dim::Union{Integer,Nothing}=nothing)
+                                     state_dim::Union{Integer,Nothing}=nothing,
+                                     default_params::AbstractVector=Float64[])
     mode_tuple = Tuple(modes)
     inferred_dim = state_dim === nothing ? nothing : Int(state_dim)
     inferred_dim !== nothing && inferred_dim > 0 ||
@@ -74,7 +78,7 @@ function SwitchingCircuitDescription(modes, period;
             "SwitchingCircuitDescription: could not infer state dimension; pass state_dim explicitly."))
     SwitchingCircuitDescription{typeof(period), typeof(mode_tuple)}(
         mode_tuple, period,
-        collect(Symbol, param_names), String(name), inferred_dim)
+        collect(Symbol, param_names), String(name), inferred_dim, collect(Float64, default_params))
 end
 
 # --- Evaluation helpers ---
@@ -306,7 +310,8 @@ function switching_map(desc::SwitchingCircuitDescription;
         append!(all_events, mode.events)
     end
 
-    DiscreteMap(f, state_dim, desc.param_names, sys_name; switching_events=all_events)
+    DiscreteMap(f, state_dim, desc.param_names, sys_name;
+                switching_events=all_events, default_params=desc.default_params)
 end
 
 function _sw_sum_indices(x, indices)
@@ -460,6 +465,7 @@ function buck_converter_description(; L::Float64=2.2e-6, T::Float64=1/0.5e6, clo
     SwitchingCircuitDescription(
         blanking > 0 ? (mode_blanked, mode_on, mode_off) : (mode_on, mode_off), period;
         param_names=clock_parameter ? [:Iref, :Ein, :T] : [:Iref, :Ein],
+        default_params=clock_parameter ? [NaN, NaN, T] : [NaN, NaN],
         name="Buck Converter",
         state_dim=2
     )
@@ -527,6 +533,7 @@ function boost_converter_description(; L::Float64=1e-3, C::Float64=12e-6, T::Flo
     SwitchingCircuitDescription(
         (mode_on, mode_off), period;
         param_names=clock_parameter ? [:Iref, :E, :R, :Sc, :T] : [:Iref, :E, :R, :Sc],
+        default_params=clock_parameter ? [NaN, 10.0, 20.0, 0.0, T] : [NaN, 10.0, 20.0, 0.0],
         name="Boost (peak-current)",
         state_dim=2
     )
@@ -619,6 +626,7 @@ function cuk_converter_description(; Vin::Float64=15.0, L1::Float64=75e-3, L2::F
     SwitchingCircuitDescription(
         (mode_on, mode_off), T;
         param_names=[:Iref, :Vin, :R],
+        default_params=[NaN, Vin, R],
         name="Cuk (peak-current)",
         state_dim=4
     )
@@ -704,6 +712,7 @@ function sepic_converter_description(; Vin::Float64=24.0, L1::Float64=17.8e-6, L
     SwitchingCircuitDescription(
         (mode_on, mode_off), T;
         param_names=[:Iref, :Vin, :R],
+        default_params=[NaN, Vin, R],
         name="SEPIC (peak-current)",
         state_dim=4
     )

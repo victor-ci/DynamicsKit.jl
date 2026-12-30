@@ -1,5 +1,5 @@
 """
-    to_dynamicalsystem(sys::DiscreteMap; params, initial_state=nothing) -> DeterministicIteratedMap
+    to_dynamicalsystem(sys::DiscreteMap; params=sys.default_params, initial_state=nothing) -> DeterministicIteratedMap
     to_dynamicalsystem(sys::ContinuousODE; params=sys.default_params, initial_state=nothing,
                        poincare=false, solver=Tsit5(), reltol=1e-9, abstol=1e-9,
                        Tmax=1e3, rootkw=(xrtol=1e-12, xatol=1e-12)) -> CoupledODEs or PoincareMap
@@ -10,7 +10,7 @@ The method is available when `DynamicalSystemsBase` is loaded. With `poincare=tr
 on its section. The section must then be a hyperplane (`constant_normal` set and an affine condition) with
 direction `:up` or `:down`; other sections throw an `ArgumentError`.
 
-`params` is required for a `DiscreteMap`. `initial_state` defaults to the origin for maps and to
+Values missing in `params` are taken from `sys.default_params`. `initial_state` defaults to the origin for maps and to
 `sys.default_initial_state` for flows.
 """
 function to_dynamicalsystem end

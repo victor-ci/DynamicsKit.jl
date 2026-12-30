@@ -764,7 +764,7 @@ function _run_adaptive_from_coarse(sys::DynamicalSystem,
 
     budget_remaining = Ref(ref_budget)
 
-    param_template  = map_param_template(coarse_config)
+    param_template  = map_param_template(sys, coarse_config)
     a_indices       = map_a_write_indices(coarse_config)
     b_indices       = map_b_write_indices(coarse_config)
     points_to_drop  = _map_transient_budget(coarse_config)

@@ -57,7 +57,7 @@ orthonormalised again by QR. The exponents are the averaged logarithms of the st
 a map and per unit of time for a flow. A bounded flow that does not approach an equilibrium has one exponent near
 zero, which is a check of the result.
 
-The equations must accept dual numbers. Empty `params` mean zeros for a map and `sys.default_params` for a flow. If
+The equations must accept dual numbers. Values missing in `params` are taken from `sys.default_params`. If
 `estimation_status` is not `:ok`, all exponents are `NaN`; `:collapsed` means that a tangent vector shrank to zero.
 
 # References
@@ -70,7 +70,7 @@ function lyapunov_spectrum(sys::DiscreteMap, config::LyapunovSpectrumConfig;
                            initial_point::Union{Nothing, AbstractVector}=nothing)
     dim = sys.dim
     k = _lyapunov_spectrum_k(dim, config.k)
-    pv = isempty(params) ? zeros(Float64, length(sys.param_names)) : collect(Float64, params)
+    pv = _resolve_params(sys, params)
     point = isnothing(initial_point) ? zeros(SVector{dim, Float64}) : SVector{dim, Float64}(initial_point)
 
     map_rule = x -> sys.f(SVector{dim}(x), pv)
@@ -127,7 +127,7 @@ function lyapunov_spectrum(sys::ContinuousODE, config::LyapunovSpectrumConfig;
                            abstol::Float64=1e-9)
     dim = sys.dim
     k = _lyapunov_spectrum_k(dim, config.k)
-    pv = _resolve_continuous_params(sys, collect(Float64, params))
+    pv = _resolve_params(sys, params)
     u0 = _resolve_initial_state(sys, initial_point)
     _map_state_status(u0, config.divergence_cutoff) == :ok || return _lyapunov_spectrum_failure(
         k, :invalid_state, :continuous_flow, pv, sys.name)

@@ -21,5 +21,5 @@ attractor is at `a = 1.4`; above about 1.43 the orbits diverge.
 """
 function henon_map(; b::Float64=0.3)
     f = (x, p) -> SVector(1 + x[2] - p[1] * x[1]^2, (length(p) >= 2 ? p[2] : b) * x[1])
-    DiscreteMap(f, 2, [:a, :b], "Hénon")
+    DiscreteMap(f, 2, [:a, :b], "Hénon"; default_params=[NaN, b])
 end

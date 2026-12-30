@@ -94,20 +94,6 @@ function _trace_has_stability(trace, stable::Bool)
     return any(i -> trace.stable[i] == stable && isfinite(trace.values[i]), eachindex(trace.values))
 end
 
-function _resolve_plot_params(sys::ContinuousODE, params::Vector{Float64})
-    _resolve_continuous_params(sys, params)
-end
-
-function _resolve_plot_params(sys::DiscreteMap, params::Vector{Float64})
-    if !isempty(params)
-        return copy(params)
-    elseif length(sys.param_names) == 1
-        return zeros(Float64, 1)
-    end
-
-    error("Pass `params` when phase-expanding branches for $(sys.name), because the plotter needs the fixed parameter values as well.")
-end
-
 # Computed again from the multipliers with the solver settings of the plot. The stored flag is used where that fails.
 function _branch_stability_flags(sys::DynamicalSystem, br::BranchResult,
                                  branch_points::AbstractVector;
@@ -118,8 +104,8 @@ function _branch_stability_flags(sys::DynamicalSystem, br::BranchResult,
                                  abstol::Float64=1e-8,
                                  tmax::Union{Nothing, Float64}=nothing,
                                  min_crossing_time::Float64=1e-6)
-    base_params = _resolve_plot_params(sys, params)
     param_index = something(findfirst(==(br.param_name), sys.param_names), 1)
+    base_params = _resolve_params(sys, params, [param_index; linked_param_indices])
     proj_dim = state_dim(sys)
     period = max(br.period, 1)
     flags = Vector{Bool}(undef, length(branch_points))
@@ -213,8 +199,8 @@ function _branch_plot_traces(sys::DiscreteMap, br::BranchResult;
         return [(params=pars, values=values, stable=stab, breaks=breaks)]
     end
 
-    base_params = _resolve_plot_params(sys, params)
     param_index = something(findfirst(==(br.param_name), sys.param_names), 1)
+    base_params = _resolve_params(sys, params, [param_index; linked_param_indices])
     dim = sys.dim
     phase_states = [[Float64[] for _ in 1:dim] for _ in 1:period]
     orbit = [Vector{Float64}(undef, dim) for _ in 1:period]
@@ -271,8 +257,8 @@ function _branch_plot_traces(sys::ContinuousODE, br::BranchResult;
         return [(params=pars, values=values, stable=stab, breaks=breaks)]
     end
 
-    base_params = _resolve_plot_params(sys, params)
     param_index = something(findfirst(==(br.param_name), sys.param_names), 1)
+    base_params = _resolve_params(sys, params, [param_index; linked_param_indices])
     phase_states = [[Float64[] for _ in 1:proj_dim] for _ in 1:period]
     orbit = [Vector{Float64}(undef, proj_dim) for _ in 1:period]
     previous_orbit = [Vector{Float64}(undef, proj_dim) for _ in 1:period]
@@ -1089,13 +1075,14 @@ be interrupted. Without `sys` there is one curve per branch, see [`plot_branches
 const branch_plot_traces = _branch_plot_traces
 
 """
-    resolve_plot_params(sys, params::Vector{Float64}) -> Vector{Float64}
+    resolve_plot_params(sys, params, param_index=1; linked_param_indices=Int[]) -> Vector{Float64}
 
-Return the full parameter vector for a branch plot, with the defaults of the system if `params` is empty.
-
-A map has no defaults: an empty `params` gives a zero vector if the map has one parameter and an error otherwise.
+Return the full parameter vector for plotting a branch that was continued in the parameter at `param_index`. Missing
+values are treated as in [`build_sweep_params`](@ref).
 """
-const resolve_plot_params = _resolve_plot_params
+resolve_plot_params(sys::DynamicalSystem, params::AbstractVector, param_index::Int=1;
+                    linked_param_indices::AbstractVector{<:Integer}=Int[]) =
+    _resolve_params(sys, params, [param_index; linked_param_indices])
 
 """
     branch_point_state(point, dim::Int) -> Vector{Float64}

@@ -12,6 +12,7 @@ const resolve_initial_state = _resolve_initial_state
                           initial_point=nothing) -> NamedTuple
 
 Iterate a map and return the `points` after the transient, the `final_point` and the flags `valid` and `diverged`.
+`params` is the full parameter vector; the defaults of the system are not used.
 
 `iterations` includes the transient. The orbit has diverged when a state component reaches `amplitude_cutoff`.
 """
@@ -49,7 +50,8 @@ const detect_period = _detect_period
     detect_discrete_map_period(sys::DiscreteMap, params, initial_point::SVector, transient, max_period, precision,
                                divergence_cutoff) -> NamedTuple
 
-Iterate a map and find the period of the orbit reached.
+Iterate a map and find the period of the orbit reached. `params` is the full parameter vector; the defaults of the
+system are not used.
 
 `period` is `0` if none was found; `status` then gives the reason, with the symbols listed at `map_status_code`.
 `closure_candidate_period` is the period with the smallest closure error, `min_closure_error`.
@@ -71,6 +73,7 @@ const detect_continuous_poincare_period = _detect_continuous_poincare_period
         -> (; exponent, estimation_status, sample_count)
 
 Estimate the largest Lyapunov exponent of a map per iteration, with `method` `:two_trajectory` or `:variational`.
+`params` is the full parameter vector; the defaults of the system are not used.
 
 The exponent is `NaN` if no estimate was possible. `:auto` is not accepted here; see [`LyapunovConfig`](@ref).
 """

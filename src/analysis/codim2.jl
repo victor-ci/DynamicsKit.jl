@@ -3,27 +3,11 @@
 
 _normalize_codim2_kind(kind::Symbol) = kind === :hopf ? :ns : kind
 
-function _codim2_base_params(sys::DiscreteMap, config::Codim2Config, params::Vector{Float64})
-    if !isempty(params)
-        return copy(params)
-    elseif !isempty(config.fixed_params)
-        return copy(config.fixed_params)
-    end
-    required = max(length(sys.param_names),
-                   config.continuation.param_index,
-                   config.second_param_index,
-                   isempty(config.continuation.linked_param_indices) ? 1 : maximum(config.continuation.linked_param_indices),
-                   isempty(config.second_linked_param_indices) ? 1 : maximum(config.second_linked_param_indices))
-    return zeros(Float64, required)
-end
-
-function _codim2_base_params(sys::ContinuousODE, config::Codim2Config, params::Vector{Float64})
-    if !isempty(params)
-        return _resolve_continuous_params(sys, params)
-    elseif !isempty(config.fixed_params)
-        return copy(config.fixed_params)
-    end
-    return _resolve_continuous_params(sys, Float64[])
+function _codim2_base_params(sys::DynamicalSystem, config::Codim2Config, params::Vector{Float64})
+    written = [config.continuation.linked_param_indices; config.second_param_index; config.second_linked_param_indices]
+    config.engine === :slice_tracking && !isempty(config.primary_seed_values) &&
+        push!(written, config.continuation.param_index)
+    return _resolve_params(sys, isempty(params) ? config.fixed_params : params, written)
 end
 
 function _codim2_tracking_tolerance(config::Codim2Config)
@@ -243,15 +227,6 @@ function codim2_curve(sys::DynamicalSystem,
     slice_messages = fill("", length(second_values))
     slice_point_counts = zeros(Int, length(second_values))
     slice_special_point_counts = zeros(Int, length(second_values))
-
-    max_required_index = maximum(vcat(
-        [continuation.param_index, config.second_param_index],
-        continuation.linked_param_indices,
-        config.second_linked_param_indices
-    ))
-    length(base_params) >= max_required_index || throw(ArgumentError(
-        "Codim2Config/base params require at least $max_required_index parameters, got $(length(base_params))."
-    ))
 
     run_slice! = function(idx::Int)
         secondary_value = second_values[idx]
@@ -587,15 +562,6 @@ function _codim2_defining_curve(sys::DynamicalSystem,
     kind === :ns && dim < 2 && throw(ArgumentError(
         "A Neimark-Sacker defining system needs a state dimension of at least 2, got $(dim)."))
     base_params = _codim2_base_params(sys, config, params)
-    max_required_index = maximum(vcat(
-        [primary.param_index, config.second_param_index],
-        primary.linked_param_indices,
-        config.second_linked_param_indices
-    ))
-    length(base_params) >= max_required_index || throw(ArgumentError(
-        "Codim2Config/base params require at least $max_required_index parameters, got $(length(base_params))."
-    ))
-
     p2_seed = _codim2_anchor_second(config)
     slice_params = inject_param(base_params, config.second_param_index, p2_seed, config.second_linked_param_indices)
     anchor_branch = continuation_branch(sys, primary, period;

@@ -163,9 +163,8 @@ _solver_name(solver) = hasproperty(solver, :algs) ? join(_solver_name.(solver.al
 
 function _build_circuit(build, names, values, i)
     sys, params = build(_named_values(names, view(values, i, :)))
-    parameters = collect(Float64, params)
-    all(isfinite, parameters) || throw(ArgumentError("circuit $i has a parameter that is not finite."))
-    return sys, parameters
+    all(isfinite, params) || throw(ArgumentError("circuit $i has a parameter that is not finite."))
+    return sys, _resolve_params(sys, params)
 end
 
 function _classify_circuits(circuits, starts, config; solver, reltol, abstol, threaded)

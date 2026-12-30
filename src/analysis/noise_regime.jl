@@ -208,7 +208,7 @@ function _start_noise_analysis(sys, params, noise, config, initial_point, seed, 
     seed >= 0 || throw(ArgumentError("seed must be >= 0; got $seed."))
     config.confirmation === :stability || throw(ArgumentError(
         "noise analysis needs the exact periodic orbit; use confirmation=:stability."))
-    parameters = collect(Float64, params)
+    parameters = _resolve_params(sys, params)
     noise_vector = _noise_vector(noise)
     isempty(noise_vector) && throw(ArgumentError("noise must not be empty."))
     _check_noise(sys, parameters, noise_vector)

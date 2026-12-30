@@ -34,7 +34,7 @@ function power_spectrum(sys::ContinuousODE, config::PowerSpectrumConfig;
         "PowerSpectrumConfig.state_index $(config.state_index) must lie in 1:$(sys.dim) for $(sys.name)."
     ))
 
-    local_params = _resolve_continuous_params(sys, params)
+    local_params = _resolve_params(sys, params)
     u0 = _resolve_initial_state(sys, initial_point)
     sample_times = collect(config.time_start:config.dt:config.time_stop)
     length(sample_times) >= 2 || throw(ArgumentError(

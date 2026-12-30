@@ -600,7 +600,7 @@ end
 # Resolved at the first cell. Region certificates call this too, so that their basin seeds use the same
 # method.
 function _map_field_lyapunov_method(sys::DiscreteMap, config::BifurcationMapConfig, x0::SVector)
-    template = map_param_template(config)
+    template = map_param_template(sys, config)
     probe = map_params_from_buffer!(copy(template), template, map_a_write_indices(config),
                                     map_b_write_indices(config), config.a_min, config.b_min)
     return _resolve_map_lyapunov_method(sys, config.lyapunov_method, probe, x0)

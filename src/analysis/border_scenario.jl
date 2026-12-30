@@ -382,7 +382,7 @@ function border_scenario_verify(sys::DiscreteMap, prediction::BorderScenarioPred
     periods = Int[]
     lyaps = Float64[]
     lyap_statuses = Symbol[]
-    base = collect(Float64, base_params)
+    base = _resolve_params(sys, base_params, [param_index; linked_param_indices])
     linked = collect(Int, linked_param_indices)
     window = Int(max_period) + 1
     escaped = 0

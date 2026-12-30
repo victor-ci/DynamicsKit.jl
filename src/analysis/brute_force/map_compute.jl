@@ -523,7 +523,7 @@ function _detect_continuous_poincare_period(sys::ContinuousODE, params::Abstract
     section_cb = _make_poincare_callback(sys.section, on_crossing!; min_crossing_time=min_crossing_time)
     state_cb = _map_state_termination_callback(divergence_cutoff, terminal_status, final_point, final_time)
     cb = CallbackSet(section_cb, state_cb)
-    prob = ODEProblem(sys.f, u0, (0.0, local_tmax), collect(Float64, params))
+    prob = ODEProblem(sys.f, u0, (0.0, local_tmax), _resolve_params(sys, params))
 
     # Nothing is saved: the callbacks keep the last section crossing in `final_point`. Neighbour seeding and the
     # Lyapunov estimate need a point on the section, and the end point of the integration is not.
@@ -584,18 +584,13 @@ function _detect_continuous_poincare_period(sys::ContinuousODE, params::Abstract
         status = :periodic
     elseif enough_crossings[]
         status = :aperiodic_or_high_period
+    elseif !SciMLBase.successful_retcode(sol.retcode)
+        status = :integration_failed
     else
         status = :insufficient_crossings
     end
-    termination_reason = if status == :periodic
-        :period_detected
-    elseif status == :aperiodic_or_high_period
-        :max_crossings_reached
-    elseif status == :diverged || status == :invalid_state
-        status
-    else
-        :insufficient_crossings
-    end
+    termination_reason = status == :periodic ? :period_detected :
+                         status == :aperiodic_or_high_period ? :max_crossings_reached : status
 
     result = (
         _period_detection_result(detected_period[], status, min_error[], min_period[], observed_points[], min_threshold[])...,
@@ -725,7 +720,7 @@ function _bifurcation_map_resolved(sys::DiscreteMap, config::BifurcationMapConfi
     switching_diagnostics = has_switching_events ? [Dict{String, Any}() for _ in 1:na, _ in 1:nb] : nothing
     multistability_storage = multistability_enabled ? _map_multistability_storage(na, nb) : nothing
 
-    param_template = map_param_template(config)
+    param_template = map_param_template(sys, config)
     a_indices = map_a_write_indices(config)
     b_indices = map_b_write_indices(config)
 
@@ -964,7 +959,7 @@ function _bifurcation_map(sys::ContinuousODE, config::BifurcationMapConfig;
     crossing_summary = _map_crossing_summary_storage(na, nb, config.max_period + 1)
     multistability_storage = multistability_enabled ? _map_multistability_storage(na, nb) : nothing
 
-    param_template = map_param_template(config)
+    param_template = map_param_template(sys, config)
     a_indices = map_a_write_indices(config)
     b_indices = map_b_write_indices(config)
 

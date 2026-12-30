@@ -39,6 +39,39 @@ using Dates
         @test !any(sp -> abs(Float64(sp.param) - 0.3675) < 1e-2, bk_specials)
     end
 
+    @testset "a branch that jumps to another orbit gives a warning" begin
+        logistic = DiscreteMap((x, p) -> SVector(p[1] * x[1] * (1 - x[1])), 1, [:r], "Logistic")
+        period6(dsmax, max_steps) = continuation_branch(logistic,
+            ContinuationConfig(; p_min=2.8, p_max=4.0, ds=dsmax / 2, dsmax, max_steps), 6;
+            params=[3.9], initial_point=[0.1254920464968778])
+        # With small steps the branch passes to the period-3 orbit, which is born in a fold at r = 1 + √8. With larger
+        # steps it jumps to another period-6 orbit, which exists below that value.
+        jumping, following = period6(0.02, 400), period6(0.002, 4000)
+        @test minimum(point.param for point in branch_points(jumping)) < 3.7
+        @test minimum(point.param for point in branch_points(following)) ≈ 1 + sqrt(8) atol = 1e-4
+        @test_logs (:warn, r"jumps to another orbit") match_mode=:any map_special_points(logistic, jumping, [3.9])
+        @test_logs map_special_points(logistic, following, [3.9])
+
+        # A period-doubled branch turns back at its birth. This is no jump.
+        point = SVector(0.1, 0.1)
+        for _ in 1:4000
+            point = henon_map().f(point, [0.5, 0.3])
+        end
+        doubled = continuation_branch(henon_map(), ContinuationConfig(p_min=0.2, p_max=1.0), 2;
+                                      initial_point=collect(point), params=[0.5, 0.3])
+        @test_logs map_special_points(henon_map(), doubled, [0.5, 0.3])
+
+        # The recorded phase of this branch differs from the one the solver continued.
+        boost, params = boost_converter(), [4.87, 10.0, 20.0, 0.0]
+        point = SVector(15.0, 1.0)
+        for _ in 1:20_000
+            point = boost.f(point, params)
+        end
+        period3 = continuation_branch(boost, ContinuationConfig(p_min=4.07, p_max=5.87), 3;
+                                      initial_point=collect(point), params)
+        @test_logs map_special_points(boost, period3, params; attach_normal_forms=false)
+    end
+
     @testset "Boost converter: recovers the subharmonic period-doubling BifurcationKit misses" begin
         sys = boost_converter()
         base = [1.5, 10.0, 20.0, 0.0]

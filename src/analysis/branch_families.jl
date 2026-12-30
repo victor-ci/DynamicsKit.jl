@@ -131,9 +131,9 @@ function _branch_family_signature(sys::DynamicalSystem,
     points = _branch_points(branch)
     isempty(points) && return _BranchFamilySignature(branch_index, max(branch.period, 1), NaN, NaN, _BranchFamilySample[])
 
-    base_params = isempty(params) ? copy(sys.default_params) : copy(params)
     param_index = findfirst(==(branch.param_name), sys.param_names)
     isnothing(param_index) && error("Cannot infer branch family: branch parameter '$(branch.param_name)' is not present in system '$(sys.name)' parameters $(collect(sys.param_names)).")
+    base_params = _resolve_params(sys, params, [param_index; linked_param_indices])
     projected_dim = state_dim(sys)
     period = max(branch.period, 1)
     samples = _BranchFamilySample[]
@@ -229,8 +229,7 @@ Each branch is sampled at up to `sample_count` points. Two branches match if the
 least `min_overlap_fraction` of the shorter range and the median distance between their orbits is at most
 `distance_tolerance`. This is the root-mean-square distance divided by the span of the orbit, or by 1 if the span is
 smaller. With `same_period_only=false`, branches of different period are compared too, with each orbit repeated up to
-the least common multiple of the periods, so that a period-doubled branch can match its parent. `params` is required
-for a map.
+the least common multiple of the periods, so that a period-doubled branch can match its parent.
 """
 function branch_family_assignments(sys::DynamicalSystem,
                                    branches::AbstractVector{<:BranchResult};
@@ -377,8 +376,7 @@ Check for each branch whether its orbits appear among the points of a brute-forc
 A branch is observed if the median distance of its sampled orbits to the sweep is at most `distance_tolerance`,
 in units of the orbit span or 1 if the span is smaller. An unobserved branch was not reached from the start point
 of this sweep or lies outside its parameter range; other basins are not examined. `param_tolerance` limits the
-parameter distance to the sweep values used, by default to slightly more than half a step. `params` is required
-for a map.
+parameter distance to the sweep values used, by default to slightly more than half a step.
 """
 function branch_basin_assignments(sys::DynamicalSystem,
                                   branches::AbstractVector{<:BranchResult},
