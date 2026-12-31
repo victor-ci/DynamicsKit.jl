@@ -12,6 +12,7 @@
 # Settings: DRIFT_CIRCUITS (oscillators drawn, default 60).
 
 using DynamicsKit
+using Plots
 using Printf
 
 function report(title, accept, result)
@@ -36,8 +37,8 @@ end
 const BUILD_TEMPERATURE = 25.0    # °C, at which the gain is trimmed
 const R1 = 1.0e3                  # Ω
 const BANDWIDTH = 4.0e6           # Hz, typical, TI LF353-N: https://www.ti.com/lit/ds/symlink/lf353-n.pdf
-# Assumed inductor losses at the oscillation frequency. Their increase with temperature causes the failures at
-# 60 °C at the second set point (a = 0.4588), so this value should be measured.
+# Assumed inductor losses at the oscillation frequency; measure them for a real design. Together with the thermal
+# voltage of the diode, their increase with temperature causes the failures near 60 °C at the second operating point.
 const LOSS_RESISTANCE = 50.0      # Ω
 
 # Tolerances are relative to the nominal value, so a temperature coefficient α (1/K) is drawn as 1 + α.
@@ -87,11 +88,16 @@ end
 
 chaotic(point) = point.period == 0
 circuits = parse(Int, get(ENV, "DRIFT_CIRCUITS", "60"))
+figure = plot(; xlabel="temperature (°C)", ylabel="still chaotic (%)", ylims=(0, 105), size=(700, 420), dpi=120,
+              margin=4Plots.mm, legend=:bottomleft)
 for (a, ε) in ((0.363, 0.2), (0.4588, 0.13))
     result = component_drift(build_oscillator(a), oscillator_parts(ε), [0, 12.5, 25, 42.5, 60];
         reference=BUILD_TEMPERATURE, accept=chaotic, n=circuits, max_halvings=1)
     report("Vilnius oscillator, a = $a, ε = $ε, temperature in °C", chaotic, result)
+    plot!(figure, result.conditions, 100 .* surviving_fraction(result).by_condition; marker=:circle,
+          label="a = $a, ε = $ε")
 end
+savefig(figure, joinpath(@__DIR__, "..", "src", "assets", "component-drift.png"))
 
 # ---- Boost converter with an ageing output capacitor ----
 

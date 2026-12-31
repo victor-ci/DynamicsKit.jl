@@ -140,240 +140,19 @@ The `BifurcationMapConfig` field `lyapunov_method` defaults to `:auto`; for `Con
 
 ## Robust-chaos certificate
 
-`robust_chaos_certificate` combines three independently limited evidence layers over one
-parameter interval: a largest-Lyapunov sweep, continuation-atlas recovery of stable
-low-period windows, and a basin census at one representative operating point. A basin
-seed with no detected low period counts as chaotic only when a separate finite-time
-Lyapunov estimate is resolved and positive.
-
-```julia
-sys = henon_map()
-lyap = LyapunovConfig(
-    param_min=1.1, param_max=1.2, param_steps=80,
-    param_index=1, fixed_params=[1.15, 0.3],
-    transient=300, iterations=500,
-)
-atlas = AtlasConfig(
-    periods=collect(1:8),
-    brute_force=BruteForceConfig(
-        param_min=1.1, param_max=1.2, param_steps=120,
-        param_index=1, fixed_params=[1.15, 0.3],
-        transient=300, iterations=500,
-    ),
-    continuation=ContinuationConfig(
-        p_min=1.1, p_max=1.2, param_index=1,
-        ds=0.001, dsmax=0.005,
-    ),
-)
-basins = BasinsConfig(
-    bif_param=1.15, param_index=1, fixed_params=[1.15, 0.3],
-    x_min=-1.5, x_max=1.5, y_min=-0.5, y_max=0.5,
-    x_steps=30, y_steps=30, max_period=8, iterations=600,
-)
-
-certificate = robust_chaos_certificate(
-    sys,
-    RobustChaosConfig(lyapunov=lyap, atlas=atlas, basins=basins);
-    initial_point=[0.1, 0.1],
-)
-certificate.overall_verdict  # :certified, :fragile, or :inconclusive
-certificate.certificate_items
-```
-
-When an audit or visualization needs the exact supporting results, call
-`robust_chaos_evidence` with the same arguments:
-
-```julia
-evidence = robust_chaos_evidence(
-    sys,
-    RobustChaosConfig(lyapunov=lyap, atlas=atlas, basins=basins);
-    initial_point=[0.1, 0.1],
-)
-evidence.certificate.overall_verdict
-evidence.lyapunov
-evidence.atlas
-evidence.basins
-evidence.basin_classifications
-```
-
-`basin_classifications` is the final per-seed certificate decision and is not
-the same as `evidence.basins.periodicity`: undetected-period seeds have been
-classified further as chaotic, non-chaotic, or unresolved by finite-time
-Lyapunov estimation.
+See [Robust chaos](https://victor-ci.github.io/DynamicsKit.jl/dev/robust-chaos/) on the documentation site.
 
 ### Source-result reuse (optional)
 
-If you have already computed a Lyapunov diagram or atlas with identical
-system/parameter settings, pass it as a keyword to skip that layer's sweep:
-
-```julia
-# Pre-compute the atlas independently (e.g., from an earlier interactive session).
-existing_atlas = continuation_atlas(sys, atlas; initial_point=[0.1, 0.1])
-
-# The certificate reuses the atlas result; only the Lyapunov and basin layers run fresh.
-certificate = robust_chaos_certificate(
-    sys,
-    RobustChaosConfig(lyapunov=lyap, atlas=atlas, basins=basins);
-    atlas_result=existing_atlas,
-    initial_point=[0.1, 0.1],
-)
-```
-
-Available keywords: `lyapunov_result::LyapunovDiagramResult` and
-`atlas_result::AtlasResult`. Each is validated before use; an `ArgumentError` is thrown on
-system-name mismatch, interval/grid mismatch, or missing period coverage.
-Validation uses floating-point representation tolerance only (tight, ~8 ULP), not scientific
-tolerance, so scientifically different values are always rejected.
-
-**Bounded responsibility:** atlas reuse requires exact interval endpoint match — zoomed
-subinterval certificates rerun the atlas until subset coverage accounting exists. Brute-force
-and continuation sources cannot replace the full atlas reconnaissance, so no reuse is offered
-for those. Basin results are not accepted for reuse because `BasinsResult` does not yet retain
-enough parameter-injection metadata to prove that a supplied grid represents the same physical
-slice; the basin layer therefore always runs from `config.basins`.
-
-`:certified` means all three layers passed their configured thresholds. `:fragile`
-means at least one layer found contrary evidence; `:inconclusive` means the available
-coverage could not support either conclusion. The claim is always bounded to the
-sampled interval, atlas period ceiling and search effort, basin grid, finite-time
-Lyapunov settings, and selected initial conditions. It is not a mathematical proof
-that no stable orbit exists outside those limits. Use
-`serialize_robust_chaos_certificate` and
-`deserialize_robust_chaos_certificate` for the compact versioned summary, or
-`serialize_robust_chaos_evidence` and `deserialize_robust_chaos_evidence` for
-the complete versioned evidence bundle.
+See [Robust chaos](https://victor-ci.github.io/DynamicsKit.jl/dev/robust-chaos/) on the documentation site.
 
 ### Two-parameter region certificates
 
-`robust_chaos_region_certificate` lifts the same conservative evidence pattern to
-an operating plane. It uses an adaptive bifurcation map to propose connected
-aperiodic/high-period candidate regions, checks each region against a direct
-2D Lyapunov field, runs deterministic atlas slices through the interior, evaluates
-basin censuses at deterministic knots, and attaches a finite-grid boundary margin
-from `regime_boundary_distances`.
-
-```julia
-plane = BifurcationMapConfig(
-    a_min=1.1, a_max=1.3, a_steps=30,
-    b_min=0.2, b_max=0.4, b_steps=30,
-    a_index=1, b_index=2,
-    base_params=[1.2, 0.3],
-    max_period=8, iterations=600,
-    lyapunov_iterations=400,
-)
-
-region_result = robust_chaos_region_certificate(
-    henon_map(),
-    RobustChaosRegionConfig(
-        map=plane,
-        adaptive=AdaptiveMapConfig(total_budget=3000, max_depth=3),
-        lyapunov_field=plane,
-        atlas=AtlasConfig(
-            periods=collect(1:8),
-            brute_force=BruteForceConfig(
-                param_min=1.1, param_max=1.3, param_index=1,
-                fixed_params=[1.2, 0.3], param_steps=80,
-            ),
-            continuation=ContinuationConfig(
-                p_min=1.1, p_max=1.3, param_index=1,
-                ds=0.002, dsmax=0.01,
-            ),
-        ),
-        basins=BasinsConfig(
-            bif_param=1.2, param_index=1, fixed_params=[1.2, 0.3],
-            x_min=-1.5, x_max=1.5, y_min=-0.5, y_max=0.5,
-            x_steps=20, y_steps=20, max_period=8, iterations=600,
-        ),
-    );
-    initial_point=[0.1, 0.1],
-)
-
-certified = filter(r -> r.verdict == :certified, region_result.regions)
-```
-
-Each `RobustChaosRegion` records its parameter bounds, area, finest checked
-quadtree depth, Lyapunov/atlas/basin verdicts, conservative score, boundary
-margin, edge-censoring flag, and named counter-evidence. `:certified` is bounded
-to the adaptive-map scale, Lyapunov grid, atlas slice count and period ceiling,
-basin knots, and finite-grid boundary convention. Use
-`serialize_robust_chaos_region_result` /
-`deserialize_robust_chaos_region_result` for the versioned summary.
+See [Robust chaos](https://victor-ci.github.io/DynamicsKit.jl/dev/robust-chaos/) on the documentation site.
 
 ## Chaos-source inverse design
 
-`design_chaos_source` searches design-component parameter space for
-configurations that satisfy a target robust-chaos specification. Given a system,
-a `RobustChaosConfig` describing the desired operating band, bounded design
-variable ranges, and signal quality thresholds, it runs a deterministic
-coarse-to-fine Cartesian grid search. Every candidate is evaluated with
-`robust_chaos_certificate`; a representative orbit is then used to compute
-peak-to-peak amplitude and Wiener spectral flatness.
-
-```julia
-sys = vilnius_oscillator()
-lyap = LyapunovConfig(
-    param_min=0.20, param_max=0.50, param_steps=40,
-    param_index=1, fixed_params=[0.3, 30.0, 0.07],
-    transient=500, iterations=800,
-)
-atlas = AtlasConfig(
-    periods=collect(1:6),
-    brute_force=BruteForceConfig(
-        param_min=0.20, param_max=0.50, param_steps=60,
-        param_index=1, fixed_params=[0.3, 30.0, 0.07],
-        transient=500, iterations=800,
-    ),
-    continuation=ContinuationConfig(
-        p_min=0.18, p_max=0.52, param_index=1,
-        ds=0.001, dsmax=0.005,
-    ),
-)
-basins = BasinsConfig(
-    bif_param=0.35, param_index=1, fixed_params=[0.35, 30.0, 0.07],
-    x_min=-30.0, x_max=30.0, y_min=15.0, y_max=30.0,
-    x_steps=20, y_steps=20, x_index=1, y_index=3,
-    ic_template=[0.0, 0.0, 0.0], max_period=6, iterations=800,
-)
-rc_cfg = RobustChaosConfig(lyapunov=lyap, atlas=atlas, basins=basins)
-
-# Search the Vilnius time-scale component epsilon while certifying an a-band.
-design_cfg = ChaosDesignConfig(
-    operating_config=rc_cfg,
-    variables=[ChaosDesignVariable(:ε, 3, 0.05, 0.25)],
-    target=ChaosDesignTarget(
-        min_amplitude=20.0, max_amplitude=80.0,
-        min_spectral_flatness=0.10,
-        min_robustness_score=0.6,
-    ),
-    signal=ChaosDesignSignalConfig(state_index=1),
-    samples_per_axis=5,
-    refinement_levels=2,
-    survivors_per_level=3,
-    max_evaluations=30,
-)
-
-result = design_chaos_source(sys, design_cfg; initial_point=[0.1, 0.1, 0.0])
-result.best_candidate          # best ChaosDesignCandidate, or nothing
-result.n_feasible              # number meeting all thresholds
-result.ranked_candidates       # feasible first, then descending objective
-chaos_design_summary(result)   # plain Dict for display/logging
-```
-
-Each `ChaosDesignCandidate` holds the full `RobustChaosCertificate` summary,
-signal status (`:ok`, `:diverged`, or `:insufficient_samples`),
-peak-to-peak amplitude, spectral flatness, component scores, and a `feasible`
-flag that is true only when the certificate is `:certified`, robustness meets
-the configured floor, amplitude is in range, spectral flatness meets the floor,
-and the signal resolved without divergence.
-
-`spectral_flatness(power)` is also available directly: it computes the standard
-Wiener metric (geometric mean / arithmetic mean of non-DC power bins), returning
-values in [0, 1] with 1 indicating a perfectly flat spectrum.
-
-Serialization uses `serialize_chaos_design_result` /
-`deserialize_chaos_design_result` (versioned, plain-Dict format compatible with
-JSON serialization). Heavy evidence arrays are not stored; each candidate
-retains only its `RobustChaosCertificate` summary.
+See [Robust chaos](https://victor-ci.github.io/DynamicsKit.jl/dev/robust-chaos/) on the documentation site.
 
 ## Continuation branch
 
@@ -765,188 +544,27 @@ Integration is controlled by `ode_solver` (resolved by `select_ode_solver`), `od
 
 ## Parameter-robustness / tolerance fields
 
-Two separate layers post-process a classified 2D operating map (a `BifurcationMapResult`) into a measure of tolerance robustness. Neither reruns the model.
-
-**A. Deterministic regime-boundary margins.** `regime_boundary_distances(map_result; cells=nothing, status_codes=nothing, config=RegimeBoundaryConfig()) -> RegimeBoundaryResult` gives, for each known-regime cell, the physical Euclidean distance to the nearest regime boundary (plus per-axis single-parameter margins), computed with a generalized distance transform at the true grid coordinates (monotone nonuniform grids supported; ≤ one cell-diagonal discretization error). The 2D Euclidean value combines raw parameter coordinates, so it is meaningful only for commensurate units/scales or normalized axes; otherwise interpret the per-axis margins independently.
-
-```julia
-# Vertical regime split on a uniform grid: regime 1 for a < 5, regime 2 otherwise.
-a = collect(0.0:1.0:10.0); b = collect(0.0:1.0:6.0)
-labels = [a[i] < 5.0 ? 1 : 2 for i in eachindex(a), j in eachindex(b)]
-resolved = trues(length(a), length(b))
-
-rb = regime_boundary_distances(a, b, labels, resolved;
-        config = RegimeBoundaryConfig(edge_policy = :ignore))
-rb.distance[1, 1]     # 4.0  (cell centre a=0 to nearest boundary-cell centre a=4)
-rb.distance_a[1, 1]   # 4.0  (single-parameter drift margin along a)
-rb.distance_b[1, 1]   # Inf  (no boundary varies with b alone here)
-regime_boundary_summary(rb)   # (n_valid, n_boundary, min_margin, median_margin, ...)
-```
-
-Unknown/unresolved cells never become a physical regime: they carry `NaN` margin and `valid = false`, and form a boundary for their known neighbours. `edge_policy` is `:censored` (default; caps at the domain-edge distance and flags `edge_censored` as a lower bound), `:boundary` (edge is a real boundary), or `:ignore` (raw distance, may be `Inf`). Status evidence (`cells::MapCellGrid` or a `status_codes` matrix, exactly one, provenance-validated) distinguishes detected-aperiodic / diverged / unresolved cells; without it the classification is explicitly periodicity-only (period `0` ⇒ unknown). Serialize with `serialize_regime_boundary_result` / `deserialize_regime_boundary_result` (format `"regime-boundary-v1"`).
-
-**B. Probabilistic component-tolerance propagation.** `tolerance_regime_map(map_result, ToleranceConfig(...); cells=nothing, status_codes=nothing) -> ToleranceMapResult` perturbs each nominal cell's two parameters by stated tolerances and classifies each perturbed point by nearest physical-grid-cell lookup.
-
-```julia
-cfg = ToleranceConfig(
-    tolerance_a = GaussianTolerance(0.5),   # std; zero is an exact Dirac delta
-    tolerance_b = UniformTolerance(0.3),    # half-width
-    n_samples   = 4000,
-    seed        = UInt64(2024),
-    threaded    = true,
-)
-tr = tolerance_regime_map(a, b, labels, resolved, cfg)
-tr.nominal_probability[5, 3]    # P(stay in the nominal regime), with Wilson CI + binomial SE
-tr.out_of_domain_probability    # mass leaving the sampled domain — retained, never renormalized
-tolerance_regime_summary(tr)    # (n_regimes, n_effective, mean_nominal_probability, mean_entropy, ...)
-```
-
-Regime probabilities + unknown + out-of-domain partition 1 (never renormalized). Both tolerances zero ⇒ deterministic exact collapse (probability `1`, entropy `0`, CI `[1, 1]`, `n_effective = 0`, no RNG). Each cell uses an independent `Xoshiro` stream seeded by a stable `UInt64` mix of `(seed, i, j)`, so `threaded=false` and `threaded=true` give bitwise-identical results regardless of thread count. This is propagation through a finite classified-map surrogate, not model reruns or a tolerance proof. Serialize with `serialize_tolerance_map_result` / `deserialize_tolerance_map_result` (format `"tolerance-map-v1"`).
+See [Component tolerances](https://victor-ci.github.io/DynamicsKit.jl/dev/tolerances/) on the documentation site.
 
 ## Circuit Monte Carlo from part tolerances
 
-`component_monte_carlo` draws random values for all parts of a circuit within their tolerances and classifies each resulting circuit by direct simulation. Any number of parts can vary, and each circuit is simulated at its own part values, so the result does not depend on the resolution of a precomputed map. For a quick scan over two independent parameters, use `tolerance_regime_map`.
-
-```julia
-parts = [CircuitPart(:C1,   1e-9,   0.05),     # ±5 %
-         CircuitPart(:C2,   0.2e-9, 0.05),
-         CircuitPart(:trim, 1.0,    0.01)]     # factor on a, trimmed to within 1 %
-
-build(v) = (vilnius_oscillator(), [0.363 * v.trim, 30.0, v.C2 / v.C1])    # parameters a, b, ε
-
-result = component_monte_carlo(build, parts; n=1000, seed=1)
-accepted_fraction(point -> point.period == 0, result)    # chaos source: no stable period up to 32 found
-```
-
-- **`build`** receives the part values and returns `(system, parameters)`. Values passed to the system constructor can vary too, for example `(boost_converter(L=v.L, C=v.C, T=v.T), [v.Iref, v.E, v.R, 0.0])`.
-- **`CircuitPart`** takes a relative tolerance. `distribution` is `:uniform`, `:gaussian` or `:loguniform`; `excluded` leaves out small deviations, for parts from which a tighter grade has already been removed. Parts with the same `lot` share a deviation within `lot_tolerance`.
-- **`accepted_fraction`** applies the acceptance rule after the simulation, so another rule needs no new run. It returns an exact binomial interval. Circuits that diverged, stopped oscillating or failed to integrate are always rejected and are listed in `failed`. The rule `point.period == 0` also accepts the circuits listed in `unconfirmed`; use `point.closure_period == 0` to reject orbits that merely look periodic, such as chaos confined to very narrow bands.
-- **`circuits_per_lot`** builds several consecutive circuits from the same lots. `lot_fractions` then gives the accepted fraction of each lot. Circuits from the same lot are correlated, so the interval counts every lot as one observation and is wide unless there are many lots.
-- **Stored circuits** can be classified again by passing a vector of `NamedTuple`s in place of the parts; `part_values(result, i)` returns the part values of circuit `i` in this form.
-
-A `DiscreteMap` needs explicit `initial_points`; a `ContinuousODE` starts from its default state.
-
-Draws depend only on the seed, the part and the circuit number, and for parts that share a lot also on the lot name and `circuits_per_lot`. Results therefore do not change with the number of threads or when another part is added. Serialize with `serialize_component_monte_carlo_result` / `deserialize_component_monte_carlo_result` (format `"component-monte-carlo-v1"`).
-
-`part_influence(accept, result)` ranks the parts by how strongly their values differ between the rejected and the accepted circuits. A part matters if its `separation` exceeds the `chance_level`. Two parts that act only through their ratio, such as `C1` and `C2` above, both show a reduced separation.
-
-`classify_operating_point(sys, params, OperatingPointConfig(); initial_point=nothing)` classifies a single operating point in the same way. It returns the confirmed `period`, the `status`, the largest `multiplier` of the orbit and the `final_state`. See [analysis methods](analysis-methods.md#confirmed-periods-and-circuit-monte-carlo) for the confirmation rule.
+See [Component tolerances](https://victor-ci.github.io/DynamicsKit.jl/dev/tolerances/) on the documentation site.
 
 ### Widest acceptable tolerances
 
-`widest_tolerance` finds the widest purchasable tolerance grades with which at most a given fraction of the circuits is rejected. It uses the `build` and `parts` of `component_monte_carlo`.
-
-```julia
-parts = [CircuitPart(:C1,   1e-9,    0.05),
-         CircuitPart(:C2,   0.13e-9, 0.05),
-         CircuitPart(:trim, 1.0,     0.01)]
-
-build(v) = (vilnius_oscillator(), [0.4588 * v.trim, 30.0, v.C2 / v.C1])
-
-result = widest_tolerance(build, parts, [:C1, :C2] => [0.01, 0.02, 0.05, 0.10];
-                          accept=point -> point.period == 0, max_rejected=0.05)
-result.widest    # [[0.1]]: ±10 % capacitors are acceptable
-```
-
-- **Grades** replace the tolerance of the listed parts; the others keep theirs. For several groups pass a vector, for example `[[:C1, :C2] => [0.01, 0.05], :R => [0.001, 0.01]]`. `widest` can then contain several combinations. Each of them is wider than any other in at least one group.
-- **Search order.** The smallest grade is tested first, and a grade is tested only if all smaller ones were accepted. At a wider tolerance the rejected fraction can fall again, so a wide grade may pass on its own where a smaller one fails.
-- **Decision.** With probability `confidence` (0.95 by default), no accepted grade has a true rejected fraction above `max_rejected`. Clear cases need about 100 to 200 circuits. A grade whose rejected fraction is close to the limit can remain `:undecided` after `n` circuits, and the search treats it as not accepted. A larger `n` may settle it.
-- **`widest_tolerance_summary(result)`** lists the decision and the counts of every tested grade. `result.tests` also holds all circuits; pass `test.monte_carlo` to `part_influence` to see which part causes the rejections.
-- **No grade accepted.** `widest` is empty when the smallest grade was rejected or left undecided. `part_influence` then shows whether a part outside the listed groups is the cause. For a chaos source, this often means that the set point lies close to a periodic window; try a different set point. With two parameters, `tolerance_regime_map` shows where the nominal regime is most likely to survive the tolerances.
-
-To estimate the rejected fraction itself, run `component_monte_carlo` with a fixed `n`. The fraction seen in a test is biased, because the test stops as soon as the decision is clear. Serialize with `serialize_widest_tolerance_result` / `deserialize_widest_tolerance_result` (format `"widest-tolerance-v1"`).
+See [Component tolerances](https://victor-ci.github.io/DynamicsKit.jl/dev/tolerances/) on the documentation site.
 
 ### Drift with temperature and ageing
 
-`component_drift` follows the circuits that work when they are built through a range of temperatures, operating hours or any other condition given as a number, and reports how many keep working.
-
-```julia
-parts = [CircuitPart(:C1, 1e-9, 0.05), CircuitPart(:C2, 0.13e-9, 0.05), CircuitPart(:trim, 1.0, 0.01),
-         CircuitPart(:tc_trim, 1.0, 100e-6)]    # 1 + temperature coefficient: ±100 ppm/K
-
-function build(v, temperature)
-    a = 0.4588 * v.trim * (1 + (v.tc_trim - 1) * (temperature - 25))
-    b = 30.0 * 298.15 / (273.15 + temperature)    # thermal voltage
-    return vilnius_oscillator(), [a, b, v.C2 / v.C1]
-end
-
-result = component_drift(build, parts, 0:12.5:50; reference=25, accept=point -> point.period == 0, n=100)
-surviving_fraction(result)    # share of the working circuits that work at every temperature
-first_failures(result)        # between which temperatures each of the others fails
-part_influence(result)        # which parts separate the two groups
-```
-
-- **`build(v, condition)`** contains the dependence of the parts on the condition, so any law can be used. Draw a temperature coefficient as a part with the nominal value `1`, as above. If it is distributed around another value, use for example `CircuitPart(:tc, 1 + 350e-6, 350e-6)`.
-- **Reference.** All circuits are first classified at `reference`, normally the temperature or the time at which they are built and trimmed. This result is stored in `result.at_reference`, and only the circuits accepted there are followed, outwards in both directions, until they fail.
-- **Starts.** At every condition a circuit is started from its initial states and, with `follow=true`, also from its final states at the previous condition. The first case is a circuit switched on at that condition, the second one a circuit that stays on. The two can end in different regimes; `first_failures` shows which start was rejected. The state is carried over in the coordinates of the model and displaced by a hundredth of the closure tolerance to represent noise. An ODE that depends on time needs `follow=false`.
-- **Steps.** The steps are halved until the fraction settles, at most `max_halvings` times, and `result.refinement` shows how it changed. Steps that are too large can miss a failure or cause one; see [Scientific interpretation](scientific-interpretation.md).
-- **Computing time.** Three halvings take up to 12 times the work of the first pass. Try a small `n` and `max_halvings=0` first.
-- **Failed circuits.** `build(part_values(result.at_reference, f.circuit), f.first_rejected)` returns the system and the parameters of a failure `f` from `first_failures`.
-- **Combined conditions.** For a circuit that ages and heats up at the same time, let the condition be the position along a path from `0` to `1` and compute both quantities in `build`.
-- **Uneven scales.** Steps are halved at their arithmetic midpoint. For a law that is logarithmic in time, use the logarithm of the hours as the condition.
-
-An oscillator between 0 and 60 °C and a boost converter with an ageing capacitor are worked through in [`docs/examples/component_drift.jl`](examples/component_drift.jl). Most coefficients come from datasheets, and the assumed ones are marked. Serialize with `serialize_component_drift_result` / `deserialize_component_drift_result` (format `"component-drift-v1"`).
-
-Manufacturers publish the following laws, which can be written into `build`:
-
-| Part | Law | Source |
-| --- | --- | --- |
-| Thin-film resistor | `ΔR/R = d0 * 2^((T - T0) / 30) * (t / t0)^(1/3)`, with the film temperature `T` in °C and the drift `d0` after `t0` hours at `T0` | [Vishay 28809](https://www.vishay.com/docs/28809/driftcalculation.pdf) |
-| X7R ceramic capacitor | `C = C0 * (1 - A/100 * log10(t))`, with `A` in percent per decade and `t` in hours; heating above the Curie point restarts the ageing | [Vishay 45263](https://www.vishay.com/docs/45263/timedepcapdrix7rmlccexptoconstdcbiasvolt.pdf) |
-| Aluminium electrolytic capacitor | The life doubles for every 10 °C below the rated temperature, down to 40 °C; no law for the loss before the end of life | [Nichicon CAT.8101H](https://www.nichicon.co.jp/english/products/pdf/aluminum.pdf) |
-
-Where a datasheet gives only a life-test limit, that limit is the largest change permitted after the test and describes the worst case.
+See [Drift with temperature and ageing](https://victor-ci.github.io/DynamicsKit.jl/dev/drift/) on the documentation site.
 
 ### Clock jitter and current-reference noise
 
-`noise_regime` finds the regime of a map whose parameters change in every cycle, such as a converter with clock jitter or a noisy current reference. `escape_rate` counts how often the noise drives the converter out of its periodic orbit.
-
-```julia
-sys = boost_converter(clock_parameter=true)    # adds the clock period T to the parameters
-params = [4.87, 10.0, 20.0, 0.0, 100e-6]       # Iref, E, R, Sc, T in the period-3 window
-
-result = noise_regime(sys, params, CycleNoise(:T, 0.003); initial_point=[15.0, 0.8])
-result.regime                                  # :periodic, the orbit persists for all 100,000 cycles
-result.scatter                                 # rms deviation of voltage and current at each orbit point
-
-rates = escape_rate(sys, params, CycleNoise(:T, 0.001); initial_point=[15.0, 0.8], factors=3:6,
-                    cycles=10_000_000)
-rates.levels                                   # escapes per cycle at 0.3 to 0.6% jitter
-acceptable_noise(rates, 100_000)               # largest level with at most 5% probability of an escape in 100,000 cycles
-```
-
-- **`CycleNoise(parameter, amplitude)`** gives one parameter an independent Gaussian deviation in every cycle. The amplitude is the standard deviation divided by the nominal value for this default kind. Pass a vector of `CycleNoise` to combine several sources.
-- **Clock jitter.** Use the default kind for a free-running oscillator, in which every clock period has its own error. Use `kind=:edge` for a clock locked to a stable reference oscillator, in which every edge has its own timing error and a long period tends to be followed by a short one. The docstring of `CycleNoise` relates the amplitude to the rms period jitter and the cycle-to-cycle jitter of a datasheet.
-- **Spread spectrum and wander.** Pass the deviation of each cycle as `sequence`; it is multiplied by the amplitude and repeated. When its length and the period of the orbit have a common factor, the effect can depend on the orbit point at which the sequence starts. `escape_rate` covers all these positions, while `noise_regime` starts the sequence at the first orbit point; use `circshift` to test the others. A frequency error that is constant in time is a part tolerance, so describe it with `CircuitPart`.
-- **Converters.** `boost_converter`, `boost_converter_description` and `buck_converter_description` accept `clock_parameter=true`. `buck_converter_description` also has a `blanking` time, during which the comparator is ignored after the clock edge.
-- **Noise levels.** `factors` multiplies the amplitudes of all sources, so their ratio stays the same. To show that the probability of an escape in `N` cycles is at most 5%, simulate about `60 N` cycles per level or more. `acceptable_noise` throws an error that states the required number when there are too few.
-
-Period-1 operation with and without slope compensation, the period-3 window and a spread-spectrum clock are worked through in [`docs/examples/cycle_noise.jl`](examples/cycle_noise.jl). Serialize with `serialize_noise_regime_result` / `deserialize_noise_regime_result` (format `"noise-regime-v1"`) and `serialize_escape_rate_result` / `deserialize_escape_rate_result` (format `"escape-rate-v1"`).
+See [Clock jitter and circuit noise](https://victor-ci.github.io/DynamicsKit.jl/dev/noise/) on the documentation site.
 
 ### Noise in circuit equations
 
-`noise_regime` and `escape_rate` also accept a `ContinuousODE` with noise in its equations, such as the noise of an amplifier or of a resistor.
-
-```julia
-sys = vilnius_oscillator()
-params = [0.373, 30.0, 0.2]                     # a, b, ε in a period-4 window
-noise = CircuitNoise(2, 1.7e-4; bandwidth=1.6)  # added to the second equation
-
-result = noise_regime(sys, params, noise)
-result.regime                                   # :periodic
-result.scatter                                  # rms deviation of the section coordinates at each orbit point
-result.predicted_scatter                        # the same from the linearised equations
-
-rates = escape_rate(sys, params, noise; factors=[300, 1000, 3000], cycles=10_000)
-rates.levels                                    # escapes per return at 300 to 3000 times this noise
-```
-
-- **`CircuitNoise(equation, density; bandwidth)`** gives the noise as a spectral density, as datasheets do, in the units of the equation to which it is added. For a noise current of `i` A/√Hz into a capacitor `C`, the voltage equation receives `i / C`. The conversion for dimensionless equations is given in the docstring of `CircuitNoise`.
-- **Bandwidth.** The wider the bandwidth, the more steps the solver needs. The circuit responds little to noise far above its oscillation frequency, so ten times this frequency is usually enough. Double the bandwidth to check that the result does not change.
-- **Several sources.** Pass a vector of `CircuitNoise`. All sources are independent, also when they act on the same equation with different bandwidths. Replace sources with the same equation and bandwidth by one source with the density `√(d₁² + d₂²)`.
-- **Computing time.** Simulating one return of the Vilnius oscillator takes about a millisecond, and several times longer when the noise is so strong that the circuit often leaves the neighbourhood of its orbit.
-
-The conversion of an amplifier's datasheet noise and the noise levels at which two periodic windows are lost are worked through in [`docs/examples/circuit_noise.jl`](examples/circuit_noise.jl).
+See [Clock jitter and circuit noise](https://victor-ci.github.io/DynamicsKit.jl/dev/noise/) on the documentation site.
 
 ## Experimental mode-sequence assimilation
 

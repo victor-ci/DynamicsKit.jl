@@ -1502,8 +1502,8 @@ end
 
 Requirements on a candidate of `design_chaos_source`.
 
-The amplitude is peak to peak, in the unit of the observed state variable. The spectral flatness runs from 0 (a few
-sharp lines) to 1 (white noise), and the robustness score is the one of `RobustChaosCertificate`.
+The amplitude is peak to peak, in the unit of the observed state variable. The spectral flatness is near 0 for a few
+sharp lines and about 0.56 for white noise, and the robustness score is the one of `RobustChaosCertificate`.
 """
 struct ChaosDesignTarget
     min_amplitude::Float64

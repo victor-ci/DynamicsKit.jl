@@ -82,66 +82,10 @@ Interpretation cautions:
 - **Coverage matters.** A branch is only scored where its continuation actually reaches the knot; outside its range it is `covered = false` and contributes no matched fraction. Fractions are always relative to the full seed grid, so they are comparable across knots and branches.
 - **Continuous-time seeds are full states; branches are projected.** For a `ContinuousODE` the census runs on the Poincaré return map: seeds are full-state initial conditions, but branch fixed points and the seed's terminal cycle are compared in *projected* section coordinates (the section must carry a full-state `template` to lift them back for integration). Branches are Newton-corrected on the return map and their stability recomputed from the return-map multipliers, so the recorded continuation `stable` flag is only a seed. A branch whose return-map solve does not converge is honestly `uncovered`, and a seed the integrator cannot resolve to a bounded periodic orbit is `unresolved` — the return map degrades rather than fabricating matches. `basins_crosscheck` is rejected for `ContinuousODE`, since a return-map census and an independent basins census need not share crossing semantics (warm-up, solver, horizon).
 
-### Parameter-robustness / tolerance fields
-
-`regime_boundary_distances` and `tolerance_regime_map` turn a classified operating map into a statement about tolerance robustness. Both only post-process the map and never rerun the model, so their results are no more accurate than the map itself.
-
-- **Margins are to a boundary *cell centre*, not the true interface.** `regime_boundary_distances` reports the Euclidean distance to the nearest boundary cell centre on the sampled grid. This is a finite-grid convention carrying ≤ one cell-diagonal discretization error versus the continuous interface; refine the map to tighten it. The 2D norm combines raw parameter coordinates and is not physically meaningful for heterogeneous units or strongly different scales unless the axes are normalized first. Per-axis `distance_a` / `distance_b` are the single-parameter drift margins in each parameter's own units and are `Inf` when that grid line carries no boundary.
-- **Unknown is not a regime.** Cells whose regime cannot be resolved (period `0` without status evidence, or non-informative status codes) are treated as unknown: they get no margin and form a boundary for their neighbours. A margin therefore answers "distance to a *different known regime or to the edge of knowledge*," conservatively. Read `status_evidence`: without status codes the classification is periodicity-only and cannot separate chaos, divergence, and solver failure.
-- **The edge policy changes the meaning.** Under the default `:censored` policy a margin capped by the sampled-domain edge is flagged `edge_censored` and must be read as a *lower bound* — a regime change may lie just outside the window. Do not report a censored margin as the true distance.
-- **Tolerance probabilities are surrogate propagation, not a proof.** `tolerance_regime_map` estimates, by nearest-cell Monte-Carlo lookup over the fixed classified map, the probability that a tolerance-perturbed operating point stays in each regime. It is neither model reruns nor a closed-form tolerance bound; its resolution is the map's resolution, and integer regime labels are never interpolated. Report the Wilson interval, not just the point probability.
-- **Do not renormalize away unknown / out-of-domain mass.** Probability that lands in unknown cells or leaves the sampled domain is kept as its own category; the regime probabilities plus unknown plus out-of-domain sum to one. Rescaling the regimes to sum to one would fabricate confidence the map does not have. When both tolerances are zero the map collapses exactly to the deterministic classification (probability 1, entropy 0), which is the intended consistency check.
-
 ### Part tolerances, drift and noise
 
-`component_monte_carlo`, `widest_tolerance`, `component_drift`, `noise_regime` and `escape_rate` simulate each circuit directly, so their results do not depend on the resolution of a bifurcation map. The results apply only to the model, part values, drift laws and noise levels you supply.
-
-#### Circuit Monte Carlo
-
-`accepted_fraction` gives the fraction of circuits that satisfy your `accept` rule, with a confidence interval. These are called working circuits below. The interval covers the sampling error only. Errors from wrong part distributions, parts left out of the model or the model itself are additional.
-
-| What you see | What it means | What to do |
-| --- | --- | --- |
-| Many `unconfirmed` circuits | Their orbit nearly closes, but no stable periodic orbit was found. In a measurement they can look periodic. | Report their number if it could change the conclusion. |
-| Only a few periodic circuits | More circuits may be periodic, because a long chaotic transient can hide a stable periodic orbit. | Repeat the run with more `iterations` before relying on the fraction. |
-
-#### Widest acceptable tolerances
-
-`widest_tolerance` tests whether a tolerance grade, such as ±5%, is acceptable, which means that at most the fraction `max_rejected` of the circuits is rejected. Each test stops as soon as the decision is clear. This early stop biases the fraction seen in the test, so run `component_monte_carlo` with a fixed `n` when you need the fraction itself.
-
-A grade is marked `:undecided` when the tested circuits do not show whether the rejected fraction is above or below `max_rejected`. The search treats it as not accepted. If the grade matters, look at `doubtful`, the number of circuits whose acceptance depends on an unconfirmed orbit. When it is small, repeat the search with a larger `n`. When it is large, more circuits may not settle the decision.
-
-#### Drift with temperature and ageing
-
-`surviving_fraction` gives the fraction of the circuits working at the `reference` condition that also work at every other condition tested, for example at every temperature. At each condition a circuit is started from its initial states, as if it were switched on there. With `follow=true` it is also started from the states it reached at the previous condition, as if it had stayed on.
-
-The result depends on the drift and ageing laws written in `build`. Datasheets give few typical values for these laws. Most of the values they state are limits, so a calculation based on them describes the worst case. Vary each assumed value to see whether the conclusion depends on it.
-
-| What you see | What it means | What to do |
-| --- | --- | --- |
-| The number of surviving circuits in `refinement` still changes at the last halving | The steps may be too large. A failure in a narrow range between two conditions is then missed, which makes the surviving fraction too high. A large step can also push a circuit that stayed on into another regime, which makes the fraction too low. | Use a finer grid of conditions or a larger `max_halvings`. |
-| The starts of one circuit give different results | The circuit has coexisting regimes, the run is shorter than its chaotic transient, or the step from the previous condition is too large. | Repeat the circuit with more `iterations` and with smaller steps to tell these apart. |
-| `from_initial` and `from_previous` are both `true` in `first_failures` | The circuit was rejected from at least one initial state and from at least one state it reached at the previous condition. The individual starts can still have ended in different regimes. | Compare the entries of the circuit in `outcomes`. |
-
-#### Clock jitter and current-reference noise
-
-Noise can drive a circuit so far from its periodic orbit that it does not return by itself, or shift it along the orbit by one or more cycles. Either event is called an escape. The average time between escapes falls steeply as the noise grows. In the period-3 window of the boost converter at 4.87 A, it falls from about 200,000 cycles at 0.4% clock jitter to about 1,000 cycles at 0.6%. State an acceptable noise level together with the number of cycles and the permitted probability of an escape.
-
-| What you see | What it means | What to do |
-| --- | --- | --- |
-| `:periodic` | No escape occurred in the simulated cycles, but rarer escapes can be missed. The default of 100,000 cycles is only one second of operation at a 100 kHz clock. | Use `escape_rate` to find how often escapes occur over longer times. |
-| `:periodic` with a large `scatter` | The circuit stays on its orbit, but its rms deviation from the noise-free orbit (`scatter`) is large. | Compare `scatter` with the permitted deviation of the voltage or current. |
-| `scatter` differs clearly from `predicted_scatter` | The deviations are too large for the linear approximation behind `predicted_scatter`. This happens when the orbit passes close to a switching border (`border_margin`, the distance to the border divided by its rms variation, is below about 4) or when the operating point is close to a bifurcation, where deviations decay slowly and add up. | Use `scatter`, which is computed in the full simulation. |
-
-The other regimes are defined in [Analysis methods](analysis-methods.md#clock-jitter-and-current-reference-noise).
-
-#### Noise in circuit equations
-
-A periodic window can be too narrow to be observed in a real circuit, because the noise of the circuit drives the state out of the periodic orbit. `escape_rate` shows how strong the noise must be for this to happen. In the Vilnius oscillator with the part values of `docs/examples/circuit_noise.jl`, the narrow period-6 window at `a = 0.361854` is lost at a much lower noise level than the wide period-4 window at `a = 0.373`. At 30 times the noise of a typical amplifier, the circuit leaves the period-6 orbit after 100 to 200 returns on average. On the period-4 orbit it stays for more than 200 returns on average, even at 1000 times the amplifier noise.
-
-Compare the level at which a window is lost with all the noise that reaches the circuit. Supply ripple and interference are often stronger than the noise of the parts. They are not random, so `CircuitNoise` describes them only roughly.
-
-Read the regimes as in the table for clock jitter above. Here a cycle is one return to the section and the default is 10,000 cycles. The remarks on switching borders do not apply.
+See [Component tolerances](https://victor-ci.github.io/DynamicsKit.jl/dev/tolerances/), [Drift with temperature and ageing](https://victor-ci.github.io/DynamicsKit.jl/dev/drift/) and
+[Clock jitter and circuit noise](https://victor-ci.github.io/DynamicsKit.jl/dev/noise/) on the documentation site.
 
 ## Lyapunov diagnostics
 
