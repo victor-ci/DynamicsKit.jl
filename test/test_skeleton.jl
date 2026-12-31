@@ -1,3 +1,21 @@
+# An array that computes its elements and has none at integer positions, like some interpolations.
+struct ComputedCurve <: AbstractVector{Float64}
+    values::Vector{Float64}
+end
+Base.size(curve::ComputedCurve) = size(curve.values)
+Base.getindex(curve::ComputedCurve, i::Int) = throw(BoundsError(curve, i))
+
+@enum CaptureMode FirstMode=1 SecondMode=2
+
+# A number that cannot be converted to Float64.
+struct OpaqueNumber <: AbstractFloat end
+
+# Empties the stored result, so that a search that reads the file returns no orbits.
+function remove_stored_orbits(file)
+    payload = DynamicsKit.JLD2.load(file)
+    DynamicsKit.JLD2.jldsave(file; results=Any[], metadata=payload["metadata"], inputs=payload["inputs"])
+end
+
 @testset "Periodic skeleton" begin
     @testset "Hénon skeleton at a=1.2" begin
         sys = henon_map()
@@ -173,19 +191,88 @@
         @test length(orbits) == 1
     end
 
-    @testset "Skeleton cache is keyed to the library version" begin
+    @testset "Skeleton cache is reused only for the same inputs" begin
         henon = henon_map()
+        rossler = rossler_oscillator()
+        point = collect_poincare_points(rossler, [0.2, 0.2, 2.5]; crossings=1, transient=300)[1]
+        flow_box = (; n_initial=2, search_min=point .- 0.5, search_max=point .+ 0.5)
+        buck_box = (; n_initial=6, search_min=[5.0, 0.0], search_max=[20.0, 2.0])
+        flow(b) = ContinuousODE((du, u, p, t) -> (rossler.f(du, u, p, t); du[3] += b - 0.2), 3, rossler.section,
+            rossler.param_names, rossler.name; tspan_hint=rossler.tspan_hint,
+            default_initial_state=rossler.default_initial_state)
+        search(system, value; periods=[1], options...) =
+            find_periodic_skeleton(system, periods, value; threaded=false, options...)
+        a_values(a, b) = (; params=[a, b])
+        flow_params = (; params=[0.2, 0.2, 2.5], param_index=3, flow_box...)
+        buck_params = (; params=[20.0, 11.3, 22.0, 1.2], buck_box...)
+        calls = [
+            (henon, 1.2, a_values(1.2, 0.3)),
+            (henon, 1.0, a_values(1.0, 0.3)),
+            (henon, 1.0, a_values(1.0, 0.2)),
+            (henon, 1.0, (; periods=[1, 2], a_values(1.0, 0.2)...)),
+            (henon, 1.0, (; periods=[1, 2], search_max=[0.0, 3.0], a_values(1.0, 0.2)...)),
+            (buck_voltage_mode(), 20.0, buck_params),
+            (buck_voltage_mode(VL=3.0), 20.0, buck_params),
+            (flow(0.2), 2.5, flow_params),
+            (flow(0.21), 2.5, flow_params),
+            (flow(0.21), 2.5, (; reltol=1e-9, flow_params...)),
+            (flow(0.21), 2.5, (; reltol=1e-9, solver=select_ode_solver("auto"), flow_params...)),
+        ]
         mktempdir() do dir
             file = joinpath(dir, "skeleton.jld2")
-            first = find_periodic_skeleton(henon, [1], 1.2; params=[1.2, 0.3], cache_file=file, threaded=false)
-            @test !isempty(first)
-            @test isfile(file)
-            DynamicsKit.JLD2.jldsave(file; results=Any[],
-                metadata=Dict{String, Any}("libraryVersion" => DynamicsKit._library_version()))
-            @test isempty(find_periodic_skeleton(henon, [1], 1.2; params=[1.2, 0.3], cache_file=file, threaded=false))
-            DynamicsKit.JLD2.jldsave(file; results=Any[], metadata=Dict{String, Any}("libraryVersion" => "0.0.0"))
-            @test length(find_periodic_skeleton(henon, [1], 1.2; params=[1.2, 0.3], cache_file=file, threaded=false)) ==
-                  length(first)
+            for (system, value, options) in calls
+                stored = search(system, value; cache_file=file, options...)
+                @test !isempty(stored)
+                @test isequal(stored, search(system, value; options...))
+
+                remove_stored_orbits(file)
+                @test isempty(search(system, value; cache_file=file, options...))
+            end
+
+            (system, value, options) = last(calls)
+            inputs = DynamicsKit.JLD2.load(file, "inputs")
+            DynamicsKit.JLD2.jldsave(file; results=Any[], inputs, metadata=Dict("libraryVersion" => "0.0.0"))
+            @test !isempty(search(system, value; cache_file=file, options...))
+            write(file, "damaged")
+            @test !isempty(search(system, value; cache_file=file, options...))
+        end
+    end
+
+    @testset "Skeleton cache accepts any captured value" begin
+        curve(shift) = ComputedCurve([0.1 * i + shift for i in 1:20])
+        buffers = Vector{Vector{Float64}}(undef, 2)
+        table = Any[1.0]
+        push!(table, table)
+        captured_values = [curve(0.0), curve(0.1), buffers, table, CaptureMode(1), CaptureMode(2), Float32, Float64,
+                           Val(1), Val(2), sin, cos, Dict(:gain => 1.0), Dict(:gain => 2.0)]
+        logistic(captured) = DiscreteMap((x, p) -> (captured; SVector(p[1] * x[1] * (1 - x[1]))), 1, [:r], "Logistic")
+        mktempdir() do dir
+            file = joinpath(dir, "skeleton.jld2")
+            for captured in captured_values
+                search() = find_periodic_skeleton(logistic(captured), [1], 2.8; threaded=false, cache_file=file)
+                @test !isempty(search())
+                remove_stored_orbits(file)
+                @test isempty(search())
+            end
+
+            unused = joinpath(dir, "unused.jld2")
+            orbits = @test_logs (:warn, r"cannot be recorded") match_mode=:any find_periodic_skeleton(
+                logistic(OpaqueNumber()), [1], 2.8; threaded=false, cache_file=unused)
+            @test !isempty(orbits)
+            @test !isfile(unused)
+
+            buffer = zeros(3)
+            rossler = rossler_oscillator()
+            buffered = ContinuousODE((du, u, p, t) -> (rossler.f(buffer, u, p, t); copyto!(du, buffer)), 3,
+                rossler.section, rossler.param_names, rossler.name; tspan_hint=rossler.tspan_hint,
+                default_initial_state=rossler.default_initial_state)
+            point = collect_poincare_points(rossler, [0.2, 0.2, 2.5]; crossings=1, transient=300)[1]
+            search_buffered() = find_periodic_skeleton(buffered, [1], 2.5; params=[0.2, 0.2, 2.5], param_index=3,
+                n_initial=2, search_min=point .- 0.5, search_max=point .+ 0.5, threaded=false, cache_file=file)
+            @test !isempty(search_buffered())
+            remove_stored_orbits(file)
+            @test isempty(search_buffered())
+            @test isempty(search_buffered())
         end
     end
 end

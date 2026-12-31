@@ -21,21 +21,27 @@ function _deserialize_skeleton_result(data)
     )
 end
 
-function _load_periodic_skeleton_cache(file_path::AbstractString)
-    payload = JLD2.load(String(file_path))
-    metadata = get(payload, "metadata", Dict{String, Any}())
-    get(metadata, "libraryVersion", nothing) == _library_version() || return nothing
-    return [_deserialize_skeleton_result(item) for item in payload["results"]]
+function _load_periodic_skeleton_cache(file_path::AbstractString, inputs::Dict{String, Any})
+    isfile(file_path) || return nothing
+    try
+        payload = JLD2.load(String(file_path))
+        payload["metadata"]["libraryVersion"] == _library_version() || return nothing
+        isempty(_changed_inputs(payload["inputs"], inputs)) || return nothing
+        return [_deserialize_skeleton_result(item) for item in payload["results"]]
+    catch err
+        err isa InterruptException && rethrow()
+        return nothing
+    end
 end
 
-function _save_periodic_skeleton_cache(file_path::AbstractString, results;
+function _save_periodic_skeleton_cache(file_path::AbstractString, results, inputs::Dict{String, Any};
                                        metadata::AbstractDict{<:AbstractString, <:Any}=Dict{String, Any}())
     dir = dirname(String(file_path))
     !isempty(dir) && !isdir(dir) && mkpath(dir)
     payload = [_serialize_skeleton_result(item) for item in results]
     stored = Dict{String, Any}(String(k) => v for (k, v) in pairs(metadata))
     stored["libraryVersion"] = _library_version()
-    jldsave(String(file_path); results=payload, metadata=stored)
+    jldsave(String(file_path); results=payload, metadata=stored, inputs=inputs)
     return String(file_path)
 end
 
@@ -58,8 +64,8 @@ Selected keywords:
 - `seed_points`: start points used before those of the grid, moved into the box if they lie outside.
 - `n_initial`: grid points per coordinate, about half as many if `seed_points` are given.
 - `params`: full parameter vector; `param_index` and `linked_param_indices` take `param_value`.
-- `cache_file`: results are stored here. An existing file of the same library version is returned without a
-  comparison of the settings.
+- `cache_file`: file for the results. Stored results are returned under the conditions given at
+  [`continuation_atlas`](@ref), otherwise the search is repeated and replaces them.
 """
 function find_periodic_skeleton(sys::DiscreteMap, periods::AbstractVector{Int},
                                 param_value::Float64;
@@ -76,17 +82,20 @@ function find_periodic_skeleton(sys::DiscreteMap, periods::AbstractVector{Int},
                                 cache_file::Union{Nothing, AbstractString}=nothing,
                                 cache_metadata::AbstractDict{<:AbstractString, <:Any}=Dict{String, Any}(),
                                 cache_enabled::Bool=true)
-    if cache_enabled && !isnothing(cache_file) && isfile(String(cache_file))
-        cached = _load_periodic_skeleton_cache(String(cache_file))
-        isnothing(cached) || return cached
-    end
-
     dim = sys.dim
     lo = isnothing(search_min) ? fill(-3.0, dim) : collect(search_min)
     hi = isnothing(search_max) ? fill(3.0, dim) : collect(search_max)
 
     base_params = _resolve_params(sys, params, [param_index; linked_param_indices])
     pv = inject_param(base_params, param_index, param_value, linked_param_indices)
+
+    cache_inputs = nothing
+    if cache_enabled && !isnothing(cache_file)
+        cache_inputs = _cache_inputs(sys, [pv]; periods, n_initial, search_min, search_max,
+                                     seed_points, tol, max_iter)
+        cached = isnothing(cache_inputs) ? nothing : _load_periodic_skeleton_cache(String(cache_file), cache_inputs)
+        isnothing(cached) || return cached
+    end
 
     initial_points = _skeleton_initial_points(lo, hi, n_initial; min_grid=3, seed_points=seed_points)
 
@@ -132,8 +141,8 @@ function find_periodic_skeleton(sys::DiscreteMap, periods::AbstractVector{Int},
         end
     end
 
-    if cache_enabled && !isnothing(cache_file)
-        _save_periodic_skeleton_cache(String(cache_file), results; metadata=cache_metadata)
+    if !isnothing(cache_inputs)
+        _save_periodic_skeleton_cache(String(cache_file), results, cache_inputs; metadata=cache_metadata)
     end
 
     return results
@@ -160,13 +169,17 @@ function find_periodic_skeleton(sys::ContinuousODE, periods::AbstractVector{Int}
                                 cache_file::Union{Nothing, AbstractString}=nothing,
                                 cache_metadata::AbstractDict{<:AbstractString, <:Any}=Dict{String, Any}(),
                                 cache_enabled::Bool=true)
-    if cache_enabled && !isnothing(cache_file) && isfile(String(cache_file))
-        cached = _load_periodic_skeleton_cache(String(cache_file))
-        isnothing(cached) || return cached
-    end
-
     base_params = _resolve_params(sys, params, [param_index; linked_param_indices])
     base_params = inject_param(base_params, param_index, param_value, linked_param_indices)
+
+    cache_inputs = nothing
+    if cache_enabled && !isnothing(cache_file)
+        cache_inputs = _cache_inputs(sys, [base_params]; periods, n_initial, search_min, search_max,
+                                     seed_points, tol, max_iter, fd_step, solver, reltol, abstol, tmax,
+                                     min_crossing_time)
+        cached = isnothing(cache_inputs) ? nothing : _load_periodic_skeleton_cache(String(cache_file), cache_inputs)
+        isnothing(cached) || return cached
+    end
 
     lo, hi = if isnothing(search_min) || isnothing(search_max)
         _estimate_section_bounds(
@@ -261,8 +274,8 @@ function find_periodic_skeleton(sys::ContinuousODE, periods::AbstractVector{Int}
         end
     end
 
-    if cache_enabled && !isnothing(cache_file)
-        _save_periodic_skeleton_cache(String(cache_file), results; metadata=cache_metadata)
+    if !isnothing(cache_inputs)
+        _save_periodic_skeleton_cache(String(cache_file), results, cache_inputs; metadata=cache_metadata)
     end
 
     return results

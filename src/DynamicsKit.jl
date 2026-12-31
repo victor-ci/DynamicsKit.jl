@@ -49,6 +49,7 @@ include("utils/dynamicalsystems_interop.jl")
 # Analysis
 include("analysis/parameter_mapping.jl")  # before the sweeps
 include("analysis/solvers.jl")
+include("analysis/cache_inputs.jl")  # before the skeleton and atlas files
 include("analysis/compute_backend.jl")  # before the sweeps
 include("analysis/variational.jl")  # before the Lyapunov and continuation files
 include("analysis/brute_force.jl")
