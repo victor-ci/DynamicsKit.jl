@@ -145,6 +145,34 @@
         @test isapprox(x, target; rtol=1e-12)
     end
 
+    @testset "The orbit search of a flow stops far outside the search box" begin
+        largest = Ref(0.0)
+        lorenz = ContinuousODE((du, u, p, t) -> begin
+                largest[] = max(largest[], maximum(abs, u))
+                du[1] = 10 * (u[2] - u[1])
+                du[2] = u[1] * (p[1] - u[3]) - u[2]
+                du[3] = u[1] * u[2] - 8 / 3 * u[3]
+                nothing
+            end, 3,
+            PoincareSection((u, t, integrator) -> u[3] - 165; direction=:down, projection=[1, 2],
+                            template=[0.0, 0.0, 165.0]),
+            [:rho], "Lorenz"; tspan_hint=1.0, default_initial_state=[10.0, 10.0, 165.0])
+        orbits = find_periodic_skeleton(lorenz, [2], 160.0; n_initial=5, search_min=[-30.0, -60.0],
+                                        search_max=[30.0, 60.0], threaded=false)
+        @test !isempty(orbits)
+        @test largest[] < 1e6
+    end
+
+    @testset "The orbit search of a flow accepts a box without width" begin
+        rossler = rossler_oscillator()
+        params = [0.2, 0.2, 2.5]
+        accurate = (; reltol=1e-11, abstol=1e-11)
+        y, z = collect_poincare_points(rossler, params; crossings=1, transient=300, accurate...)[1]
+        orbits = find_periodic_skeleton(rossler, [1], 2.5; params, param_index=3, n_initial=3, threaded=false,
+                                        search_min=[y - 0.7, z], search_max=[y + 1.1, z], accurate...)
+        @test length(orbits) == 1
+    end
+
     @testset "Skeleton cache is keyed to the library version" begin
         henon = henon_map()
         mktempdir() do dir

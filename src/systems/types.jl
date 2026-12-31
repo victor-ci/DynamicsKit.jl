@@ -760,10 +760,11 @@ Bifurcation curve in two parameters, assembled from one-parameter continuations 
 - `primary_values`, `secondary_values`: the curve; `primary_values` is `NaN` where no candidate was accepted.
 - `valid_mask`: `true` where a candidate was accepted.
 - `raw_candidates`: all primary values found in each slice.
-- `candidate_sources`: `:special_point` (reported by the continuation), `:stability_flip` (change of stability
-  along the branch) or `:none`.
+- `candidate_sources`: `:special_point` (the multiplier is close to its critical value at every point of the slice),
+  `:stability_flip` (at least one point is a jump of the multiplier across -1 or another change of stability) or
+  `:none`.
 - `slice_statuses`, `slice_messages`: `:ok`, `:no_candidates`, `:continuation_failed` or `:not_run`, and details.
-- `slice_point_counts`, `slice_special_point_counts`: branch points and special points per slice.
+- `slice_point_counts`, `slice_special_point_counts`: branch points and special points of BifurcationKit per slice.
 - `bifurcation_kind`, `period`: `:pd`, `:fold` or `:ns`, and the period of the cycle.
 - `engine`: `:slice_tracking`.
 - `tracking_anchor`: secondary value at which the tracking starts.

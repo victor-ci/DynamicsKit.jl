@@ -1138,8 +1138,7 @@ the secondary parameter with pseudo-arclength continuation. One anchor slice
 seeds the curve; every candidate is verified against the actual return-map
 multiplier before seeding, and per-sample diagnostics (`fixed_point_residuals`,
 `multipliers`) let each returned point be checked against the defining
-condition. Points are solved to Newton tolerance (slice tracking is limited to
-half the branch sampling distance), and the curve can follow folds of the locus
+condition. Points are solved to Newton tolerance, and the curve can follow folds of the locus
 itself (`curve_fold_secondary_values`). Returns `Codim2ContinuationResult`
 (arc-ordered `primary_values`/`secondary_values`, per-sample `states` and
 `defining_vectors` columns, seed metadata); `plot_codim2` and

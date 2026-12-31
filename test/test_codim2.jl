@@ -35,10 +35,10 @@ using Random
     @test curve.bifurcation_kind == :pd
     @test curve.param_names == (:a, :b)
     @test all(curve.slice_statuses .== :ok)
-    @test all(curve.candidate_sources .== :stability_flip)
+    @test all(curve.candidate_sources .== :special_point)
     @test all(curve.valid_mask)
     @test length(curve.primary_values) == length(curve.secondary_values) == 7
-    @test maximum(abs.(curve.primary_values .+ 1.0)) < 0.06
+    @test maximum(abs.(curve.primary_values .+ 1.0)) < 1e-6
 
     field = LyapunovFieldResult(
         collect(range(-1.4, -0.6, length=7)),
@@ -137,6 +137,93 @@ using Random
         @test threaded_curve.valid_mask == seeded_curve.valid_mask
         @test threaded_curve.candidate_sources == seeded_curve.candidate_sources
     end
+end
+
+@testset "Slice tracking agrees with exact curves of folds, flips and Neimark-Sacker points" begin
+    curve(sys, kind, continuation, second, params, initial_point) = codim2_curve(sys,
+        Codim2Config(; continuation, second_min=second[1], second_max=second[2], second_steps=2, bifurcation_kind=kind,
+                     tracking_tolerance=0.2, fixed_params=params); initial_point)
+    function matches(result, exact; atol)
+        return all(==(1), length.(result.raw_candidates)) && all(result.valid_mask) &&
+               isapprox(result.primary_values, exact.(result.secondary_values); atol)
+    end
+    steps = (; ds=0.02, dsmax=0.05)
+
+    henon = henon_map()
+    folds = curve(henon, :fold, ContinuationConfig(; p_min=-0.5, p_max=0.3, steps...), (0.2, 0.4), [0.2, 0.3],
+                  [0.95, 0.29])
+    @test matches(folds, b -> -(1 - b)^2 / 4; atol=1e-5)
+    flips = curve(henon, :pd, ContinuationConfig(; p_min=0.1, p_max=0.8, steps...), (0.2, 0.4), [0.2, 0.3],
+                  [0.95, 0.29])
+    @test matches(flips, b -> 3 * (1 - b)^2 / 4; atol=1e-6)
+    delayed = DiscreteMap((x, p) -> SVector(p[1] * x[1] * (1 - p[2] * x[2]), x[1]), 2, [:a, :s], "Delayed logistic")
+    tori = curve(delayed, :ns, ContinuationConfig(; p_min=1.5, p_max=2.4, steps...), (0.9, 1.1), [1.6, 1.0],
+                 [0.375, 0.375])
+    @test matches(tori, s -> 2.0; atol=1e-6)
+
+    # Cycle of radius r with dr/dt = 0.3 (p - q - (r - 2)^2): fold at p = q. For q = -0.1 the branch also jumps to
+    # r = 0.
+    section(projection, template) = PoincareSection((u, t, integrator) -> u[2]; direction=:up, projection, template)
+    fold_flow = ContinuousODE((du, u, p, t) -> begin
+            r = hypot(u[1], u[2])
+            rate = 0.3 * (p[1] - p[2] - (r - 2)^2) / r
+            du[1] = rate * u[1] - u[2]
+            du[2] = u[1] + rate * u[2]
+            nothing
+        end, 2, section([1], [2.0, 0.0]), [:p, :q], "Fold flow"; tspan_hint=7.0)
+    folds = curve(fold_flow, :fold, ContinuationConfig(; p_min=-0.7, p_max=1.0, steps...), (-0.1, 0.1), [0.6, 0.0],
+                  [2.77])
+    @test matches(folds, q -> q; atol=1e-4)
+
+    # Unit cycle with multipliers exp(2π(p - q ± 0.2i)): Neimark-Sacker points at p = q.
+    torus_flow = ContinuousODE((du, u, p, t) -> begin
+            rate = 1 - hypot(u[1], u[2])
+            du[1] = rate * u[1] - u[2]
+            du[2] = u[1] + rate * u[2]
+            du[3] = (p[1] - p[2]) * u[3] - 0.2 * u[4]
+            du[4] = 0.2 * u[3] + (p[1] - p[2]) * u[4]
+            nothing
+        end, 4, section([1, 3, 4], [1.0, 0.0, 0.0, 0.0]), [:p, :q], "Torus flow"; tspan_hint=7.0)
+    tori = curve(torus_flow, :ns, ContinuationConfig(p_min=-0.15, p_max=0.2, ds=0.01, dsmax=0.02), (-0.05, 0.05),
+                 [-0.1, 0.0], [1.0, 0.0, 0.0])
+    @test matches(tori, q -> q; atol=1e-6)
+end
+
+@testset "Slice tracking tells smooth points from jumps and other bifurcations" begin
+    curve(sys, kind, continuation, params, initial_point; second_max=0.1) = codim2_curve(sys,
+        Codim2Config(; continuation, second_min=0.0, second_max, second_steps=2, bifurcation_kind=kind,
+                     fixed_params=params); initial_point)
+
+    # Smooth flip at m = 9/4 and a border collision at m = 0, where the multiplier jumps from 0.5 to -1.5.
+    border = DiscreteMap((x, p) -> SVector((x[1] < 0 ? 0.5 * x[1] : -1.5 * x[1] + 0.25 * x[1]^2) + p[1]), 1, [:m, :s],
+                         "Border collision and flip")
+    flips = curve(border, :pd, ContinuationConfig(p_min=-0.5, p_max=2.4, ds=0.02, dsmax=0.05), [-0.3, 0.0], [-0.6])
+    @test all(length.(flips.raw_candidates) .== 2)
+    @test all(points -> isapprox(points, [0.0, 2.25]; atol=0.05), flips.raw_candidates)
+    @test all(flips.candidate_sources .== :stability_flip)
+
+    # Transcritical bifurcation at r = 1.
+    logistic = DiscreteMap((x, p) -> SVector(p[1] * x[1] * (1 - x[1])), 1, [:r, :s], "Logistic")
+    @test_throws "No codim-2 fold candidates" curve(logistic, :fold,
+        ContinuationConfig(p_min=0.5, p_max=1.5, ds=0.02, dsmax=0.05), [0.6, 0.0], [0.0])
+
+    # Fold at p = e. Newton's method can leave the domain of the logarithm close to it.
+    logarithm = DiscreteMap((x, p) -> SVector(log(p[1] * x[1])), 1, [:p, :s], "Logarithm")
+    folds = curve(logarithm, :fold, ContinuationConfig(p_min=2.0, p_max=5.0, ds=0.02, dsmax=0.05), [3.1, 0.0],
+                  [1.7])
+    @test all(folds.valid_mask) && all(isapprox.(folds.primary_values, exp(1); atol=1e-4))
+
+    # The finite-difference multipliers of a flow are less accurate than those of the variational equations.
+    rossler = rossler_oscillator()
+    start = collect_poincare_points(rossler, [0.2, 0.2, 2.5]; crossings=1, transient=200)[1]
+    flips = map((:finite_difference, :variational)) do ode_jacobian_method
+        continuation = ContinuationConfig(; p_min=2.4, p_max=3.2, ds=0.02, dsmax=0.05, max_steps=80, param_index=3,
+                                          newton_tol=1e-8, ode_jacobian_method)
+        codim2_curve(rossler, Codim2Config(; continuation, second_min=0.195, second_max=0.205, second_steps=2,
+                                           fixed_params=[0.2, 0.2, 2.5]); initial_point=start)
+    end
+    @test all(flips[1].candidate_sources .== :special_point)
+    @test flips[1].primary_values ≈ flips[2].primary_values atol=1e-3
 end
 
 @testset "Codim-2 continuous stability-flip fallback regression" begin

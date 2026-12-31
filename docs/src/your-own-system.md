@@ -94,11 +94,9 @@ If `projection` leaves out ``u``, set ``u = 1`` in the `template` as well.
 ### Continuing the periodic orbit
 
 ```@example lorenz
-settings = ContinuationConfig(p_min=150.0, p_max=170.0, ds=0.05, dsmax=0.05,
-                              newton_tol=1e-8, ode_jacobian_method=:variational)
+settings = ContinuationConfig(p_min=150.0, p_max=170.0, ds=0.05, dsmax=0.05)
 start = diagram.points[findlast(==(160.0), diagram.params), :]
-branch = continuation_branch(lorenz, settings, 4; initial_point=start, params=[160.0],
-                             reltol=1e-12, abstol=1e-12)
+branch = continuation_branch(lorenz, settings, 4; initial_point=start, params=[160.0])
 plot_overlay(diagram, [branch]; title="", xlabel="ρ", ylabel="x on the section")
 savefig("lorenz-branch.png"); nothing # hide
 ```
@@ -115,10 +113,10 @@ each part stays on its side of this value. The unstable orbit beyond the fold is
 to ``\rho = 160``.
 
 !!! tip "If a flow does not converge"
-    Newton's method stops when the orbit closes to within `newton_tol`, by default `1e-10`. This limit must stay well
-    above the error of the integration, whose tolerances are `1e-8` by default. The example therefore sets `reltol` and
-    `abstol` to `1e-12` and `newton_tol` to `1e-8`. Smaller steps (`ds`, `dsmax`) keep the branch from jumping to
-    another orbit.
+    Newton's method stops when the orbit closes to within `newton_tol`, by default `1e-10`. The integration must be
+    more accurate than this limit, which the default `reltol` and `abstol` ensure. If you set them yourself, make them
+    about a hundred times smaller than `newton_tol`, and not larger than `1e-8`. Smaller steps (`ds`, `dsmax`) keep
+    the branch from jumping to another orbit.
 
 ## A switching circuit
 

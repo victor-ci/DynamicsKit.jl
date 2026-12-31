@@ -218,8 +218,8 @@ function _atlas_continue_switched_seed(sys::ContinuousODE,
         initial_point=seed_point,
         params=params,
         solver=solver,
-        reltol=reltol,
-        abstol=abstol,
+        reltol=_return_map_tol(local_config.newton_tol, reltol),
+        abstol=_return_map_tol(local_config.newton_tol, abstol),
         min_crossing_time=min_crossing_time,
         reseed=ReseedConfig(enabled=false),
         trim_to_minimal_period=true
@@ -1037,6 +1037,8 @@ trajectory can be missed.
 Selected keywords:
 - `initial_point`: start point of every sampled orbit.
 - `params`: full parameter vector; the default is `config.brute_force.fixed_params`.
+- `reltol`, `abstol`: tolerances (flows only). Continuation and refinement use the default tolerances of
+  `continuation_branch` where these are smaller.
 - `log`: function called with progress messages.
 - `cache_file`, `cache_key`: file for the result. A stored result is returned if the library version agrees and the
   keys, where both are given, are equal; the settings are not compared.

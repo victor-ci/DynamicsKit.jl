@@ -371,8 +371,8 @@ codim2_curve(sys, config, period; kwargs...)
 
 `codim2_curve` offers two engines, selected by `Codim2Config.engine`:
 
-- `:slice_tracking` (default): for each secondary-parameter value it runs a 1D continuation branch along the primary parameter, collects matching bifurcation candidates, and stitches the nearest-neighbour candidate chain into one tracked curve. Returns `Codim2CurveResult`.
-- `:defining_system`: locates one point of the locus on an anchor slice, then continues the minimally augmented defining system — fixed point of the (iterated or return) map plus the eigenvector condition `(DF^N + I)v = 0` (`:pd`) or `(DF^N - I)v = 0` (`:fold`) — in the secondary parameter with pseudo-arclength continuation. Returns `Codim2ContinuationResult` whose samples follow the curve arc (including folds of the locus in either parameter), with each point solved to Newton tolerance instead of half the slice sampling distance. Supports `:pd`, `:fold`, and `:ns` (two-vector bordered system with the multiplier angle as an extra unknown). If a returned curve stops short of the requested secondary range, move `anchor_second` — a seed next to another solution sheet can stall one trace direction.
+- `:slice_tracking` (default): for each secondary-parameter value it runs a 1D continuation branch along the primary parameter, locates the matching bifurcation points with `map_special_points`, and stitches the nearest-neighbour candidate chain into one tracked curve. Returns `Codim2CurveResult`.
+- `:defining_system`: locates one point of the locus on an anchor slice, then continues the minimally augmented defining system — fixed point of the (iterated or return) map plus the eigenvector condition `(DF^N + I)v = 0` (`:pd`) or `(DF^N - I)v = 0` (`:fold`) — in the secondary parameter with pseudo-arclength continuation. Returns `Codim2ContinuationResult` whose samples follow the curve arc (including folds of the locus in either parameter), with each point solved to Newton tolerance. Supports `:pd`, `:fold`, and `:ns` (two-vector bordered system with the multiplier angle as an extra unknown). If a returned curve stops short of the requested secondary range, move `anchor_second` — a seed next to another solution sheet can stall one trace direction.
 
 Configuration highlights:
 
@@ -387,7 +387,7 @@ Configuration highlights:
 | `tracking_tolerance` | Max primary-axis jump allowed when stitching neighbouring slices |
 | `anchor_second`, `anchor_candidate_index` | How the stitched curve is seeded on the secondary grid |
 | `diagnostics_max_points` | Sample cap for the period-doubling fallback |
-| `fallback_to_stability_flips` | Allow PD detection from stable/unstable flips when special points are absent |
+| `fallback_to_stability_flips` | For `:pd`, also accept jumps of the multiplier across -1 and, on slices without any such point, other changes of stability |
 | `threaded` | Opt-in multithreading: concurrent slices (slice tracking) or threaded FD-Jacobian columns + curve diagnostics (defining system); defaults to `false` |
 | `engine` | `:slice_tracking` (default) or `:defining_system` |
 | `curve_continuation` | Optional `ContinuationConfig` for the defining-system curve leg (its bounds/step fields apply to the **secondary** parameter); `nothing` derives settings from the secondary grid |
@@ -398,7 +398,7 @@ Interpret the slice-tracking output in two layers:
 - `raw_candidates` is the full per-slice candidate inventory;
 - `primary_values` + `valid_mask` is the stitched principal curve.
 
-The slice-tracking fallback for `:pd` uses branch-stability flips when BifurcationKit does not emit explicit period-doubling special points on a slice, so `candidate_sources` and `slice_statuses` matter when assessing trustworthiness. The defining-system engine instead verifies its seed against the actual multiplier gap (a flip that is really a fold/Neimark-Sacker crossing is rejected) and records per-sample multipliers so every returned point can be checked against the defining condition.
+For `:pd`, the slice-tracking fallback also accepts a jump of the multiplier across -1, as at a border collision. On slices with neither a period doubling nor such a jump it takes any change of stability. `candidate_sources` shows the slices on which the fallback was used. For a flow with `newton_tol` above `1e-8`, `ode_jacobian_method=:variational` locates the points more accurately. The defining-system engine instead verifies its seed against the actual multiplier gap (a flip that is really a fold/Neimark-Sacker crossing is rejected) and records per-sample multipliers so every returned point can be checked against the defining condition.
 
 ## Filippov grazing and sliding for flows
 
@@ -647,7 +647,7 @@ Configuration highlights:
 | `stability_tol`, `newton_max_iter`, `newton_tol` | Branch stability + fixed-point solve controls |
 | `branch_ids` | Optional stable branch IDs (deterministic `"branch-<k>"` fallback) |
 | `threaded` | Thread the per-cell census (deterministic, thread-parity safe) |
-| `ode_solver`, `ode_reltol`, `ode_abstol` | *(ContinuousODE only)* Poincaré return-map integrator key (resolved by `select_ode_solver`) and tolerances |
+| `ode_solver`, `ode_reltol`, `ode_abstol` | *(ContinuousODE only)* Poincaré return-map integrator key (resolved by `select_ode_solver`) and tolerances; Newton's method uses the default tolerances of `continuation_branch` where these are smaller |
 | `min_crossing_time`, `ode_fd_step`, `ode_tmax` | *(ContinuousODE only)* time after the start during which section crossings are ignored, return-map finite-difference step, and integration horizon (`Inf` ⇒ `tspan_hint`-scaled) |
 
 `BranchReachabilityResult` carries system/parameter provenance, the census grid, the global branch identities and periods, and one `BranchReachabilitySample` per knot (per-branch matched counts/fractions, the seven category counts, and per-cell `assignment` / `status` / `match_distance` / `terminal_period` matrices). Accessors: `reachability_category_counts`, `reachability_category_fractions`, `branch_reachability_fractions`, `branch_reachability_status_label`. Serialize with `serialize_branch_reachability_result` / `deserialize_branch_reachability_result` (format `"branch-reachability-v1"`).

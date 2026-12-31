@@ -61,7 +61,12 @@ end
 function _map_resolve_point(sys::DynamicalSystem, x_seed::AbstractVector, params::AbstractVector,
                             period::Int; tol::Float64, max_iter::Int, fd_step::Float64, mult_kwargs)
     residual = x -> _map_residual(sys, x, params, period; fd_step=fd_step, mult_kwargs...)
-    xstar, ok = _newton_fd(residual, collect(Float64, x_seed), tol, max_iter, fd_step)
+    xstar, ok = try
+        _newton_fd(residual, collect(Float64, x_seed), tol, max_iter, fd_step)
+    catch err
+        err isa DomainError || rethrow()
+        x_seed, false
+    end
     ok || return (collect(Float64, x_seed), nothing, false)
     mult = _map_special_multipliers(
         sys, xstar, params, period; fd_step=fd_step, mult_kwargs...)
@@ -86,6 +91,18 @@ function _map_special_multipliers(sys, state, params, period; kwargs...)
     end
 end
 
+_changes_sign(a, b) = (a < 0 && b > 0) || (a > 0 && b < 0)
+
+function _closest_sample(kind::Symbol, samples)
+    isempty(samples) && return nothing, Inf
+    found = map(samples) do (p, x, mult)
+        critical, gap = _map_critical_multiplier(kind, mult)
+        (p, x, mult, _map_special_test(kind, mult), critical), gap
+    end
+    return argmin(last, found)
+end
+
+# `samples` are the end points `(p, x, multipliers)` of the interval that may be returned in place of a refined point.
 function _refine_map_special(sys::DynamicalSystem, kind::Symbol,
                              p_lo::Float64, p_hi::Float64,
                              x_lo::Vector{Float64}, x_hi::Vector{Float64},
@@ -93,13 +110,13 @@ function _refine_map_special(sys::DynamicalSystem, kind::Symbol,
                              linked::Vector{Int}, period::Int;
                              iterations::Int, bifurcation_tol::Float64,
                              tol::Float64, max_iter::Int, fd_step::Float64, mult_kwargs,
-                             ns_reference_lo=nothing, ns_reference_hi=nothing)
+                             samples=(), ns_reference_lo=nothing, ns_reference_hi=nothing)
     t_lo, t_hi = 0.0, 1.0
     phi_low = phi_lo
     reference_low = ns_reference_lo
     reference_high = ns_reference_hi
-    best = nothing
-    best_gap = Inf
+    # A fold lies outside the interval, so an end point can be the closest solution.
+    best, best_gap = kind === :fold ? _closest_sample(kind, samples) : (nothing, Inf)
     converge_threshold = _map_converge_threshold(kind, bifurcation_tol)
     for _ in 1:iterations
         t_mid = 0.5 * (t_lo + t_hi)
@@ -132,6 +149,7 @@ function _refine_map_special(sys::DynamicalSystem, kind::Symbol,
             kind === :ns && (reference_high = critical)
         end
     end
+    best === nothing && ((best, _) = _closest_sample(kind, samples))
     if best === nothing
         @warn "A bracketed $(kind) sign change between p = $(p_lo) and p = $(p_hi) could not be " *
               "refined (the fixed-point re-solve failed at the first bisection step); the " *
@@ -157,9 +175,10 @@ by bisection in the parameter, where the orbit is solved again at every step. At
 fold lies outside the parameter interval of the two points and is located only to within the step of the branch.
 
 `converged` means that the critical multiplier is within `bifurcation_tol` of its critical value, or within
-`sqrt(bifurcation_tol)` at a fold. At a fold it can be `false` only because the steps of the branch are large. If the
-multiplier is far from its critical value, it usually changes abruptly there, at a border collision or where the branch
-jumped to another orbit. A warning names parameter intervals in which such a jump is likely.
+`sqrt(bifurcation_tol)` at a fold. At a fold it can be `false` only because the steps of the branch are large. For a
+flow the finite-difference error of the multipliers can also be larger than `bifurcation_tol`. If the multiplier is far
+from its critical value, it usually changes abruptly there, at a border collision or where the branch jumped to another
+orbit. A warning names parameter intervals in which such a jump is likely.
 
 # Keyword arguments
 Selected keywords:
@@ -318,9 +337,7 @@ function _map_special_points_impl(sys, branch, points, base_params, linked_param
                     right_value = mid_right[right_match][2]
                     phi_left = abs(left_value) - 1
                     phi_right = abs(right_value) - 1
-                    opposite = (phi_left < 0 && phi_right > 0) ||
-                               (phi_left > 0 && phi_right < 0)
-                    opposite || continue
+                    _changes_sign(phi_left, phi_right) || continue
                     sp = _refine_map_special(
                         sys, kind, params[i], params[i + 1], states[i], states[i + 1],
                         phi_left, base, param_index, linked, period;
@@ -332,15 +349,18 @@ function _map_special_points_impl(sys, branch, points, base_params, linked_param
                 end
             else
                 (isfinite(phi[i]) && isfinite(phi[i + 1])) || continue
-                opposite = (phi[i] < 0 && phi[i + 1] > 0) ||
-                           (phi[i] > 0 && phi[i + 1] < 0)
-                opposite || continue
+                _changes_sign(phi[i], phi[i + 1]) || continue
+                # An end point shared by two folds would be found for both.
+                shared = (i > 1 && _changes_sign(phi[i - 1], phi[i]),
+                          i + 2 <= n && _changes_sign(phi[i + 1], phi[i + 2]))
+                samples = [(params[k], states[k], mults[k]) for (k, both) in zip((i, i + 1), shared)
+                           if kind === :pd || !both]
                 sp = _refine_map_special(
                     sys, kind, params[i], params[i + 1], states[i], states[i + 1],
                     phi[i], base, param_index, linked, period;
                     iterations=refine_iterations, bifurcation_tol=bifurcation_tol,
                     tol=tol, max_iter=max_iter, fd_step=fd_step,
-                    mult_kwargs=mult_kwargs)
+                    mult_kwargs=mult_kwargs, samples=samples)
                 sp === nothing || push!(specials, sp)
             end
         end
