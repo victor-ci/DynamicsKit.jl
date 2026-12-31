@@ -1197,6 +1197,41 @@
         @test cfg_m.p_min + 1e-3 < info_m.last_param < cfg_m.p_max - 1e-3
     end
 
+    @testset "The unit of the swept parameter does not change the branch" begin
+        henon, rossler = henon_map(), rossler_oscillator()
+        inverse_henon(unit) = DiscreteMap((x, p) -> henon.f(x, [unit / p[1], p[2]]), 2, [:q, :b], "Hénon")
+        inverse_rossler(unit) = ContinuousODE((du, u, p, t) -> rossler.f(du, u, [p[2], p[3], unit / p[1]], t), 3,
+                                              rossler.section, [:q, :a, :b], "Rössler"; tspan_hint=rossler.tspan_hint)
+        cases = ((inverse_henon, 1.0, 5.0, [3.0, 0.3], [0.96, 0.29]),
+                 (inverse_rossler, 1 / 3.2, 1 / 2.4, [0.4, 0.2, 0.2], [4.58, 1.53]))
+        for (system, p_min, p_max, values, initial_point) in cases
+            results = map((1.0, 1e-9)) do unit
+                sys = system(unit)
+                params = [values[1] * unit; values[2:end]]
+                config = ContinuationConfig(p_min=p_min * unit, p_max=p_max * unit, ds=0.02, dsmax=0.1)
+                branch = continuation_branch(sys, config; initial_point, params)
+                points = branch_points(branch)
+                @test extrema(pt.param for pt in points) == (config.p_min, config.p_max)
+
+                cut = continuation_branch(sys, ContinuationConfig(config; max_steps=2); initial_point, params)
+                info = DynamicsKit.diagnose_continuation_termination(cut.branch, config)
+                @test info.reason != DynamicsKit.REACHED_BOUNDARY
+
+                flip = only(map_special_points(sys, branch, params; detect=(:pd,), attach_normal_forms=false))
+                [first(points).x1, last(points).x1, flip.param / unit]
+            end
+            @test results[1] ≈ results[2] rtol=1e-5
+        end
+    end
+
+    @testset "A start close to the end of a wide interval keeps both directions" begin
+        henon = henon_map()
+        sys = DiscreteMap((x, p) -> henon.f(x, [0.05 + 0.9sqrt(p[1] / 1e5), p[2]]), 2, [:q, :b], "Hénon")
+        config = ContinuationConfig(p_min=0.0, p_max=1e5, ds=0.02, dsmax=2e3)
+        branch = continuation_branch(sys, config; initial_point=[1.3, 0.4], params=[0.03, 0.3])
+        @test extrema(pt.param for pt in branch_points(branch)) == (0.0, 1e5)
+    end
+
     @testset "Targeted re-seed recovers a truncated continuous branch" begin
         sys = radial_oscillator()
         # Tiny max_steps forces an interior truncation; the limit cycle exists across the range.
@@ -1254,6 +1289,19 @@
         # Discrete continuation is now bidirectional (mirrors the continuous driver), so
         # the diagnostics callback should receive at least one ReseedDiagnostics value.
         @test any(!isnothing(d) for (bw, fw) in diags for d in (bw, fw))
+
+        small = DiscreteMap((x, p) -> sys.f(x, [p[1] / 1e-9, p[2]]), 2, [:a, :b], "Hénon")
+        small_cfg = ContinuationConfig(p_min=0.2e-9, p_max=1.2e-9, ds=0.02, dsmax=0.02, max_steps=3)
+        attempts = Int[]
+        extended = continuation_branch(small, small_cfg; initial_point=[0.6, 0.1], params=[0.4e-9, 0.3],
+                                       reseed=ReseedConfig(enabled=true, max_attempts=8),
+                                       on_reseed=(bw, fw) -> push!(attempts, fw.attempt_count))
+        @test only(attempts) >= 1
+        @test maximum(pt.param for pt in branch_points(extended)) > 1.0e-9
+
+        strict = ReseedConfig(enabled=true, max_attempts=8, min_progress_dp=0.9)
+        continuation_branch(sys, cfg; initial_point=[0.6, 0.1], params=[0.4], reseed=strict,
+                            on_reseed=(bw, fw) -> @test fw.termination_reason == :no_progress)
     end
 
     @testset "Re-seed extends a truncated branch refinement" begin

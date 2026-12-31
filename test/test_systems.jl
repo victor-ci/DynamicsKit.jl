@@ -223,6 +223,18 @@
             @test isapprox(du[2], ((-5.0 - u[2]) / 425.0 + u[3] + expected_ib) / 40e-9; rtol=1e-12)
             @test isapprox(du[3], (5.0 - u[1] - u[2] - 33.0 * u[3]) / 80e-6; rtol=1e-12)
         end
+
+        @testset "The equations can be differentiated automatically" begin
+            u = [0.2, -0.7, 0.005]
+            systems = (colpitts_simple_oscillator(), colpitts_exponential_oscillator(),
+                       colpitts_dynamic_beta_oscillator())
+            for sys in systems
+                field(x) = (du = similar(x); sys.f(du, x, sys.default_params, 0.0); du)
+                steps = eachcol(1e-6 * Matrix(I, 3, 3))
+                differences = reduce(hcat, [(field(u + h) - field(u - h)) / 2e-6 for h in steps])
+                @test DynamicsKit.ForwardDiff.jacobian(field, u) ≈ differences rtol=1e-6
+            end
+        end
     end
 
     @testset "Ikeda map" begin

@@ -55,7 +55,7 @@ function _termination_trajectory(cont_result)
 end
 
 function diagnose_continuation_termination(cont_result, config::ContinuationConfig;
-                                           boundary_tol::Float64=1e-4,
+                                           boundary_tol::Float64=1e-4 * min(1.0, config.p_max - config.p_min),
                                            direction_window::Int=3)
     n = length(cont_result.branch)
     if n < 2
@@ -159,10 +159,12 @@ function _run_discrete_continuation(sys::DiscreteMap, config::ContinuationConfig
     lens = (@optic _.p)
     p0 = params[config.param_index]
     prob_from_seed = (x_seed, p_seed) -> BifurcationProblem(
-        F, collect(Float64, x_seed), (p = p_seed,), lens; record_from_solution = rec)
+        F, collect(Float64, x_seed), (p = p_seed,), lens; record_from_solution = rec,
+        delta = _param_fd_step(sqrt(eps()), config.p_min, config.p_max))
 
-    run_backward = p0 > config.p_min + 10eps(Float64)
-    run_forward = p0 < config.p_max - 10eps(Float64)
+    margin = 10eps(_param_scale(config.p_min, config.p_max))
+    run_backward = p0 > config.p_min + margin
+    run_forward = p0 < config.p_max - margin
 
     # Only for p_min == p_max: one run in the direction of `ds`.
     if !(run_backward || run_forward)
@@ -222,6 +224,7 @@ function _run_discrete_continuation(sys::DiscreteMap, config::ContinuationConfig
         max_steps = config.max_steps, newton_options = newton_opts,
         detect_bifurcation = config.detect_bifurcation, n_inversion = 6,
         a = config.a, detect_fold = config.detect_fold,
+        η = _first_step_divisor(ds, config.p_min, config.p_max, ds > 0 ? config.p_max - p0 : p0 - config.p_min),
         save_sol_every_step = config.save_sol_every_step
     )
     safe_run(ds) = try
@@ -407,7 +410,7 @@ function continuation_branch(sys::ContinuousODE, config::ContinuationConfig, per
         lens;
         J=J,
         R01=BifurcationKit.FiniteDifferences(),
-        delta=fd_step,
+        delta=_param_fd_step(fd_step, config.p_min, config.p_max),
         record_from_solution=rec
     )
     prob_builder = () -> prob_from_seed(x0, p0)

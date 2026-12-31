@@ -216,6 +216,7 @@ function _run_continuation_direction(prob, config::ContinuationConfig;
         detect_bifurcation = config.detect_bifurcation,
         n_inversion = 6,
         a = config.a,
+        η = _first_step_divisor(ds, config.p_min, config.p_max, p_max - p_min),
         detect_fold = config.detect_fold,
         save_sol_every_step = config.save_sol_every_step
     )
@@ -344,8 +345,9 @@ function _run_continuation_direction_with_reseed(prob_from_seed::Function,
                                                  on_error::Union{Nothing, Function}=nothing,
                                                  context::AbstractString="Continuation direction failed")
     direction = ds >= 0 ? 1.0 : -1.0
-    step = direction * abs(ds)
     prange = p_max - p_min
+    step = direction * min(abs(ds), 0.1 * prange)
+    min_progress = something(reseed_cfg.min_progress_dp, min(1e-4, 1e-3 * prange))
 
     result = _run_continuation_direction_safe(
         () -> prob_from_seed(collect(Float64, x0), p0), config;
@@ -403,7 +405,7 @@ function _run_continuation_direction_with_reseed(prob_from_seed::Function,
         seg = _run_continuation_direction_safe(
             () -> prob_from_seed(new_seed, p_query), config;
             p_min=p_min, p_max=p_max, ds=ds, on_error=on_error,
-            context="Re-seeded continuation failed near parameter $(round(p_query, digits=6))")
+            context="Re-seeded continuation failed near parameter $(round(p_query, sigdigits=6))")
 
         if isnothing(seg)
             reason = :resume_failed; break
@@ -411,7 +413,7 @@ function _run_continuation_direction_with_reseed(prob_from_seed::Function,
 
         _, seg_params = _termination_trajectory(seg)
         advanced = direction > 0 ? (maximum(seg_params) - p_dead) : (p_dead - minimum(seg_params))
-        if length(seg_params) < reseed_cfg.min_progress_points || advanced < reseed_cfg.min_progress_dp
+        if length(seg_params) < reseed_cfg.min_progress_points || advanced < min_progress
             reason = :no_progress; break
         end
 
@@ -437,8 +439,9 @@ function _complete_continuous_branch(prob_builder::Function, config::Continuatio
     use_reseed = reseed_cfg.enabled && !isnothing(prob_from_seed) &&
                  !isnothing(reseed_skeleton) && !isnothing(x0)
 
-    run_backward = p0 > config.p_min + 10eps(Float64)
-    run_forward = p0 < config.p_max - 10eps(Float64)
+    margin = 10eps(_param_scale(config.p_min, config.p_max))
+    run_backward = p0 > config.p_min + margin
+    run_forward = p0 < config.p_max - margin
 
     run_dir = function (p_lo, p_hi, dsdir, ctx)
         if use_reseed
@@ -457,8 +460,8 @@ function _complete_continuous_branch(prob_builder::Function, config::Continuatio
     forward = nothing
     backward_diag = nothing
     forward_diag = nothing
-    back_ctx = "Backward continuation failed near parameter $(round(p0, digits=6))"
-    fwd_ctx = "Forward continuation failed near parameter $(round(p0, digits=6))"
+    back_ctx = "Backward continuation failed near parameter $(round(p0, sigdigits=6))"
+    fwd_ctx = "Forward continuation failed near parameter $(round(p0, sigdigits=6))"
 
     if run_backward && run_forward && Threads.nthreads() > 1
         backward_task = Threads.@spawn run_dir(config.p_min, p0, -abs(config.ds), back_ctx)

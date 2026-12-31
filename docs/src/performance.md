@@ -53,6 +53,10 @@ Do not loosen `reltol` and `abstol` alone. The orbits then cannot close to withi
 `Vern9()` can save time at the default accuracy of a branch. A period-1 branch of the Rössler system takes 0.27 s with
 `Tsit5()` and 0.09 s with `Vern9()`. For the Vilnius oscillator the gain is smaller, 7.0 s and 5.1 s.
 
+Rosenbrock23 is a low-order method and becomes slow at small tolerances. If [`map_special_points`](@ref) or
+[`find_periodic_skeleton`](@ref) is slow with it, pass a larger `tol`, for example `1e-7`. The integration
+tolerances then increase too, and the result becomes slightly less accurate.
+
 ## Start with a coarse search
 
 - Begin with few parameter values and a small `max_period`. Refine only the interval that matters.

@@ -101,7 +101,8 @@ Settings of pseudo-arclength continuation with BifurcationKit.
 `dsmin <= abs(ds) <= dsmax` must hold.
 
 # Fields
-- `p_min`, `p_max`: parameter interval of the branch.
+- `p_min`, `p_max`: parameter interval of the branch. Express values above about `1e5` in a larger unit, for example
+  kHz instead of Hz; otherwise rounding errors can prevent convergence to `newton_tol`.
 - `ds`, `dsmin`, `dsmax`: initial, smallest and largest arclength step. A branch is followed in both directions
   from its seed, so the sign of `ds` has no effect; `CollocationConfig` with `bothside=false` is the exception.
 - `max_steps`: step limit per direction.
@@ -369,7 +370,8 @@ starts again from it.
 - `box_half_width_scale`, `box_half_width_min`: half-width of the search box in each coordinate, as a multiple of
   the standard deviation of the last points, and its lower limit.
 - `min_progress_dp`, `min_progress_points`: parameter distance and number of points that a resumed segment must
-  add; otherwise re-seeding stops.
+  add; otherwise re-seeding stops. With `nothing` the distance is `1e-4`, or a thousandth of the
+  interval if that is smaller.
 - `circulus_vitiosus_frac`: re-seeding also stops when the extrapolated parameter comes back to the first seed
   within this fraction of the parameter interval.
 - `n_skeleton_initial`: initial conditions of the orbit search.
@@ -380,7 +382,7 @@ starts again from it.
     trailing_k::Int = 5
     box_half_width_scale::Float64 = 0.5
     box_half_width_min::Float64 = 1e-3
-    min_progress_dp::Float64 = 1e-4
+    min_progress_dp::Union{Nothing, Float64} = nothing
     min_progress_points::Int = 3
     circulus_vitiosus_frac::Float64 = 0.05
     n_skeleton_initial::Int = 10
@@ -388,7 +390,7 @@ starts again from it.
     @assert trailing_k >= 2 "ReseedConfig.trailing_k must be >= 2"
     @assert isfinite(box_half_width_scale) && box_half_width_scale >= 0.0 "ReseedConfig.box_half_width_scale must be finite and >= 0"
     @assert isfinite(box_half_width_min) && box_half_width_min > 0.0 "ReseedConfig.box_half_width_min must be finite and > 0"
-    @assert isfinite(min_progress_dp) && min_progress_dp >= 0.0 "ReseedConfig.min_progress_dp must be finite and >= 0"
+    @assert 0.0 <= something(min_progress_dp, 0.0) < Inf "ReseedConfig.min_progress_dp must be finite and >= 0"
     @assert min_progress_points >= 1 "ReseedConfig.min_progress_points must be >= 1"
     @assert isfinite(circulus_vitiosus_frac) && circulus_vitiosus_frac >= 0.0 "ReseedConfig.circulus_vitiosus_frac must be finite and >= 0"
     @assert n_skeleton_initial >= 1 "ReseedConfig.n_skeleton_initial must be >= 1"
@@ -589,6 +591,8 @@ Settings of `codim2_curve`, a bifurcation curve in the plane of two parameters.
 - `diagnostics_max_points`: branch points examined for these changes; `0` examines all.
 - `curve_continuation`: `ContinuationConfig` of the secondary parameter for the defining system. Only the interval,
   the steps, the Newton settings, `a` and `detect_fold` are used. `nothing` derives them from the secondary range.
+  If the orbit or the primary parameter changes much more than the secondary one along the curve, set larger `ds`
+  and `dsmax` here; otherwise the curve can end early at `max_steps`.
 - `curve_diagnostics`: store residuals and multipliers along the curve (defining system only).
 - `threaded`: use Julia threads; the result is the same.
 """

@@ -64,6 +64,8 @@ Selected keywords:
 - `seed_points`: start points used before those of the grid, moved into the box if they lie outside.
 - `n_initial`: grid points per coordinate, about half as many if `seed_points` are given.
 - `params`: full parameter vector; `param_index` and `linked_param_indices` take `param_value`.
+- `reltol`, `abstol`: tolerances of the integration (flows only), by default a hundredth of the Newton tolerance `tol`,
+  as in [`continuation_branch`](@ref).
 - `cache_file`: file for the results. Stored results are returned under the conditions given at
   [`continuation_atlas`](@ref), otherwise the search is repeated and replaces them.
 """
@@ -161,8 +163,8 @@ function find_periodic_skeleton(sys::ContinuousODE, periods::AbstractVector{Int}
                                 max_iter::Int=40,
                                 fd_step::Float64=1e-6,
                                 solver=Tsit5(),
-                                reltol::Float64=1e-8,
-                                abstol::Float64=1e-8,
+                                reltol::Float64=_return_map_tol(tol),
+                                abstol::Float64=_return_map_tol(tol),
                                 tmax::Union{Nothing, Float64}=nothing,
                                 min_crossing_time::Float64=1e-6,
                                 threaded::Bool=Threads.nthreads() > 1,

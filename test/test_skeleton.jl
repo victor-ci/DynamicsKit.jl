@@ -111,6 +111,15 @@ end
         @test seed.stable
     end
 
+    @testset "Orbits of a piecewise-linear flow are found and listed once" begin
+        sys = colpitts_simple_oscillator(tspan_hint=2e-5)
+        for (capacitance, value, index) in ((1e-8, 265.0, 3), (20e-9, 5.0, 4))
+            orbits = find_periodic_skeleton(sys, [1, 2], value; param_index=index,
+                                            params=[capacitance, capacitance, 265.0, 5.0, 5.0])
+            @test sort([orbit.period for orbit in orbits]) == [1, 2]
+        end
+    end
+
     @testset "Internal helpers" begin
         # Test _is_unique
         @test DynamicsKit._is_unique([1.0, 2.0], Vector{Float64}[], 0.1)

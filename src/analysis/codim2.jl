@@ -15,7 +15,7 @@ function _codim2_tracking_tolerance(config::Codim2Config)
         return Float64(config.tracking_tolerance)
     end
     span = abs(config.continuation.p_max - config.continuation.p_min)
-    return max(span * 0.1, 1e-8)
+    return iszero(span) ? 1e-8 : span * 0.1
 end
 
 function _codim2_anchor_second(config::Codim2Config)
@@ -404,6 +404,10 @@ function _codim2_default_curve_continuation(config::Codim2Config)
     span > 0 || throw(ArgumentError(
         "Codim2Config engine :defining_system requires second_max > second_min."))
     steps = max(config.second_steps, 1)
+    # The arclength includes the state. Steps as small as a very small parameter would hardly advance the curve, so
+    # they are set relative to the size of the parameter.
+    scale = _param_scale(config.second_min, config.second_max)
+    scale < 1e-3 && (span /= scale)
     ds = span / (4 * steps)
     return ContinuationConfig(
         p_min=config.second_min, p_max=config.second_max,
@@ -489,9 +493,10 @@ function _codim2_defining_anchor_candidates(sys::DynamicalSystem,
             diag, primary.p_min, primary.p_max, config.endpoint_margin))
     end
     sort!(candidates)
+    scale = _param_scale(primary.p_min, primary.p_max)
     deduped = Float64[]
     for candidate in candidates
-        if isempty(deduped) || abs(candidate - deduped[end]) > 1e-9 * max(1.0, abs(candidate))
+        if isempty(deduped) || abs(candidate - deduped[end]) > 1e-9 * scale
             push!(deduped, candidate)
         end
     end
@@ -500,15 +505,14 @@ end
 
 # Same differences as `_fd_jacobian`, so the result is identical. For a flow every column needs several
 # Poincaré returns, which is worth the threads.
-function _codim2_fd_jacobian_threaded(F, x, delta::Float64)
+function _codim2_fd_jacobian_threaded(F, x, steps::Vector{Float64})
     x0 = collect(Float64, x)
     Fx = F(x0)
     J = Matrix{Float64}(undef, length(Fx), length(x0))
     Threads.@threads for j in eachindex(x0)
-        h = max(delta, delta * abs(x0[j]))
         xpert = copy(x0)
-        xpert[j] += h
-        J[:, j] = (F(xpert) .- Fx) ./ h
+        xpert[j] += steps[j]
+        J[:, j] = (F(xpert) .- Fx) ./ steps[j]
     end
     return J
 end
@@ -635,13 +639,15 @@ function _codim2_defining_curve(sys::DynamicalSystem,
         end
         z0 = vcat(collect(Float64, x_seed), seed_payload, p1_seed)
     end
+    primary_step = _param_fd_step(fd_step, primary.p_min, primary.p_max)
+    fd_steps = z -> [fd_step .* max.(1.0, abs.(z[1:(nz - 1)])); primary_step]
     use_threads = config.threaded && Threads.nthreads() > 1
     Jaug = if ad_capable
         (z, pt) -> ForwardDiff.jacobian(zz -> R(zz, pt), z)
     elseif use_threads
-        (z, pt) -> _codim2_fd_jacobian_threaded(zz -> R(zz, pt), z, fd_step)
+        (z, pt) -> _codim2_fd_jacobian_threaded(zz -> R(zz, pt), z, fd_steps(z))
     else
-        (z, pt) -> _fd_jacobian(zz -> R(zz, pt), z, fd_step)
+        (z, pt) -> _fd_jacobian(zz -> R(zz, pt), z, fd_steps(z))
     end
 
     # The parameter indices of `curve_continuation` are ignored: the continuation always runs in the secondary
@@ -654,10 +660,12 @@ function _codim2_defining_curve(sys::DynamicalSystem,
 
     lens = (@optic _.p)
     build_prob = (z_start, p_start) -> if ad_capable
-        BifurcationProblem(R, copy(z_start), (p = p_start,), lens; record_from_solution=_default_record)
+        BifurcationProblem(R, copy(z_start), (p = p_start,), lens; record_from_solution=_default_record,
+                           delta=_param_fd_step(sqrt(eps()), curve_cfg.p_min, curve_cfg.p_max))
     else
         BifurcationProblem(R, copy(z_start), (p = p_start,), lens;
-                           J=Jaug, R01=BifurcationKit.FiniteDifferences(), delta=fd_step,
+                           J=Jaug, R01=BifurcationKit.FiniteDifferences(),
+                           delta=_param_fd_step(fd_step, curve_cfg.p_min, curve_cfg.p_max),
                            record_from_solution=_default_record)
     end
     newton_opts = NewtonPar(tol=curve_cfg.newton_tol, max_iterations=curve_cfg.newton_max_iter)
@@ -666,6 +674,7 @@ function _codim2_defining_curve(sys::DynamicalSystem,
         ds=ds, dsmax=curve_cfg.dsmax, dsmin=curve_cfg.dsmin,
         max_steps=curve_cfg.max_steps, newton_options=newton_opts,
         detect_bifurcation=0, a=curve_cfg.a,
+        η=_first_step_divisor(ds, curve_cfg.p_min, curve_cfg.p_max),
         detect_fold=curve_cfg.detect_fold, save_sol_every_step=1)
     # The initial tangent does not reliably follow the sign of `ds`, because it is normalised over the whole extended
     # state. Two runs with opposite `ds` can therefore trace the same side twice, so `bothside` is used. A failed run

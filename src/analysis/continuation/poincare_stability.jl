@@ -453,15 +453,16 @@ points for `find_periodic_skeleton` or `continuation_branch`.
 const collect_trajectory_seed_points = _collect_trajectory_seed_points
 
 # The step grows with abs(x[j]), because a fixed step is lost to rounding for large components.
-function _fd_jacobian(F, x, delta::Float64=1e-6)
+_fd_jacobian(F, x, delta::Float64=1e-6) = _fd_jacobian(F, x, [delta * max(1.0, abs(xj)) for xj in x])
+
+function _fd_jacobian(F, x, steps::Vector{Float64})
     x0 = collect(Float64, x)
     Fx = F(x0)
     J = Matrix{Float64}(undef, length(Fx), length(x0))
     for j in eachindex(x0)
-        h = max(delta, delta * abs(x0[j]))
         xpert = copy(x0)
-        xpert[j] += h
-        J[:, j] = (F(xpert) .- Fx) ./ h
+        xpert[j] += steps[j]
+        J[:, j] = (F(xpert) .- Fx) ./ steps[j]
     end
     return J
 end

@@ -97,7 +97,8 @@ function continuation_orbit_collocation(sys::ContinuousODE, config::CollocationC
     ode_rhs! = (du, u, pt, t) -> field!(du, u, pt)
 
     lens = (@optic _.p)
-    bifprob = BifurcationProblem(field!, u_orbit, (p = p0,), lens; inplace=true)
+    bifprob = BifurcationProblem(field!, u_orbit, (p = p0,), lens; inplace=true,
+                                 delta=_param_fd_step(sqrt(eps()), cont.p_min, cont.p_max))
     seed_sol = solve(ODEProblem(ode_rhs!, u_orbit, (0.0, period_guess * config.seed_span_factor), (p = p0,)),
                      solver; reltol=reltol, abstol=abstol)
 
@@ -118,6 +119,7 @@ function continuation_orbit_collocation(sys::ContinuousODE, config::CollocationC
         max_steps=cont.max_steps,
         newton_options=NewtonPar(tol=cont.newton_tol, max_iterations=config.newton_max_iter),
         a=cont.a,
+        η=_first_step_divisor(cont.ds, cont.p_min, cont.p_max),
         detect_bifurcation=0,  # collocation multipliers are unreliable, see `orbit_branch_multipliers`
         # All accessors read branch.sol, and BifurcationKit's docstring and struct disagree on the default.
         save_sol_every_step=1
