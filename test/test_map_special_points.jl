@@ -414,4 +414,12 @@ using Dates
         nonfinite_multiplier["multipliers"] = [[NaN, 0.0]]
         @test_throws ErrorException deserialize_map_special_point(nonfinite_multiplier)
     end
+
+    @testset "Two folds on neighbouring steps of the branch are both found" begin
+        hysteresis = DiscreteMap((x, p) -> SVector(x[1] + 0.5 * (p[1] - x[1]^3 + 0.03 * x[1])), 1, [:p], "Hysteresis")
+        branch = continuation_branch(hysteresis, ContinuationConfig(p_min=-1.0, p_max=1.0, ds=0.02, dsmax=0.2);
+                                     initial_point=[1.0], params=[0.97])
+        folds = map_special_points(hysteresis, branch, [0.97]; detect=(:fold,))
+        @test [fold.param for fold in folds] ≈ [-0.002, 0.002] atol=1e-4
+    end
 end

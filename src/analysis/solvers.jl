@@ -17,3 +17,8 @@ function select_ode_solver(solver_key::AbstractString)
         ))
     end
 end
+
+# Integration errors near `newton_tol` can keep Newton's method from converging. Below 1e-13 rounding errors dominate,
+# and above 1e-8 the finite-difference derivatives become inaccurate.
+_return_map_tol(newton_tol) = clamp(newton_tol / 100, 1e-13, 1e-8)
+_return_map_tol(newton_tol, given) = min(given, _return_map_tol(newton_tol))

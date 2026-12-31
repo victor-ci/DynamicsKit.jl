@@ -779,7 +779,8 @@ function _reach_branch_state_at_param(sys::ContinuousODE,
     params_at_p = inject_param(base_params, config.param_index, p, config.linked_param_indices)
     residual = x -> _map_residual(
         sys, x, params_at_p, period;
-        solver=solver, reltol=config.ode_reltol, abstol=config.ode_abstol,
+        solver=solver, reltol=_return_map_tol(config.newton_tol, config.ode_reltol),
+        abstol=_return_map_tol(config.newton_tol, config.ode_abstol),
         tmax=tmax, min_crossing_time=config.min_crossing_time)
     refined_state, converged = _newton_fd(
         residual, seed_state, config.newton_tol, config.newton_max_iter, config.ode_fd_step)

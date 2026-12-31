@@ -53,7 +53,8 @@ only under its minimal period. Orbits that no start point converges to are missi
 Selected keywords:
 - `search_min`, `search_max`: search box; solutions farther outside than 25 % of its width are dropped. The default
   is `[-3, 3]` in every coordinate for a map and the surroundings of a sampled trajectory for a flow, which needs
-  either both or none.
+  either both or none. For a flow, a Newton iteration that moves far outside the box
+  is stopped.
 - `seed_points`: start points used before those of the grid, moved into the box if they lie outside.
 - `n_initial`: grid points per coordinate, about half as many if `seed_points` are given.
 - `params`: full parameter vector; `param_index` and `linked_param_indices` take `param_value`.
@@ -231,7 +232,7 @@ function find_periodic_skeleton(sys::ContinuousODE, periods::AbstractVector{Int}
 
         candidates = _collect_skeleton_candidates(
             initial_points,
-            x0 -> _newton_fd(F, x0, tol, max_iter, fd_step);
+            x0 -> _newton_fd(F, x0, tol, max_iter, fd_step; stop=x -> _far_from_box(x, lo, hi));
             threaded=threaded
         )
 
@@ -369,7 +370,10 @@ function _newton_ad(F, x0, tol, max_iter)
     return x, norm(F(x)) < _newton_convergence_threshold(x, tol)
 end
 
-function _newton_fd(F, x0, tol, max_iter, fd_step)
+# Integrating a flow from a state far outside the search box can take minutes.
+_far_from_box(point, lo, hi) = any(@. abs(point - (lo + hi) / 2) > 100 * max(hi - lo, 1))
+
+function _newton_fd(F, x0, tol, max_iter, fd_step; stop=Returns(false))
     x = copy(x0)
     for _ in 1:max_iter
         Fx = F(x)
@@ -384,6 +388,7 @@ function _newton_fd(F, x0, tol, max_iter, fd_step)
             return x, false
         end
         x = x .- J \ Fx
+        stop(x) && return x, false
     end
     return x, norm(F(x)) < _newton_convergence_threshold(x, tol)
 end

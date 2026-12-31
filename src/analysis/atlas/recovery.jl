@@ -200,8 +200,8 @@ function _recover_window_branches(sys::ContinuousODE,
             max_iter=max(retry_config.newton_max_iter, 30),
             fd_step=1e-6,
             solver=solver,
-            reltol=reltol,
-            abstol=abstol,
+            reltol=_return_map_tol(retry_config.newton_tol, reltol),
+            abstol=_return_map_tol(retry_config.newton_tol, abstol),
             min_crossing_time=min_crossing_time,
             threaded_skeleton=atlas_config.threaded,
             threaded_branches=atlas_config.threaded,
@@ -326,6 +326,8 @@ function _atlas_maybe_auto_refine_branch(sys::DynamicalSystem,
                                          cont_config::ContinuationConfig,
                                          config::AtlasConfig;
                                          log::Union{Nothing, Function} = nothing,
+                                         reltol::Float64 = 1e-8,
+                                         abstol::Float64 = 1e-8,
                                          kwargs...)
     !(sys isa Union{DiscreteMap, ContinuousODE}) && return branch, _atlas_auto_refine_diag(branch, "unsupported_system")
     !config.auto_refine_sparse_branches && return branch, _atlas_auto_refine_diag(branch, "disabled")
@@ -351,6 +353,8 @@ function _atlas_maybe_auto_refine_branch(sys::DynamicalSystem,
                 linked_param_indices=cont_config.linked_param_indices,
                 max_passes=config.auto_refine_max_passes,
                 reseed=config.reseed,
+                reltol=_return_map_tol(cont_config.newton_tol, reltol),
+                abstol=_return_map_tol(cont_config.newton_tol, abstol),
                 kwargs...
             )
         else

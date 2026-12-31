@@ -115,6 +115,9 @@ Selected keywords:
   searched with `find_periodic_skeleton`, which uses `n_initial`, `search_min` and `search_max`.
 - `params`: full parameter vector. If the swept parameter has neither a given nor a default value, a map starts at
   `1.0` and a flow throws an `ArgumentError`.
+- `reltol`, `abstol`: tolerances of the integration (flows only). The default is a hundredth of `config.newton_tol`,
+  but at least `1e-13` and at most `1e-8`. With less accurate integration Newton's method may not reach
+  `newton_tol`. If the branch of a piecewise-linear flow still ends early, try `1e-13`.
 - `record`: recorder for BifurcationKit; it must return the state as `x1, x2, ...`. Maps accept it only without
   the argument `period`.
 - `reseed`: `ReseedConfig` for resuming a direction that stops inside the range. `on_reseed` is called with the
@@ -320,8 +323,8 @@ function continuation_branch(sys::ContinuousODE, config::ContinuationConfig, per
                              max_iter::Int=40,
                              fd_step::Float64=1e-6,
                              solver=Tsit5(),
-                             reltol::Float64=1e-8,
-                             abstol::Float64=1e-8,
+                             reltol::Float64=_return_map_tol(config.newton_tol),
+                             abstol::Float64=_return_map_tol(config.newton_tol),
                              tmax::Union{Nothing, Float64}=nothing,
                               min_crossing_time::Float64=1e-6,
                               reseed::ReseedConfig=ReseedConfig(),
@@ -481,8 +484,8 @@ function continuation_branches(sys::ContinuousODE, config::ContinuationConfig, p
                                max_iter::Int=40,
                                fd_step::Float64=1e-6,
                                solver=Tsit5(),
-                               reltol::Float64=1e-8,
-                               abstol::Float64=1e-8,
+                               reltol::Float64=_return_map_tol(config.newton_tol),
+                               abstol::Float64=_return_map_tol(config.newton_tol),
                                tmax::Union{Nothing, Float64}=nothing,
                                min_crossing_time::Float64=1e-6,
                                max_branches_per_period::Int=typemax(Int),

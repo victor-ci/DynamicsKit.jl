@@ -732,6 +732,34 @@
         @test map_diag["crossing"]["totalCrossingsFound"][1, 1] >= 2
     end
 
+    @testset "Continuation of a flow is insensitive to tiny shifts of the start parameter" begin
+        @test DynamicsKit._return_map_tol(1e-8) ≈ 1e-10
+        @test DynamicsKit._return_map_tol(1e-12) == 1e-13
+        @test DynamicsKit._return_map_tol(1e-4) == 1e-8
+        rossler = rossler_oscillator()
+        config = ContinuationConfig(p_min=0.09, p_max=0.11, ds=1e-3, dsmax=2e-3, max_steps=6)
+        orbit = collect_poincare_points(rossler, [0.1, 0.1, 2.5]; crossings=1, transient=200)[1]
+        branches = [continuation_branch(rossler, config; initial_point=orbit, params=[0.1 + shift, 0.1, 2.5])
+                    for shift in (-3e-10, -1e-10, 0.0, 1e-10, 3e-10)]
+        span(branch) = -(reverse(extrema(point.param for point in branch_points(branch)))...)
+        @test allequal(length(branch_points(branch)) for branch in branches)
+        @test all(branch -> isapprox(span(branch), span(first(branches)); rtol=1e-4), branches)
+
+        # A coarse `newton_tol` must not make the stability of the points unreliable.
+        coarse = ContinuationConfig(p_min=2.4, p_max=3.2, ds=0.01, dsmax=0.05, max_steps=60, param_index=3,
+                                    newton_tol=1e-4)
+        orbit = collect_poincare_points(rossler, [0.2, 0.2, 2.5]; crossings=1, transient=200)[1]
+        branch = continuation_branch(rossler, coarse; initial_point=orbit, params=[0.2, 0.2, 2.5])
+        points = branch_points(branch)
+        @test count(i -> points[i].stable != points[i + 1].stable, 1:(length(points) - 1)) == 1
+
+        reach = branch_reachability(rossler, [branch], BranchReachabilityConfig(
+            param_samples=[2.45, 2.525, 2.6, 2.675, 2.75], param_index=3, base_params=[0.2, 0.2, 2.5], max_period=2,
+            iterations=60, precision=1e-3, x_min=1.0, x_max=3.0, x_steps=1, y_min=0.0, y_max=1e-4, y_steps=1,
+            ode_solver="tsit5"))
+        @test all(sample -> only(sample.branch_covered), reach.samples)
+    end
+
     @testset "Flow branch search uses the initial point and the linked parameters" begin
         radial(growth, names, state) = ContinuousODE(
             (du, u, p, t) -> begin

@@ -51,23 +51,6 @@ function _codim2_slice_primary_bounds(config::Codim2Config, second_values::Abstr
     return min_values, max_values
 end
 
-function _codim2_special_point_candidates(branch::BranchResult,
-                                          kind::Symbol,
-                                          p_min::Float64,
-                                          p_max::Float64,
-                                          endpoint_margin::Float64)
-    candidates = Float64[]
-    for point in branch.branch.specialpoint
-        hasproperty(point, :type) || continue
-        _normalize_codim2_kind(Symbol(getproperty(point, :type))) == kind || continue
-        param = Float64(getproperty(point, :param))
-        (param > p_min + endpoint_margin && param < p_max - endpoint_margin) || continue
-        push!(candidates, param)
-    end
-    sort!(candidates)
-    return unique!(candidates)
-end
-
 function _codim2_stability_flip_candidates(diag::AbstractDict,
                                            p_min::Float64,
                                            p_max::Float64,
@@ -87,44 +70,52 @@ function _codim2_stability_flip_candidates(diag::AbstractDict,
     return flips
 end
 
+function _branch_turns_near(branch::BranchResult, param::Float64)
+    params = [Float64(point.param) for point in _branch_points(branch)]
+    return any(2:(length(params) - 1)) do i
+        lo, hi = extrema(@view params[(i - 1):(i + 1)])
+        (params[i] - params[i - 1]) * (params[i + 1] - params[i]) <= 0 && lo <= param <= hi
+    end
+end
+
+# Finite-difference multipliers often miss the limits of `converged`. These wider limits still exclude most border
+# collisions and jumps to another orbit, where the multiplier is farther from its critical value.
+function _codim2_is_located(special::MapSpecialPoint, branch::BranchResult)
+    multiplier = special.critical_multiplier
+    special.kind === :pd && return abs(multiplier + 1) <= 1e-2
+    special.kind === :ns && return abs(abs(multiplier) - 1) <= 1e-2
+    return abs(multiplier - 1) <= 0.1 && _branch_turns_near(branch, special.param)
+end
+
 function _codim2_slice_candidates(sys::DynamicalSystem,
                                   branch::BranchResult,
                                   base_params::Vector{Float64},
                                   config::Codim2Config,
-                                  continuation::ContinuationConfig=config.continuation;
+                                  continuation::ContinuationConfig;
                                   kwargs...)
     kind = _normalize_codim2_kind(config.bifurcation_kind)
-    candidates = _codim2_special_point_candidates(
-        branch,
-        kind,
-        continuation.p_min,
-        continuation.p_max,
-        config.endpoint_margin
-    )
-    !isempty(candidates) && return candidates, :special_point, ""
+    linked_param_indices = continuation.linked_param_indices
+    p_min, p_max, margin = continuation.p_min, continuation.p_max, config.endpoint_margin
+    ode = (; _codim2_ode_settings(continuation.newton_tol; kwargs...)..., continuation.ode_jacobian_method)
 
-    if kind == :pd && config.fallback_to_stability_flips
-        diag = continuation_branch_diagnostics(
-            sys,
-            branch,
-            base_params;
-            linked_param_indices=continuation.linked_param_indices,
-            max_points=config.diagnostics_max_points,
-            include_residuals=false,
-            include_switching_events=false,
-            # The stability flags are computed from the multipliers.
-            include_spectra=true,
-        )
-        flips = _codim2_stability_flip_candidates(
-            diag,
-            continuation.p_min,
-            continuation.p_max,
-            config.endpoint_margin
-        )
-        !isempty(flips) && return flips, :stability_flip, ""
-        return Float64[], :none, "no matching period-doubling candidates were found on this slice"
+    specials = map_special_points(sys, branch, base_params; linked_param_indices, detect=(kind,),
+                                  attach_normal_forms=false, tol=continuation.newton_tol, ode...)
+    filter!(special -> p_min + margin < special.param < p_max - margin, specials)
+    located = filter(special -> _codim2_is_located(special, branch), specials)
+    fallback = kind === :pd && config.fallback_to_stability_flips
+    accepted = fallback ? specials : located
+    if !isempty(accepted)
+        source = length(accepted) == length(located) ? :special_point : :stability_flip
+        return unique!([special.param for special in accepted]), source, ""
     end
 
+    if fallback
+        diag = continuation_branch_diagnostics(sys, branch, base_params; linked_param_indices,
+                                               max_points=config.diagnostics_max_points, include_residuals=false,
+                                               include_switching_events=false, ode...)
+        flips = _codim2_stability_flip_candidates(diag, p_min, p_max, margin)
+        isempty(flips) || return flips, :stability_flip, ""
+    end
     return Float64[], :none, "no matching $(kind) candidates were found on this slice"
 end
 
@@ -188,8 +179,8 @@ Compute a curve of flip (period-doubling), fold or Neimark-Sacker points of a pe
 `:defining_system` a `Codim2ContinuationResult`. The defining system solves for the fixed point, the critical
 eigenvector and the primary parameter together; the reference uses a smaller, minimally extended system.
 
-For a flow the orbit is a fixed point of the Poincaré map. `params` takes precedence over `config.fixed_params`; other
-keywords, such as the ODE solver settings, go to `continuation_branch`.
+For a flow the orbit is a fixed point of the Poincaré map. `params` takes precedence over `config.fixed_params`. Other
+keywords go to `continuation_branch`; the ODE solver settings are also used to locate the bifurcation points.
 
 # References
 - W. Govaerts, R. Khoshsiar Ghaziani, Yu. A. Kuznetsov, H. G. E. Meijer, "Numerical Methods for Two-Parameter Local
@@ -253,7 +244,12 @@ function codim2_curve(sys::DynamicalSystem,
 
         slice_point_counts[idx] = length(_branch_points(branch))
         slice_special_point_counts[idx] = length(branch.branch.specialpoint)
-        candidates, source, message = _codim2_slice_candidates(sys, branch, slice_params, config, local_continuation; kwargs...)
+        candidates, source, message = try
+            _codim2_slice_candidates(sys, branch, slice_params, config, local_continuation; kwargs...)
+        catch err
+            err isa InterruptException && rethrow()
+            Float64[], :none, sprint(showerror, err)
+        end
         raw_candidates[idx] = candidates
         candidate_sources[idx] = source
         slice_messages[idx] = message
@@ -344,14 +340,15 @@ function _codim2_defining_operators(sys::DiscreteMap, config::Codim2Config, peri
     return apply, jac, true, 1e-6
 end
 
-_codim2_ode_settings(; solver=Tsit5(), reltol::Float64=1e-8, abstol::Float64=1e-8,
-                     tmax::Union{Nothing, Float64}=nothing, min_crossing_time::Float64=1e-6,
-                     fd_step::Float64=1e-6, _ignored...) =
+_codim2_ode_settings(newton_tol; solver=Tsit5(), reltol::Float64=_return_map_tol(newton_tol),
+                     abstol::Float64=_return_map_tol(newton_tol), tmax::Union{Nothing, Float64}=nothing,
+                     min_crossing_time::Float64=1e-6, fd_step::Float64=1e-6, _ignored...) =
     (solver=solver, reltol=reltol, abstol=abstol, tmax=tmax,
      min_crossing_time=min_crossing_time, fd_step=fd_step)
 
 function _codim2_defining_operators(sys::ContinuousODE, config::Codim2Config, period::Int; kwargs...)
-    ode = _codim2_ode_settings(; kwargs...)
+    curve = something(config.curve_continuation, config.continuation)
+    ode = _codim2_ode_settings(min(config.continuation.newton_tol, curve.newton_tol); kwargs...)
     apply = (x, pv) -> begin
         point, found = _poincare_projected(
             sys, collect(Float64, x), pv;
@@ -465,7 +462,8 @@ function _codim2_defining_anchor_candidates(sys::DynamicalSystem,
                                             branch::BranchResult,
                                             slice_params::Vector{Float64},
                                             config::Codim2Config,
-                                            kind::Symbol)
+                                            kind::Symbol;
+                                            kwargs...)
     primary = config.continuation
     candidates = Float64[]
     for point in branch.branch.specialpoint
@@ -484,7 +482,8 @@ function _codim2_defining_anchor_candidates(sys::DynamicalSystem,
             max_points=config.diagnostics_max_points,
             include_residuals=false,
             include_switching_events=false,
-            include_spectra=true,
+            _codim2_ode_settings(primary.newton_tol; kwargs...)...,
+            ode_jacobian_method=primary.ode_jacobian_method,
         )
         append!(candidates, _codim2_stability_flip_candidates(
             diag, primary.p_min, primary.p_max, config.endpoint_margin))
@@ -566,7 +565,7 @@ function _codim2_defining_curve(sys::DynamicalSystem,
     slice_params = inject_param(base_params, config.second_param_index, p2_seed, config.second_linked_param_indices)
     anchor_branch = continuation_branch(sys, primary, period;
                                         initial_point=initial_point, params=slice_params, kwargs...)
-    candidates = _codim2_defining_anchor_candidates(sys, anchor_branch, slice_params, config, kind)
+    candidates = _codim2_defining_anchor_candidates(sys, anchor_branch, slice_params, config, kind; kwargs...)
     isempty(candidates) && throw(ArgumentError(
         "Defining-system seeding found no candidate stability change on the anchor slice at secondary value $(p2_seed)."))
 

@@ -571,7 +571,8 @@ Settings of `codim2_curve`, a bifurcation curve in the plane of two parameters.
 - `bifurcation_kind`: `:pd` (period doubling), `:fold`, or `:ns` (Neimark-Sacker; `:hopf` means the same).
 - `engine`: `:slice_tracking` continues a branch in the primary parameter at each secondary value and joins the
   bifurcation points found. `:defining_system` solves for the orbit point, the critical eigenvector and the primary
-  parameter together and continues this solution in the secondary parameter.
+  parameter together and continues this solution in the secondary parameter. For a flow it
+  should be used with `ode_jacobian_method=:variational` in `continuation`; with finite differences it often fails.
 - `endpoint_margin`: bifurcation points this close to the ends of the primary interval are dropped.
 - `tracking_mode`: `:nearest` joins points of neighbouring slices; `:minimum` and `:maximum` take the outermost
   point of each slice (slice tracking only).
@@ -583,7 +584,8 @@ Settings of `codim2_curve`, a bifurcation curve in the plane of two parameters.
 - `primary_seed_values`, `primary_min_values`, `primary_max_values`: start value and interval of the primary
   parameter for each slice; empty takes `fixed_params` and `continuation` (slice tracking only).
 - `fallback_to_stability_flips`: also take changes of stability along the branch as bifurcation points. Slice
-  tracking does so for `:pd` when BifurcationKit reports none.
+  tracking does so only for `:pd`: it includes jumps of the multiplier across -1 on every slice, and other changes of
+  stability on slices with neither a period doubling nor such a jump.
 - `diagnostics_max_points`: branch points examined for these changes; `0` examines all.
 - `curve_continuation`: `ContinuationConfig` of the secondary parameter for the defining system. Only the interval,
   the steps, the Newton settings, `a` and `detect_fold` are used. `nothing` derives them from the secondary range.
@@ -950,6 +952,7 @@ Settings of `branch_reachability`, the fraction of initial conditions that reach
 - `branch_ids`: names of the branches; empty takes `"branch-1"`, `"branch-2"` and so on.
 - `threaded`: use Julia threads; the result is the same.
 - `ode_solver`, `ode_reltol`, `ode_abstol`: solver name for `select_ode_solver`, and tolerances (flows only).
+  Newton's method uses the default tolerances of `continuation_branch` where these are smaller.
 - `ode_fd_step`: finite-difference step for the derivative of the Poincaré map (flows only).
 - `ode_tmax`: time limit of one integration; `Inf` derives it from `tspan_hint` (flows only).
 - `min_crossing_time`: see [`BruteForceConfig`](@ref).
