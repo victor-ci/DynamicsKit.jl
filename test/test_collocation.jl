@@ -48,6 +48,19 @@
         @test stable
     end
 
+    @testset "The branch covers the whole range of a very small parameter" begin
+        sys = radial_oscillator()
+        inverse = ContinuousODE((du, u, p, t) -> sys.f(du, u, [1e-9 / p[1]], t), 2, sys.section, [:q],
+                                "Radial oscillator"; tspan_hint=sys.tspan_hint)
+        cont = ContinuationConfig(p_min=2e-9, p_max=6e-9, ds=0.02, dsmax=0.05)
+        result = continuation_orbit_collocation(inverse, CollocationConfig(; continuation=cont, settle_time=60.0);
+                                                params=[3e-9], initial_point=[1.0, 0.1])
+        q = orbit_branch_parameters(result)
+        @test extrema(q) == (2e-9, 6e-9)
+        @test length(q) >= 8
+        @test orbit_branch_amplitude(result; state_index=1) ≈ 2 .* sqrt.(1e-9 ./ q) rtol=5e-3
+    end
+
     @testset "Vilnius period-1 orbit closes under direct integration" begin
         sys = vilnius_oscillator()
         cont = ContinuationConfig(p_min=0.20, p_max=0.35, ds=0.02, dsmax=0.03,

@@ -461,16 +461,31 @@ end
     @test decoded.bifurcation_kind == :ns
 end
 
-@testset "Codim-2 defining-system threading parity" begin
+@testset "Codim-2 defining system: very small parameters" begin
+    # The flip of the Hénon map lies at a = 3 (1 - b)^2 / 4. The primary range also contains its fold.
+    henon = henon_map()
+    for unit in (1.0, 1e-9)
+        sys = DiscreteMap((x, p) -> henon.f(x, [p[1] / unit, unit / p[2]]), 2, [:a, :q], "Hénon")
+        config = Codim2Config(
+            continuation=ContinuationConfig(p_min=-0.2unit, p_max=1.0unit, ds=0.01, dsmax=0.05),
+            second_min=2.5unit, second_max=5.0unit, second_steps=5, fixed_params=[0.2, 3.3] * unit,
+            bifurcation_kind=:pd, engine=:defining_system)
+        curve = codim2_curve(sys, config; initial_point=[1.089, 0.33])
+        @test all(extrema(curve.secondary_values) .≈ (2.5unit, 5.0unit))
+        @test curve.primary_values ./ unit ≈ 3 .* (1 .- unit ./ curve.secondary_values) .^ 2 ./ 4 rtol=1e-8
+    end
+end
+
+@testset "Codim-2 defining system of a flow: threads and very small parameters" begin
     # Quintic radial oscillator r' = r (p1 + p2 r^2 - r^4), theta' = -1: the
     # limit-cycle pair annihilates at the analytic fold locus p1 = -p2^2 / 4
     # (radius r^2 = p2 / 2). Non-stiff and free of coexisting sheets, so it is
-    # a deterministic fixture for the ODE defining-system path; both engine
-    # modes must land on the same analytic curve.
-    quintic = let
+    # a deterministic fixture for the ODE defining-system path; every run
+    # must land on the same analytic curve.
+    quintic(unit) = let
         function f!(du, u, p, t)
             s2 = u[1]^2 + u[2]^2
-            g = p[1] + p[2] * s2 - s2^2
+            g = (p[1] + p[2] * s2) / unit - s2^2
             du[1] = u[2] + u[1] * g
             du[2] = -u[1] + u[2] * g
             nothing
@@ -484,48 +499,52 @@ end
         ContinuousODE(f!, 2, section, [:p1, :p2], "Quintic radial oscillator";
                       tspan_hint=8.0,
                       default_initial_state=[0.8, 0.0],
-                      default_params=[-0.1, 0.8])
+                      default_params=[-0.1, 0.8] * unit)
     end
-    continuation = ContinuationConfig(
-        p_min=-0.30, p_max=-0.04, ds=0.005, dsmax=0.02, dsmin=1e-9,
+    continuation(unit) = ContinuationConfig(
+        p_min=-0.30unit, p_max=-0.04unit, ds=0.005, dsmax=0.02, dsmin=1e-9,
         max_steps=150, newton_tol=1e-10, newton_max_iter=30,
         detect_bifurcation=3, param_index=1, ode_jacobian_method=:variational
     )
-    make_config(threaded) = Codim2Config(
-        continuation=continuation,
-        second_min=0.6, second_max=1.0, second_steps=2,
-        second_param_index=2, fixed_params=[-0.1, 0.8],
+    make_config(threaded, unit=1.0) = Codim2Config(
+        continuation=continuation(unit),
+        second_min=0.6unit, second_max=1.0unit, second_steps=2,
+        second_param_index=2, fixed_params=[-0.1, 0.8] * unit,
         bifurcation_kind=:fold, endpoint_margin=0.0,
-        anchor_second=0.8, diagnostics_max_points=200,
+        anchor_second=0.8unit, diagnostics_max_points=200,
         engine=:defining_system, threaded=threaded,
         curve_continuation=ContinuationConfig(
-            p_min=0.6, p_max=1.0, ds=0.02, dsmax=0.05, dsmin=1e-9,
+            p_min=0.6unit, p_max=1.0unit, ds=0.02, dsmax=0.05, dsmin=1e-9,
             max_steps=50, newton_tol=1e-8, newton_max_iter=30,
             detect_bifurcation=0, param_index=2
         )
     )
     x0 = sqrt((0.8 + sqrt(0.8^2 + 4 * (-0.1))) / 2)
     kwargs = (
-        params=Float64[-0.1, 0.8], initial_point=[x0],
+        initial_point=[x0],
         tol=1e-9, max_iter=60, fd_step=1e-6,
         reltol=1e-11, abstol=1e-11
     )
     # BifurcationKit draws from the global RNG; seed for run-to-run
     # comparability of the anchor slice.
     Random.seed!(0)
-    serial = codim2_curve(quintic, make_config(false); kwargs...)
+    serial = codim2_curve(quintic(1.0), make_config(false); kwargs...)
     Random.seed!(0)
-    threaded = codim2_curve(quintic, make_config(true); kwargs...)
+    threaded = codim2_curve(quintic(1.0), make_config(true); kwargs...)
+    Random.seed!(0)
+    unit = 1e-9
+    small = codim2_curve(quintic(unit), make_config(false, unit); kwargs...)
 
-    for curve in (serial, threaded)
+    for (curve, unit, min_points) in ((serial, 1.0, 10), (threaded, 1.0, 10), (small, unit, 5))
+        primary, secondary = curve.primary_values ./ unit, curve.secondary_values ./ unit
         @test curve isa Codim2ContinuationResult
-        @test length(curve.primary_values) >= 10
-        @test maximum(curve.secondary_values) - minimum(curve.secondary_values) > 0.3
-        # Both modes must sit on the analytic fold locus p1 = -p2^2 / 4 ...
-        analytic = .-(curve.secondary_values .^ 2) ./ 4
-        @test maximum(abs.(curve.primary_values .- analytic)) < 1e-6
+        @test length(primary) >= min_points
+        @test maximum(secondary) - minimum(secondary) > 0.3
+        # The curves must sit on the analytic fold locus p1 = -p2^2 / 4 ...
+        analytic = .-(secondary .^ 2) ./ 4
+        @test maximum(abs.(primary .- analytic)) < 1e-6
         # ... at the analytic fold radius, with the fold multiplier +1.
-        @test maximum(abs.(curve.states[1, :] .^ 2 .- curve.secondary_values ./ 2)) < 1e-5
+        @test maximum(abs.(curve.states[1, :] .^ 2 .- secondary ./ 2)) < 1e-5
         @test all(m -> any(mu -> abs(mu - 1.0) < 1e-3, m), curve.multipliers)
     end
 end

@@ -9,12 +9,12 @@ function _colpitts_section()
 end
 
 # The exponent is clamped, so that a trial step of the solver cannot overflow.
-function _colpitts_collector_current(vbe::Float64, IS::Float64, VT::Float64)
+function _colpitts_collector_current(vbe, IS, VT)
     return max(IS * expm1(clamp(vbe / VT, -50.0, 50.0)), 0.0)
 end
 
 # Current gain fitted to the datasheet curve of the 2N3904.
-function _colpitts_dynamic_beta(ic::Float64, a::Float64, b::Float64, c::Float64)
+function _colpitts_dynamic_beta(ic, a, b, c)
     scaled = ic / b
     return a * scaled / (1 + scaled + (ic / c)^2)
 end

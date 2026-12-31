@@ -94,6 +94,16 @@ using Dates
         @test !any(sp -> String(sp.type) == "pd", bk_specials)
     end
 
+    @testset "Flip of a piecewise-linear flow" begin
+        sys = colpitts_simple_oscillator(tspan_hint=2e-5)
+        params = [1e-8, 1e-8, 265.0, 5.0, 5.0]
+        config = ContinuationConfig(p_min=140.0, p_max=265.0, ds=2.0, dsmax=8.0, param_index=3)
+        branch = continuation_branch(sys, config; params)
+        flip = only(map_special_points(sys, branch, params; detect=(:pd,), attach_normal_forms=false))
+        @test flip.converged
+        @test flip.param ≈ 161.5037 atol=1e-3
+    end
+
     @testset "detect filter and guards" begin
         sys = henon_map()
         config = ContinuationConfig(p_min=0.2, p_max=0.5, ds=0.01, dsmax=0.03,

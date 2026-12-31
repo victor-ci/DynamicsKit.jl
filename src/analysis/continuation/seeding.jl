@@ -376,7 +376,7 @@ function _branch_search_for_skeleton_param(sys::ContinuousODE, config::Continuat
                 on_error=on_error,
                 reseed=reseed,
                 on_reseed=on_reseed,
-                context="Period $period seed continuation from skeleton parameter $(round(skeleton_param, digits=6))"
+                context="Period $period seed continuation from skeleton parameter $(round(skeleton_param, sigdigits=6))"
             )
         end
         filter(!isnothing, fetch.(tasks))
@@ -403,7 +403,7 @@ function _branch_search_for_skeleton_param(sys::ContinuousODE, config::Continuat
                 on_error=on_error,
                 reseed=reseed,
                 on_reseed=on_reseed,
-                context="Period $period seed continuation from skeleton parameter $(round(skeleton_param, digits=6))"
+                context="Period $period seed continuation from skeleton parameter $(round(skeleton_param, sigdigits=6))"
             )
             for seed in seeds
         ])

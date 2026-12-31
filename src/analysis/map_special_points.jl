@@ -185,8 +185,9 @@ Selected keywords:
 - `linked_param_indices`: parameters that follow the swept one.
 - `attach_normal_forms`: adds the result of `map_normal_form` to every point.
 - `tol`, `max_iter`, `fd_step`: Newton iteration for the orbit.
-- `normal_form_fd_step`, `solver`, `reltol`, `abstol`, `tmax`, `min_crossing_time`, `ode_jacobian_method`: used for
-  flows only.
+- `reltol`, `abstol`: tolerances of the integration (flows only), by default a hundredth of `tol` as in
+  [`continuation_branch`](@ref).
+- `normal_form_fd_step`, `solver`, `tmax`, `min_crossing_time`, `ode_jacobian_method`: used for flows only.
 """
 function map_special_points(sys::DynamicalSystem, branch::BranchResult, base_params::AbstractVector;
                             linked_param_indices::AbstractVector{<:Integer}=Int[],
@@ -199,7 +200,8 @@ function map_special_points(sys::DynamicalSystem, branch::BranchResult, base_par
                             refine_iterations::Int=50,
                             bifurcation_tol::Float64=1e-7,
                             tol::Float64=1e-10, max_iter::Int=60, fd_step::Float64=1e-6,
-                            solver=Tsit5(), reltol::Float64=1e-9, abstol::Float64=1e-9,
+                            solver=Tsit5(), reltol::Float64=_return_map_tol(tol),
+                            abstol::Float64=_return_map_tol(tol),
                             tmax::Union{Nothing, Float64}=nothing, min_crossing_time::Float64=1e-6,
                             ode_jacobian_method::Symbol=:variational)
     for kind in detect
