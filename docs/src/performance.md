@@ -60,10 +60,11 @@ Do not loosen `reltol` and `abstol` alone. The orbits then cannot close to withi
 - Use [`adaptive_bifurcation_map`](@ref) for a plane of two parameters. It refines only where the regime changes.
 
 
-!!! warning "Stored results"
+!!! note "Stored results"
     [`continuation_atlas`](@ref), [`find_periodic_skeleton`](@ref) and [`robust_chaos_certificate`](@ref) can store
-    results in a `cache_file`. Most settings are not compared when the file is read. Use a new file name whenever you
-    change them, or you get the old result.
+    results in a `cache_file`. A later call with the same inputs reads the result from the file. If an input has
+    changed, the call computes a new result and replaces the file. A certificate stores only its atlas. Delete the
+    file after you edit your equations, because some changes to them are not detected.
 
 ## Use a GPU
 

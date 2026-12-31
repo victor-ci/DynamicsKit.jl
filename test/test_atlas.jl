@@ -1081,12 +1081,31 @@
             metadata = Dict{String, Any}(payload["metadata"])
             metadata["libraryVersion"] = "0.0.0"
             DynamicsKit.JLD2.jldsave(cache_file; brute_force=payload["brute_force"],
-                atlas_result=payload["atlas_result"], metadata=metadata)
+                atlas_result=payload["atlas_result"], metadata=metadata, inputs=payload["inputs"])
             third_log = String[]
             third_result = continuation_atlas(sys, config; params=[0.3], cache_key="henon-cache-test",
                 cache_file=cache_file, log=message -> push!(third_log, message))
             @test third_result.diagnostics["cacheHit"] == false
             @test any(occursin("recomputing", message) for message in third_log)
+
+            messages = String[]
+            is_hit(system, settings; options...) = continuation_atlas(system, settings; params=[0.3], cache_file,
+                log=message -> push!(messages, message), options...).diagnostics["cacheHit"]
+            @test is_hit(sys, config)
+            @test is_hit(sys, AtlasConfig(config; threaded=true))
+            @test !is_hit(sys, AtlasConfig(config; recon_steps=14))
+            @test any(occursin("other inputs: config.recon_steps.", message) for message in messages)
+            @test is_hit(sys, AtlasConfig(config; recon_steps=14))
+            @test !is_hit(sys, config)
+            narrower = BruteForceConfig(config.brute_force; param_max=0.9 * config.brute_force.param_max)
+            @test !is_hit(sys, AtlasConfig(config; brute_force=narrower))
+            @test !is_hit(sys, config)
+            @test !is_hit(sys, config; initial_point=fill(0.1, sys.dim))
+            @test !is_hit(sys, config; params=[0.3, 0.2])
+            cubic = DiscreteMap((x, p) -> SVector(1 + x[2] - p[1] * abs(x[1])^3, p[2] * x[1]), 2, sys.param_names, sys.name;
+                                default_params=sys.default_params)
+            @test !is_hit(sys, config)
+            @test !is_hit(cubic, config)
         end
     end
 

@@ -819,7 +819,10 @@ using Dates: DateTime
             cache = (cache_file=joinpath(dir, "atlas.jld2"), cache_enabled=true)
             @test certify(_rc_reuse_cfg; cache...).overall_verdict == :certified
             @test certify(_rc_reuse_cfg; cache...).overall_verdict == :certified
-            @test_throws "[3, 4, 5, 6, 7, 8]" certify(wider; cache...)
+            @test certify(wider; cache...).atlas_searched_periods == collect(1:8)
+            contracting = DiscreteMap((x, p) -> p[1] * x / 2, 2, [:p], _rc_reuse_cat_map.name)
+            stable = robust_chaos_certificate(contracting, _rc_reuse_cfg; initial_point=_rc_reuse_ip, cache...)
+            @test stable.atlas_verdict == :fail
         end
     end
 

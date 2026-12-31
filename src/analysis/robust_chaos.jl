@@ -392,9 +392,7 @@ function _robust_chaos_analysis(
         end
     end
 
-    if !isnothing(atlas_result) || _as_bool(get(_atlas_result.diagnostics, "cacheHit", false))
-        _rc_validate_atlas_reuse(_atlas_result, sys, config)
-    end
+    isnothing(atlas_result) || _rc_validate_atlas_reuse(atlas_result, sys, config)
 
     atlas_time_budget_hit = _as_bool(get(_atlas_result.diagnostics, "timeBudgetExceeded", false))
     atlas_work_budget_hit = _as_bool(get(_atlas_result.diagnostics, "workBudgetExceeded", false))
@@ -617,8 +615,7 @@ Selected keywords:
   Fixed parameters and other settings are not checked.
 - `min_crossing_time`: used by the atlas and for the exponents of the initial conditions. The Lyapunov diagram and
   the basin grid take the value in their own settings.
-- `cache_key`, `cache_file`, `cache_enabled`: see [`continuation_atlas`](@ref). A cached atlas is checked like a
-  supplied `atlas_result`.
+- `cache_key`, `cache_file`, `cache_enabled`: see [`continuation_atlas`](@ref). Only the atlas is stored.
 
 # References
 - V. C. Iheanacho, S. Tjukovs, D. Cirjulina, R. Babajans, S. Migla, D. Pikulins, "A Bifurcation-Based Design

@@ -169,7 +169,7 @@ function _atlas_cache_path(cache_file::Union{Nothing, AbstractString})
     return path
 end
 
-function _load_cached_atlas_result(cache_path::String;
+function _load_cached_atlas_result(cache_path::String, inputs::Dict{String, Any};
                                    cache_key::Union{Nothing, AbstractString}=nothing,
                                    log::Union{Nothing, Function}=nothing)
     payload = JLD2.load(cache_path)
@@ -183,6 +183,9 @@ function _load_cached_atlas_result(cache_path::String;
     stored_version = get(metadata, "libraryVersion", nothing)
     stored_version == _library_version() || error(
         "Atlas cache '$cache_path' was written by $(isnothing(stored_version) ? "an unknown DynamicsKit version" : "DynamicsKit $stored_version"); this is $(_library_version()).")
+    haskey(payload, "inputs") || error("Atlas cache '$cache_path' has no record of its inputs.")
+    changed = _changed_inputs(payload["inputs"], inputs)
+    isempty(changed) || error("Atlas cache '$cache_path' was computed with other inputs: $(join(changed, ", ")).")
     requested_key = isnothing(cache_key) ? nothing : String(cache_key)
     stored_key = get(metadata, "cacheKey", get(result.diagnostics, "cacheKey", nothing))
     if !isnothing(requested_key) && !isnothing(stored_key) && String(stored_key) != requested_key
@@ -199,7 +202,8 @@ function _load_cached_atlas_result(cache_path::String;
 end
 
 function _store_cached_atlas_result(result::AtlasResult,
-                                    cache_path::String;
+                                    cache_path::String,
+                                    inputs::Dict{String, Any};
                                     cache_key::Union{Nothing, AbstractString}=nothing,
                                     log::Union{Nothing, Function}=nothing)
     dir = dirname(cache_path)
@@ -218,7 +222,8 @@ function _store_cached_atlas_result(result::AtlasResult,
         cache_path;
         brute_force=_serialize_bruteforce_result(result.brute_force),
         atlas_result=_serialize_atlas_result(result),
-        metadata=metadata
+        metadata=metadata,
+        inputs=inputs
     )
     _atlas_log!(log, "Atlas cache store: wrote result to '$cache_path'.")
     return cache_path

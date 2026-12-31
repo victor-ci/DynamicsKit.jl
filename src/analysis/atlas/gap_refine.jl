@@ -1040,8 +1040,12 @@ Selected keywords:
 - `reltol`, `abstol`: tolerances (flows only). Continuation and refinement use the default tolerances of
   `continuation_branch` where these are smaller.
 - `log`: function called with progress messages.
-- `cache_file`, `cache_key`: file for the result. A stored result is returned if the library version agrees and the
-  keys, where both are given, are equal; the settings are not compared.
+- `cache_file`: file for the result. A stored result is returned if the library version and all inputs that affect
+  the result are the same; otherwise the result is computed again and the file is replaced. To detect changed
+  equations, the call compares the values stored in the equation functions, such as component values, and the results
+  of the equations at a few states. Other changes to their code, or to global variables that they use, can go
+  unnoticed. Delete the file after such a change.
+- `cache_key`: additional label that must agree if both the call and the file have one.
 """
 function continuation_atlas(sys::DynamicalSystem,
                             config::AtlasConfig;
@@ -1056,14 +1060,25 @@ function continuation_atlas(sys::DynamicalSystem,
                             cache_file::Union{Nothing, AbstractString}=nothing,
                             cache_enabled::Bool=config.cache_enabled)
     started_at = time()
+    periods = _atlas_requested_periods(config)
+    bf_config = _atlas_bruteforce_config(config, periods)
+    cont_config = _atlas_continuation_config(config, bf_config)
+    base_params = _atlas_base_params(sys, params, bf_config, cont_config)
+
     cache_path = cache_enabled ? _atlas_cache_path(cache_file) : nothing
+    cache_inputs = nothing
+    if !isnothing(cache_path)
+        range_ends = [inject_param(base_params, bf_config.param_index, value, bf_config.linked_param_indices)
+                      for value in (bf_config.param_min, bf_config.param_max)]
+        cache_inputs = _cache_inputs(sys, range_ends; config, initial_point, solver, reltol, abstol, min_crossing_time)
+        isnothing(cache_inputs) && (cache_path = nothing)
+    end
     if cache_enabled && !isnothing(cache_path) && isfile(cache_path)
         try
-            return _load_cached_atlas_result(cache_path; cache_key=cache_key, log=log)
+            return _load_cached_atlas_result(cache_path, cache_inputs; cache_key=cache_key, log=log)
         catch err
             err isa InterruptException && rethrow()
-            bt = catch_backtrace()
-            _atlas_log!(log, "Atlas cache load failed for '$cache_path'; recomputing. $(sprint(io -> showerror(io, err, bt)))")
+            _atlas_log!(log, "No stored atlas could be used; recomputing. $(sprint(showerror, err))")
         end
     elseif cache_enabled && !isnothing(cache_path)
         _atlas_log!(log, "Atlas cache miss: no cached result at '$cache_path'.")
@@ -1071,10 +1086,6 @@ function continuation_atlas(sys::DynamicalSystem,
         _atlas_log!(log, "Atlas cache is enabled but no usable cache file path was provided; running without library cache reuse.")
     end
 
-    periods = _atlas_requested_periods(config)
-    bf_config = _atlas_bruteforce_config(config, periods)
-    cont_config = _atlas_continuation_config(config, bf_config)
-    base_params = _atlas_base_params(sys, params, bf_config, cont_config)
     if config.branch_switching
         _atlas_log!(log, "Limited atlas branch-switching follow-up probes will run if recovered branches expose eligible special points.")
     end
@@ -1391,7 +1402,7 @@ function continuation_atlas(sys::DynamicalSystem,
 
     if cache_enabled && !isnothing(cache_path)
         try
-            _store_cached_atlas_result(result, cache_path; cache_key=cache_key, log=log)
+            _store_cached_atlas_result(result, cache_path, cache_inputs; cache_key=cache_key, log=log)
         catch err
             err isa InterruptException && rethrow()
             bt = catch_backtrace()
