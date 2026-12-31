@@ -674,169 +674,35 @@ The ODE integration is configured by `ode_solver` (resolved by `select_ode_solve
 
 ## Parameter-robustness / tolerance fields
 
-Two clearly separated layers turn a classified 2D operating map (a `BifurcationMapResult`, optionally sharpened by per-cell status codes) into an engineering robustness deliverable. Both are pure post-processing of the map — they never rerun the model.
+See [Component tolerances](https://victor-ci.github.io/DynamicsKit.jl/dev/tolerances/) on the documentation site.
 
 ### A. Deterministic regime-boundary margins
 
-```julia
-regime_boundary_distances(map_result::BifurcationMapResult; cells=nothing, status_codes=nothing,
-                          config=RegimeBoundaryConfig(edge_policy=:censored))
-# lower-level analytic overload (physical axes + integer labels + resolved mask):
-regime_boundary_distances(a_grid, b_grid, labels, resolved;
-                          config=RegimeBoundaryConfig(), system_name="", param_names=(:a, :b),
-                          status_evidence=false)
-```
-
-For every *known-regime* cell this reports the physical Euclidean distance to the nearest regime boundary — "how far can this operating point drift before the mode changes." Method:
-
-- **Boundary cells** are resolved cells 4-connected to a *different* known regime or to an *unknown* cell (domain edges are handled separately by the edge policy, never as an interior boundary). Boundary cells have margin `0`.
-- **`distance`** is the Euclidean distance from each cell centre to the nearest boundary *cell centre*, computed with an O(NM) generalized separable squared-Euclidean **distance transform** (Felzenszwalb–Huttenlocher lower-envelope-of-parabolas) evaluated at the **true grid coordinates**, so monotone nonuniform rectilinear grids are supported exactly with no index-distance approximation and no new dependency. This is a finite-grid convention with ≤ one cell-diagonal discretization error versus the true interface. Because the 2D norm combines raw axis coordinates, it is scientifically meaningful only when the two parameters have commensurate units/scales or have been normalized first; otherwise use the per-axis margins.
-- **`distance_a` / `distance_b`** are the per-axis (single-parameter) drift margins along each grid line; `Inf` where that line carries no boundary cell.
-- **Unknown cells never become a physical regime.** An unresolved cell has no margin (`distance = NaN`, `valid = false`) and forms a boundary for its known neighbours ("margin to unknown evidence").
-
-Classification: with status evidence, `:periodic` cells are the periodic regimes and `:aperiodic_or_high_period` / `:diverged` are distinct physical regimes when `config.aperiodic_is_regime` / `config.diverged_is_regime` (default `true`); every other status is unknown. Without status evidence the semantics are explicitly reduced to periodicity-only: period `> 0` is a known regime, period `0` is unknown (aperiodic, diverged and unresolved are indistinguishable). Exactly one of `cells::MapCellGrid` or a `status_codes` matrix may be supplied, and it is validated for shape and provenance (the status periodicity must match the map's).
-
-`RegimeBoundaryConfig.edge_policy` sets the domain-edge treatment: `:censored` (default, open) caps the reported margin at the physical distance to the sampled edge and sets `edge_censored = true` (the value is a *lower bound* — a regime change may lie just outside the window); `:boundary` treats the edge as a genuine boundary (capped, not flagged); `:ignore` leaves the raw distance (possibly `Inf`). `RegimeBoundaryResult` carries `labels`, `resolved`, `valid`, `boundary_mask`, `boundary_kind` (`0` interior / `1` regime-adjacent / `2` unknown-adjacent / `3` both), `distance`, `distance_a`, `distance_b`, `edge_censored`, `edge_policy`, `status_evidence`, `convention`, and system/parameter provenance. Accessor: `regime_boundary_summary`. Serialize with `serialize_regime_boundary_result` / `deserialize_regime_boundary_result` (format `"regime-boundary-v1"`; `Inf` and `NaN` margins are preserved distinctly).
+See [Component tolerances](https://victor-ci.github.io/DynamicsKit.jl/dev/tolerances/) on the documentation site.
 
 ### B. Probabilistic component-tolerance propagation
 
-```julia
-tolerance_regime_map(map_result::BifurcationMapResult, ToleranceConfig(...); cells=nothing, status_codes=nothing)
-# lower-level analytic overload:
-tolerance_regime_map(a_grid, b_grid, labels, resolved, config; system_name="", param_names=(:a, :b), status_evidence=false)
-```
-
-At each nominal grid cell the two parameters are independently perturbed by the stated component tolerances (`UniformTolerance(half_width)` or `GaussianTolerance(std)`; a zero scale is an exact Dirac delta) and each perturbed operating point is classified by **nearest physical-grid-cell lookup** over the same classified surrogate — integer regime labels are never interpolated. Per cell the result tracks the probability of each regime, the nominal-regime probability with its binomial standard error and **Wilson 95% score interval**, the dominant regime/probability, the categorical entropy (bits), and the **unknown** and **out-of-domain** mass, which are retained and never renormalized away (regime probabilities + unknown + OOD partition 1).
-
-- **Exact collapse.** If both tolerances are zero the analysis returns the deterministic exact classification with no RNG/sampling error (probability `1`, CI `[1, 1]`, entropy `0`, `n_effective = 0`). If one tolerance is zero only the other axis is sampled.
-- **Bitwise reproducibility.** Each cell derives an independent `Xoshiro` stream from a stable `UInt64` mix of the global `seed` and `(i, j)`, so results are bitwise identical regardless of `threaded=false`/`true` or thread count/scheduling.
-
-This is Monte-Carlo propagation through a *finite classified-map surrogate*, not model reruns and not a closed-form tolerance proof. `ToleranceMapResult` carries the per-regime probability matrices (`Dict{Int,Matrix}`), `nominal_regime` / `nominal_resolved` / `nominal_probability`, `dominant_regime` / `dominant_probability`, `unknown_probability`, `out_of_domain_probability`, `entropy`, `nominal_standard_error`, `nominal_ci_lower` / `nominal_ci_upper`, the tolerances/seed/sample counts, and provenance. Accessor: `tolerance_regime_summary`. Serialize with `serialize_tolerance_map_result` / `deserialize_tolerance_map_result` (format `"tolerance-map-v1"`).
+See [Component tolerances](https://victor-ci.github.io/DynamicsKit.jl/dev/tolerances/) on the documentation site.
 
 ## Confirmed periods and circuit Monte Carlo
 
-```julia
-classify_operating_point(sys, params, OperatingPointConfig(); initial_point=nothing) -> OperatingPointResult
-component_monte_carlo(build, parts, OperatingPointConfig(); n=1000, seed=1) -> ComponentMonteCarloResult
-```
-
-The period is found by a closure test: the orbit is periodic if it returns to an earlier state within the closure tolerance `precision`. A chaotic orbit can pass this test by chance when it comes close to an unstable periodic orbit. If only a few circuits in a thousand are periodic, such errors change the result noticeably. By default, `classify_operating_point` therefore checks every closure in these steps:
-
-1. The orbit is run for `iterations` steps or section returns and tested for periods up to `max_period`.
-2. Newton's method searches for the exact periodic orbit near the closure. It must converge close to its starting point, because a chaotic orbit can also close where no periodic orbit exists.
-3. The multipliers of that orbit must lie inside the unit circle. The period reported is the smallest one of the exact orbit.
-4. If this fails, twice the period is tried. Just after a period doubling the two halves of the orbit differ by less than the closure tolerance, and the closure test reports half the true period.
-5. If that fails too, the system is run again from the initial state, by default for twice as long and with an ODE tolerance of `1e-10`, and steps 1 to 4 are repeated.
-
-If the closure is still not confirmed, the result has `period = 0` and a positive `closure_period`; `accepted_fraction` lists such circuits as `unconfirmed`. A typical case is chaos confined to bands narrower than the closure tolerance.
-
-With `confirmation=:rerun` the periodic orbit is not computed; the closure must instead occur again in the longer second run. `confirmation=:none` accepts the first closure.
-
-An oscillation that dies out still crosses the section and closes like a period-one orbit. It gets the status `:steady_state` when a stable equilibrium lies within the closure tolerance of the final state or of the computed orbit. A cycle smaller than the closure tolerance therefore also counts as a steady state. With `:rerun` and `:none` the orbit is not computed, so an oscillation that is still dying out slowly can pass as period one.
-
-An ODE whose right-hand side depends on time, such as a driven circuit, needs `confirmation=:rerun`, because its return map cannot be restarted from a section point alone.
-
-**Limits.** A chaotic transient longer than the run is reported as aperiodic, and so is a stable orbit with a period above `max_period`. Only the attractors reached from the given initial states are found. The interval of `accepted_fraction` covers the sampling error, not classification errors.
-
-If the right-hand side of an ODE is discontinuous, list its `switching_events`. The multipliers are then computed by finite differences, which include the effect of the jumps. If the events are not listed, that effect can be missed.
-
-**Interval.** The Clopper-Pearson interval is exact for independent circuits. With `circuits_per_lot > 1` each lot counts as one observation, which is conservative.
+See [Component tolerances](https://victor-ci.github.io/DynamicsKit.jl/dev/tolerances/) on the documentation site.
 
 ### Widest acceptable tolerances
 
-```julia
-widest_tolerance(build, parts, grades, OperatingPointConfig(); accept, max_rejected=0.05, n=1000, confidence=0.95) -> WidestToleranceResult
-```
-
-`widest_tolerance` finds the widest grades with which at most the fraction `max_rejected` of the circuits is rejected. The permitted error, `1 - confidence`, is the probability of accepting a grade that exceeds this limit. Each grade is tested on new circuits, and a decision is attempted at several checkpoints. With the default settings and one group of parts they are:
-
-| Circuits | Accepted with at most | Rejected with at least |
-| --- | --- | --- |
-| 90 | 0 rejected | 11 rejected |
-| 180 | 2 | 17 |
-| 360 | 8 | 29 |
-| 720 | 22 | 51 |
-| 1000 | 34 | 68 |
-
-These limits come from one-sided Clopper-Pearson bounds, with the permitted error divided equally among the checkpoints. The exact probabilities of each decision for the default settings are:
-
-| True rejected fraction | Accepted | Rejected | Undecided | Mean number of circuits |
-| --- | --- | --- | --- | --- |
-| 1% | 100% | 0% | 0% | 191 |
-| 3% | 83% | 0% | 17% | 692 |
-| 5% (the limit) | 2.9% | 2.8% | 94% | 967 |
-| 8% | 0.1% | 94% | 5% | 500 |
-| 11% | 0% | 100% | 0% | 190 |
-
-Within one group of parts, a wider grade is tested only after the smaller ones were accepted. A wrong result therefore requires that the first unacceptable grade is accepted by mistake, so the permitted error does not have to be divided by the number of grades. With several groups the same holds along the longest list of grades, and the permitted error is divided by the number of combinations of the remaining lists.
-
-The circuits listed as `unconfirmed` by `accepted_fraction` have an orbit that closed but was not confirmed as stable. Unless another initial state already rejects it, such a circuit counts as rejected in the test for acceptance and as accepted in the test for rejection. `doubtful` is the number of these circuits.
-
-**Limits.** The confidence covers the sampling error only and holds for the stated distributions of the part values. Misclassified circuits are an additional source of error. If parts from one reel deviate in the same direction, describe this with `lot` and `lot_tolerance`. Tolerances between the listed grades are not tested.
+See [Component tolerances](https://victor-ci.github.io/DynamicsKit.jl/dev/tolerances/) on the documentation site.
 
 ### Drift with temperature and ageing
 
-```julia
-component_drift(build, parts, conditions, OperatingPointConfig(); accept, reference=first(conditions), follow=true, max_halvings=3) -> ComponentDriftResult
-```
-
-`component_drift` finds the fraction of working circuits that keep working while a condition such as the temperature changes. Each circuit accepted at the reference condition is classified at the next larger and the next smaller condition, and so on, until it is rejected or the range ends. At every condition the circuit is started from its initial states and, with `follow=true`, also from its final states at the previous condition (the carried-over states).
-
-After the first pass the steps are halved. The new conditions are simulated for every circuit up to its first rejection, and the carried-over states are followed again through all conditions, so the failures are the same as for a grid that was fine from the beginning. Circuits rejected only from a carried-over state count as undecided, because a smaller step can keep the state in its regime. The halving ends when the change in the number of survivors plus the number of undecided circuits, divided by the number accepted at the reference, is less than half the width of the 95% Clopper-Pearson interval, when every circuit is rejected from its initial states, or after `max_halvings`. A range of conditions in which a circuit is rejected can still be missed if it is narrower than the last step.
-
-`surviving_fraction` gives the fraction with its interval. The interval is conditional on the circuits accepted at the reference, whose own fraction is `accepted_fraction(accept, result.at_reference)`. Multiply the two fractions for the share of all circuits built that work at every condition.
+See [Drift with temperature and ageing](https://victor-ci.github.io/DynamicsKit.jl/dev/drift/) on the documentation site.
 
 ### Clock jitter and current-reference noise
 
-```julia
-noise_regime(sys, params, noise, OperatingPointConfig(); initial_point, cycles=100_000, transient=1_000, seed=1) -> NoiseRegimeResult
-escape_rate(sys, params, noise, OperatingPointConfig(); initial_point, factors=[1.0], cycles=1_000_000, confidence=0.95, seed=1, threaded=true) -> EscapeRateResult
-acceptable_noise(result, cycles; probability=0.05) -> NamedTuple
-```
-
-A closure test cannot find a period under noise, because the orbit never returns exactly to an earlier state. `noise_regime` therefore classifies the operating point without noise first and computes its periodic orbit. It then simulates the map with noise and determines the regime from the largest Lyapunov exponent and the escapes from the orbit.
-
-**Exponent.** The largest Lyapunov exponent measures how fast two identical circuits with slightly different states and the same noise move apart (positive) or together (negative). It is computed from the Jacobian along the noisy trajectory. Its 95% confidence interval comes from the spread of the averages over 20 consecutive segments of the run.
-
-**Persistence of the orbit.** After every cycle, the noise-free map is iterated from the present state until it settles on the orbit. An escape is counted when it does not settle, or settles shifted by one or more cycles. An excursion that decays by itself is therefore not an escape, however large it is, and a shift by one cycle is an escape even though the state is then close to another point of the orbit. After an escape, the circuit counts as back on the orbit when these noise-free iterations lead to it and the nearest orbit point advances by one in every iteration.
-
-| `regime` | Condition |
-| --- | --- |
-| `:periodic` | No escape occurs and the exponent is negative |
-| `:intermittent` | At least one escape occurs, and less than half of the cycles are spent away from the orbit |
-| `:chaotic` | The exponent is positive |
-| `:irregular` | The exponent is negative, and there is no periodic orbit or most cycles are spent away from it |
-| `:undetermined` | The confidence interval of the exponent contains zero, or the exponent could not be computed |
-| `:diverged` | With noise, the state exceeded `divergence_cutoff` |
-| `:invalid_state` | With noise, the state left the domain of the map, or a circuit did not return to its Poincaré section because it stopped oscillating or ran away |
-| `:integration_failed`, `:steady_state`, `:insufficient_crossings` | Status of the noise-free run; nothing was simulated with noise |
-
-The first matching regime is reported, in the order: status of the noise-free run, `:diverged` or `:invalid_state`, `:intermittent`, `:chaotic`, and then the others.
-
-**Scatter.** `scatter` is the rms deviation from the noise-free orbit. `predicted_scatter` is the same quantity for the map linearised along that orbit and driven by the same noise. `border_margin` is the distance of an orbit point from a switching border divided by the rms variation of that distance; the smallest value over all orbit points and borders is given. It uses the `switching_events` of the system and is `Inf` when there are none.
-
-**Escape rate.** `escape_rate` starts on the orbit, restarts there after every escape, and divides the number of escapes by the number of cycles. The limits of the rate are Garwood's exact limits for a Poisson count. Without an escape in `N` cycles the upper limit is about `3/N` at 95%. The cycles of each level are divided among 16 or more independent runs, with the same number of runs starting at each orbit point. A run ends after 100 escapes. If the noise contains a repeated sequence, the runs start at different positions of the sequence and of the orbit, and all of them are simulated to the end. The rate is then the average over the whole sequence and all its alignments with the orbit, which requires at least as many cycles as the length of the sequence times the period of the orbit. `acceptable_noise` compares the upper limit with the rate that gives the permitted probability of an escape in the requested number of cycles.
-
-**Requirements and limits.** Both functions need `confirmation=:stability`, the default. A `DiscreteMap` must accept ForwardDiff dual numbers for the state; `noise_regime` needs them for the parameters too. Both functions describe one periodic orbit, the one reached from `initial_point`. A state that has not settled after 20,000 cycles, or after a longer time calculated from the multiplier of the orbit (`noise_free.multiplier`) when that is close to one, counts as escaped. A state that moves irregularly for a shorter time and then happens to settle on the orbit without a shift does not count as an escape. The computing time grows as the multiplier approaches one, and an orbit that needs more than a million cycles to settle is rejected with an error. Every run starts on the orbit, so it must last at least ten times as long as a deviation from the orbit takes to decay by a factor of e; otherwise an `ArgumentError` states the required `cycles`.
+See [Clock jitter and circuit noise](https://victor-ci.github.io/DynamicsKit.jl/dev/noise/) on the documentation site.
 
 ### Noise in circuit equations
 
-```julia
-noise_regime(sys::ContinuousODE, params, noise, OperatingPointConfig(); initial_point=nothing, cycles=10_000, transient=100, seed=1, threaded=true, solver=select_ode_solver("auto"), reltol=1e-8, abstol=1e-8) -> NoiseRegimeResult
-escape_rate(sys::ContinuousODE, params, noise, OperatingPointConfig(); initial_point=nothing, factors=[1.0], cycles=100_000, confidence=0.95, seed=1, threaded=true, solver=select_ode_solver("auto"), reltol=1e-8, abstol=1e-8) -> EscapeRateResult
-```
-
-`CircuitNoise` is added to an equation of a `ContinuousODE` while it is integrated. A cycle is one return to the Poincaré section. The regimes, the escapes, the exponent and the limits of the escape rate are defined as for clock jitter above, with the noise-free return map in place of the map. States are given in the coordinates kept by the `projection` of the Poincaré section.
-
-**Noise model.** The noise is white noise after a first-order low-pass filter with the given `bandwidth`. Its one-sided spectral density well below the bandwidth is the square of `density`, and its variance is `density^2 * π * bandwidth / 2`. The filtered noise is drawn exactly on a uniform time grid and interpolated linearly. The grid step is at most `1 / (25 * bandwidth)` and at most 1/100 of a return. A solver step is never longer than this grid step.
-
-**Repeated crossings.** Noise that acts directly on the section variable can make the trajectory cross the section several times in quick succession. Crossings sooner than a tenth of the shortest noise-free return are ignored, so that such a group counts as one return. Noise can also push the trajectory through the section at a place where the orbit crosses in the opposite direction. With a section direction of `:up` or `:down`, a crossing therefore counts only if the circuit without noise would cross the section in that direction at the same point.
-
-**Choice of the section.** A cycle is one return, so the escape rate depends on the section. Turns that miss the section are not counted. If the circuit leaves its orbit and returns to it during such turns, no escape is counted. When the orbit only just crosses the section, noise can remove or add a crossing, which shifts the phase and counts as an escape. Set the direction to `:up` or `:down`, and choose a section that the trajectory crosses steeply in every turn, even when noise disturbs it.
-
-**Predicted scatter.** `predicted_scatter` is computed without a simulation. The equations are linearised along the noise-free orbit. The joint covariance of the state and the filtered noise is carried through each return and projected onto the section along the flow. The scatter follows from the covariance that repeats after one period of the orbit. The prediction holds at any bandwidth, provided that the noise is weak. As the noise grows, the prediction fails first for a coordinate that depends strongly nonlinearly on the others, such as a diode voltage.
-
-**Requirements and limits.** The equations must not depend on time, and the system must not list switching events. The noise does not depend on the state. A run should last many times `1 / bandwidth`, because slower noise acts like a constant offset. A state counts as escaped when it has not settled within 2000 returns, or within a longer time close to a bifurcation. After an escape, `escape_rate` restarts on the orbit with new noise. The solver tolerance also limits how narrow a window can be analysed. When another orbit or a switching border is too close to be separated at the present tolerances, an `ArgumentError` asks for smaller `reltol` and `abstol`.
+See [Clock jitter and circuit noise](https://victor-ci.github.io/DynamicsKit.jl/dev/noise/) on the documentation site.
 
 ## 2D bifurcation map
 
@@ -953,40 +819,7 @@ The adaptive-map serializer uses a columnar layout: `samples`, `leafCells`, and
 
 ## Robust-chaos region certificate
 
-Function:
-
-```julia
-robust_chaos_region_certificate(sys, config::RobustChaosRegionConfig; kwargs...)
-```
-
-This is the plane-level counterpart of `robust_chaos_certificate`. It composes
-existing primitives without changing their numerical meanings:
-
-1. `adaptive_bifurcation_map` proposes connected candidate cells with configured
-   map statuses, defaulting to `:aperiodic_or_high_period`.
-2. `lyapunov_field` checks the candidate interiors on the same parameter rectangle.
-3. `continuation_atlas` runs deterministic one-parameter slices through each
-   region and reports stable low-period counter-evidence.
-4. `basins_of_attraction` runs deterministic interior knots; undetected-period
-   seeds are rechecked by a finite-time Lyapunov estimator before counting as chaotic.
-5. `regime_boundary_distances` attaches the finite-grid boundary margin and
-   edge-censoring flag.
-
-`RobustChaosRegionConfig` carries the coarse/adaptive map configs, the Lyapunov
-field config, atlas and basin templates, the slice axis (`:a` or `:b`), layer
-thresholds, and deterministic per-region effort caps. The map and Lyapunov-field
-configs must describe the same parameter rectangle and base parameters outside
-the swept axes. The atlas and basin templates are filled per region/knot, so their
-primary `param_index` must match the selected slice axis.
-
-Each `RobustChaosRegion` records bounds, area, leaf-cell count, finest/coarsest
-quadtree depth, layer verdicts and fractions, atlas slice counts, basin knot
-counts, boundary margin, edge-censoring, named counter-evidence, and a
-conservative score. `:certified` requires all layers to pass; stable atlas evidence
-or failed Lyapunov/basin thresholds makes the region `:fragile`, and insufficient
-coverage makes it `:inconclusive`. The claim is bounded to the adaptive scale,
-field grid, atlas slice/period budget, basin knots, and boundary-distance
-convention recorded in the result.
+See [Robust chaos](https://victor-ci.github.io/DynamicsKit.jl/dev/robust-chaos/) on the documentation site.
 
 ## Hardware acceptance test
 
@@ -1048,43 +881,7 @@ The implementation detrends the retained tail, applies the configured window, an
 
 ## Chaos-source inverse design
 
-Function:
-
-```julia
-design_chaos_source(sys, ChaosDesignConfig(...); initial_point, kwargs...)
-```
-
-Configuration:
-
-| Field | Meaning |
-| --- | --- |
-| `operating_config` | `RobustChaosConfig` describing the desired operating band |
-| `variables` | 1–3 `ChaosDesignVariable` entries (name, param index, lower/upper bounds) |
-| `target` | `ChaosDesignTarget` (amplitude range, spectral flatness floor, robustness floor) |
-| `signal` | `ChaosDesignSignalConfig` (state index, transient/samples for maps, `PowerSpectrumConfig` for ODEs) |
-| `samples_per_axis` | Points per design-variable axis in the initial coarse grid |
-| `refinement_levels` | Number of coarse-to-fine zoom levels after the initial sweep |
-| `survivors_per_level` | Candidates carried into each refinement level |
-| `max_evaluations` | Hard budget; never exceeded |
-
-Each candidate is evaluated with `robust_chaos_certificate`; a representative orbit at
-`operating_config.basins.bif_param` is used to compute peak-to-peak amplitude and
-Wiener spectral flatness (geometric / arithmetic mean of non-DC power bins, in [0, 1]).
-
-Design variables must not overlap the operating bifurcation parameter slot or any
-linked-parameter slots. The search is fully deterministic: exact-tuple deduplication and
-lexicographic tie-breaking give reproducible rankings independent of evaluation order.
-
-A `ChaosDesignCandidate` is `feasible` only when the certificate is `:certified`,
-robustness score meets the configured floor, amplitude is in the target range, spectral
-flatness meets the floor, and the signal resolved without divergence. `design_chaos_source`
-returns a `ChaosDesignResult` with `ranked_candidates` (feasible first, then descending
-objective score), `best_candidate`, and budget/refinement statistics.
-
-`spectral_flatness(power)` is available directly for other uses. `chaos_design_summary`
-returns a plain `Dict` for display or logging. `serialize_chaos_design_result` /
-`deserialize_chaos_design_result` provide versioned round-trip serialization; heavy evidence
-arrays are not stored.
+See [Robust chaos](https://victor-ci.github.io/DynamicsKit.jl/dev/robust-chaos/) on the documentation site.
 
 ## Refinement
 

@@ -1202,12 +1202,14 @@ period or the current reference of a converter.
 - `kind`:
   - `:independent`: every cycle has its own Gaussian deviation, with the standard deviation `amplitude`. For
     the clock period this is the rms period jitter divided by the period; the rms cycle-to-cycle jitter is
-    √2 times this value.
+    √2 times this value. Use it for a free-running oscillator.
   - `:edge`: every clock edge has its own Gaussian timing error, so a long period tends to be followed by a
-    short one. `amplitude` is the rms error of one edge divided by the period; the rms period jitter is
-    √2 times this error and the rms cycle-to-cycle jitter √6 times.
+    short one. Use it for a clock that is locked to a stable reference. `amplitude` is the rms error of one edge
+    divided by the period; the rms period jitter is √2 times this error and the rms cycle-to-cycle jitter √6 times.
   - `:sequence`: the deviation in cycle `n` is `amplitude * sequence[n]`, and the sequence is repeated. Use
     it for spread-spectrum clocks and slow wander. This kind is selected when a `sequence` is given.
+    `noise_regime` starts the sequence at the first point of the orbit; shift it with `circshift` to test another
+    start. `escape_rate` averages over all of them.
 
 A deviation that is the same in every cycle is a part tolerance; describe it with `CircuitPart`.
 """
@@ -1259,7 +1261,8 @@ Random noise added to one equation of a `ContinuousODE`, for example the thermal
   result.
 
 The noise does not depend on the state of the circuit, so the shot noise of a diode, which follows its
-current, is not covered.
+current, is not covered. Combine two sources of densities `d₁` and `d₂` with the same equation and bandwidth into
+one of density `√(d₁² + d₂²)`. A simulation should last many times `1 / bandwidth`.
 """
 struct CircuitNoise
     equation::Int

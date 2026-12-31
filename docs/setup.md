@@ -34,29 +34,7 @@ julia --project=. -e 'using Pkg; Pkg.resolve()'
 
 ## Threading
 
-Julia fixes the thread count at process startup. To let analyses use multiple threads, start Julia
-with more than one thread:
-
-```sh
-julia --threads auto,2 --project=. docs/examples/henon_complete.jl
-```
-
-or:
-
-```sh
-JULIA_NUM_THREADS=8 julia --project=. -e 'using DynamicsKit; ...'
-```
-
-Threading is most useful for:
-
-- brute-force parameter sweeps;
-- skeleton searches over many seeds;
-- basins grids;
-- fixed-seed 2D parameter maps;
-- tiled neighbor-seeded maps;
-- atlas reconnaissance.
-
-Continuation itself remains more sequential because each branch follows a pseudo-arclength path.
+See [Performance](https://victor-ci.github.io/DynamicsKit.jl/dev/performance/) on the documentation site.
 
 ## Tests
 

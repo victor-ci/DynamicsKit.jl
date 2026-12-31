@@ -1,6 +1,7 @@
 .DS_Store
 .idea/
 *.png
+!/docs/src/assets/*.png
 /docs/build/
 # Library: do NOT commit Manifest.toml — consumers resolve against compat bounds.
 Manifest.toml

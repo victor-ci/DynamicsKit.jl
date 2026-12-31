@@ -1,6 +1,12 @@
 # Getting started
 
-We compute a bifurcation diagram of the Hénon map and then the periodic orbits behind it, stable and unstable.
+The Hénon map is a standard example of chaos:
+
+```math
+x_{n+1} = 1 + y_n - a x_n^2, \qquad y_{n+1} = b x_n
+```
+
+We compute its bifurcation diagram for ``b = 0.3`` and then the periodic orbits behind it, stable and unstable.
 
 ## A parameter sweep
 
@@ -16,8 +22,8 @@ savefig("henon-sweep.png"); nothing # hide
 
 ![Bifurcation diagram of the Hénon map](henon-sweep.png)
 
-At each of the 601 values of ``a`` the map is iterated from the same starting point. The first iterates are discarded as
-a transient and the rest are drawn. One point means a fixed point and two points a period-2 orbit. Many scattered points
+At each value of ``a`` the map is iterated from the same starting point. The first iterates are discarded as a
+transient and the rest are drawn. One point means a fixed point and two points a period-2 orbit. Many scattered points
 indicate chaos or a very long period.
 
 Most analyses follow this pattern: a system, a configuration with the settings, and a result that can be plotted or
@@ -25,18 +31,18 @@ saved. The reference describes the settings, here [`BruteForceConfig`](@ref).
 
 ## The branch of fixed points
 
-A sweep shows only attractors. Continuation follows the fixed point itself, even after it has lost its stability:
+A sweep shows only attractors, which are the stable motions that the iteration settles on. Continuation follows the
+fixed point itself, even after it has lost its stability. The curve that it traces is called a branch:
 
 ```@example henon
 settings = ContinuationConfig(p_min=0.0, p_max=1.4, dsmax=0.02)
 period1 = continuation_branch(sys, settings)
-flip = only(map_special_points(sys, period1, [0.0, 0.3]))
+flip = only(map_special_points(sys, period1, [0.0, 0.3]))    # a and b; a varies
 (flip.kind, round(flip.param; digits=4))
 ```
 
 The fixed point loses its stability in a period doubling (`:pd`, also called a flip) at ``a = 0.3675``. This is the
-exact value ``3(1-b)^2/4`` for ``b = 0.3``. The vector `[0.0, 0.3]` gives the parameters ``a`` and ``b``; ``a`` is
-replaced by the value on the branch.
+exact value ``3(1-b)^2/4`` for ``b = 0.3``.
 
 ## The period-2 orbit
 
@@ -45,7 +51,8 @@ periods at one parameter value:
 
 ```@example henon
 orbit = only(find_periodic_skeleton(sys, [2], 0.8; params=[0.8, 0.3]))
-period2 = continuation_branch(sys, settings, 2; initial_point=orbit.point, params=[0.8, 0.3])
+period2 = continuation_branch(sys, settings, 2;
+                              initial_point=orbit.point, params=[0.8, 0.3])
 plot_overlay(diagram, [period1, period2]; system=sys, params=[0.8, 0.3],
              title="", xlabel="a", ylabel="x")
 savefig("henon-branches.png"); nothing # hide

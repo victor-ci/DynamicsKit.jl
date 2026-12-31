@@ -1,7 +1,8 @@
 # Your own system
 
-A system is a map, a differential equation with a Poincaré section, or a switching circuit described by its modes.
-All analyses accept any of them unless their reference says otherwise.
+This page shows how to describe your own system. It can be a map, which gives the next state from the present one, a
+differential equation, or a switching circuit given as a sequence of linear circuits. You need only the section that
+fits your system.
 
 ## A map
 
@@ -23,18 +24,17 @@ savefig("logistic-sweep.png"); nothing # hide
 ![Bifurcation diagram of the logistic map](logistic-sweep.png)
 
 The remaining arguments are the number of state variables, the names of the parameters and a label. The sweep of a map
-starts from the origin unless `initial_point` is given. Here the origin is a fixed point of the map, so another point is
-needed.
+starts from the origin unless `initial_point` is given. Here the origin is a fixed point of the map, so another point
+is needed. States of 500 or more are not drawn; raise `amplitude_cutoff` if yours are larger, for example voltages.
 
-A sweep changes the first parameter or the one chosen with `param_index`. The other values come from `fixed_params`, a
-full parameter vector in which the entry of the swept parameter is replaced. Entries that are `NaN` or missing at
-the end of the vector are taken from the `default_params` of the system. An error names the parameters that have no
-default either.
+A sweep changes the first parameter, or the one chosen with `param_index`. If the system has parameters without
+default values, give all values in `fixed_params`. The sweep replaces the value of the swept one.
 
 ## A differential equation
 
-Continuous time is reduced to a map of successive crossings of a surface, the Poincaré section. We take the Lorenz
-system with the section ``z = 165``, crossed downwards:
+The analyses record the solution of a differential equation only where it crosses a chosen surface, the Poincaré
+section. This gives a map from one crossing to the next. We take the Lorenz system with the section ``z = 165``,
+crossed downwards:
 
 ```@example lorenz
 using DynamicsKit, Plots
@@ -71,25 +71,13 @@ Periods count crossings of the section. For ``\rho`` between 154.4 and 166 the o
 has period 4. Below that interval two mirror-image orbits coexist, and the sweep shows one or the other. Above it the
 motion is chaotic.
 
-Three choices in [`PoincareSection`](@ref) and [`ContinuousODE`](@ref) decide whether such an analysis works:
+If an analysis fails, check these settings of [`PoincareSection`](@ref) and [`ContinuousODE`](@ref) first:
 
 - **Section.** Every orbit of interest must cross it, and at a clear angle. A plane through the middle of the attractor
   is a good first try. The surface may depend on the state only.
 - **Direction.** Choose `:up` or `:down`, so that one turn gives one crossing.
 - **`tspan_hint`.** Give a time a little above the longest one between two crossings, in the time unit of your
-  equations. Time limits are derived from it. If it is far too small, crossings are lost. If it is far too large, the
-  first crossings of a very fast system can be skipped.
-
-The analyses of periodic orbits assume that the right-hand side does not depend on time. Replace a drive
-``\cos\omega t`` by a state ``u`` with a second state ``w``:
-
-```math
-\dot u = u - \omega w - u\,(u^2 + w^2), \qquad \dot w = w + \omega u - w\,(u^2 + w^2)
-```
-
-Their stable solution is ``u = \cos\omega t``, ``w = \sin\omega t``. The section ``w = 0``, crossed upwards, then gives
-one point per period of the drive. Start with ``u = 1`` and ``w = 0``, because the drive stays zero from ``u = w = 0``.
-If `projection` leaves out ``u``, set ``u = 1`` in the `template` as well.
+  equations. Crossings are lost if it is far too small, and sometimes also if it is far too large.
 
 ### Continuing the periodic orbit
 
@@ -105,25 +93,39 @@ savefig("lorenz-branch.png"); nothing # hide
 
 At ``\rho = 166.06`` the branch turns back: the stable orbit meets an unstable one in a fold, and both disappear. The
 sweep becomes chaotic at this value. This transition is the intermittent route to chaos of [Manneville and Pomeau
-(1979)](https://doi.org/10.1016/0375-9601(79)90255-X). Below 154.4 the orbit is unstable, and the sweep shows one of the
-two mirror-image orbits.
+(1979)](https://doi.org/10.1016/0375-9601(79)90255-X).
 
-The plot shows one of the four points of the orbit. The branch is followed from ``\rho = 160`` in both directions, and
-each part stays on its side of this value. The unstable orbit beyond the fold is therefore drawn only down
-to ``\rho = 160``.
+The plot shows one of the four points of the orbit. The unstable orbit ends at ``\rho = 160`` only because the branch
+was started there.
 
-!!! tip "If a flow does not converge"
+!!! tip "If the branch does not converge"
     Newton's method stops when the orbit closes to within `newton_tol`, by default `1e-10`. The integration must be
     more accurate than this limit, which the default `reltol` and `abstol` ensure. If you set them yourself, make them
     about a hundred times smaller than `newton_tol`, and not larger than `1e-8`. Smaller steps (`ds`, `dsmax`) keep
     the branch from jumping to another orbit.
 
+### A circuit with a periodic drive
+
+If your equations contain a drive ``\cos\omega t``, generate it with two extra states, because the analyses of
+periodic orbits need equations that do not depend on time:
+
+```math
+\dot u = u - \omega w - u\,(u^2 + w^2), \qquad \dot w = w + \omega u - w\,(u^2 + w^2)
+```
+
+Started from ``u = 1`` and ``w = 0``, these states give ``u = \cos\omega t`` and ``w = \sin\omega t``. Use ``u`` as
+the drive and take the section ``w = 0``, crossed upwards, which gives one point per period of the drive. If the
+`projection` of the section leaves out ``u``, set ``u = 1`` in its `template`.
+
 ## A switching circuit
 
-In every clock period a switching converter passes through the same sequence of linear circuits, called modes. Each mode
-is an [`AffineModeSpec`](@ref) with the matrix ``A`` and the vector ``b`` of ``\dot x = A x + b`` and a duration.
-[`switching_map`](@ref) turns the modes into a map from one clock pulse to the next. In this boost converter the switch
-turns off when the inductor current reaches the reference:
+In every clock period a switching converter passes through the same sequence of linear circuits, called modes. Each
+mode is an [`AffineModeSpec`](@ref) with the matrix ``A`` and the vector ``b`` of ``\dot x = A x + b`` and a duration.
+[`switching_map`](@ref) turns the modes into a map from one clock pulse to the next.
+
+The example is a boost converter whose switch turns off when the inductor current reaches a reference value. The state
+is `[V, I]`, the output voltage and the inductor current. The parameters are the reference current, the supply voltage
+and the load resistance:
 
 ```@example boost
 using DynamicsKit, Plots, StaticArrays
@@ -152,12 +154,10 @@ savefig("boost-sweep.png"); nothing # hide
 
 ![Bifurcation diagram of a boost converter](boost-sweep.png)
 
-The state is `[V, I]`, output voltage and inductor current at the start of a clock period. Durations are limited to
-the clock period automatically, and the last mode lasts until the end of the period.
+Durations are limited to the clock period automatically, and the last mode lasts until the end of the period.
 
-[`component_monte_carlo`](@ref) simulates many such circuits, with component values drawn at random from their
-tolerances. It needs a function that returns the system and its parameters, here `parts -> (boost(parts), [1.5, 10.0,
-20.0])`, and for a map also `initial_points`.
+Because the function takes the component values, you can also simulate many such circuits with random values, as
+described in [Component tolerances](tolerances.md).
 
 This circuit is included as [`boost_converter`](@ref), together with [further converters](@ref api-systems).
 

@@ -5,6 +5,7 @@
 # Run from the repository root: julia -t auto --project=. docs/examples/circuit_noise.jl
 
 using DynamicsKit
+using Plots
 using Printf
 
 inductance, capacitance = 100e-3, 10e-9     # H, F
@@ -31,11 +32,17 @@ for (point, simulated, predicted) in zip(result.orbit[1, :], result.scatter[1, :
 end
 
 # 2. How much stronger the noise must be to drive the oscillator out of a wide and a narrow window.
-for (a, factors) in ((0.373, [1000, 3000]), (0.361854, [30, 100]))
+figure = plot(; xlabel="noise relative to the amplifier", ylabel="cycles between escapes", xscale=:log10, yscale=:log10,
+              size=(700, 420), dpi=120, margin=4Plots.mm, legend=:outertop, legend_columns=2)
+for (a, factors) in ((0.373, [1000, 1500, 2000, 3000, 5000]), (0.361854, [10, 20, 30, 50, 100]))
     rates = escape_rate(oscillator, operating_point(a), noise; factors=factors, cycles=4_000)
     @printf("a = %.6f, period %d\n", a, rates.noise_free.period)
     for level in rates.levels
         interval = level.escapes == 0 ? @sprintf("more than %.0f", 1 / level.upper) : @sprintf("%.0f", 1 / level.rate)
         @printf("  %4.0f times the amplifier noise: %s cycles between escapes\n", level.factor, interval)
     end
+    escaped = filter(level -> level.escapes >= 5, rates.levels)
+    plot!(figure, [level.factor for level in escaped], [1 / level.rate for level in escaped]; marker=:circle,
+          label="period $(rates.noise_free.period), a = $a")
 end
+savefig(figure, joinpath(@__DIR__, "..", "src", "assets", "circuit-noise.png"))

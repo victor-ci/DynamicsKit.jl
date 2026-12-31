@@ -5,9 +5,9 @@ _cd_log!(log, msg) = isnothing(log) ? nothing : log(String(msg))
 
 Compute the spectral flatness of a power spectrum: the geometric mean of the bins divided by their arithmetic mean.
 
-It is close to 1 for a spectrum like that of white noise and close to 0 for a few sharp lines. Leave out the bin at
-zero frequency, `power[2:end]` of an `rfft` spectrum. Bins below `eps(Float64)` times the largest one are raised to
-that value. An empty or all-zero spectrum gives `0.0`.
+It is close to 0 for a few sharp lines and 1 if all bins are equal. The spectrum of a single white-noise signal
+gives about 0.56, because its bins scatter. Leave out the bin at zero frequency, `power[2:end]` of an `rfft` spectrum.
+Bins below `eps(Float64)` times the largest one are raised to that value. An empty or all-zero spectrum gives `0.0`.
 """
 function spectral_flatness(power::AbstractVector{<:Real})::Float64
     isempty(power) && return 0.0
