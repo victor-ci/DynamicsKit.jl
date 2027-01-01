@@ -84,8 +84,8 @@ where the orbit is stable, because the computation starts from a simulated orbit
   switching frequency.
 - **`param_index`** is the position of the parameter in the vector. It is 1 by default.
 - **`reseed`** lets a branch continue after a step that failed. See [`ReseedConfig`](@ref).
-- **`on_error`** takes a function that receives a message if a branch of a differential equation ends early. Without it,
-  the only sign is that the branch is shorter than the interval.
+- **`on_error`** takes a function that receives a message if a branch ends early. Without it, you get a warning only
+  if the branch has no points at all on one side of its start.
 
 ## Limits
 

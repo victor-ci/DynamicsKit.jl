@@ -70,23 +70,26 @@ branches = with_logger(periodic_branches, NullLogger())
 
 default(grid=false, framestyle=:box, tickfontsize=11, guidefontsize=13, legendfontsize=11)
 top = scatter(sweep.params, sweep.points[:, 1]; ms=0.6, msw=0, color=:gray35, alpha=0.35, label="",
-              xlims=(1, 5.5), ylims=(12, 46), xformatter=_ -> "", ylabel="output voltage (V)", legend=:topleft,
-              bottom_margin=-3mm)
+              xlims=(1, 5.5), ylims=(12, 46), xformatter=_ -> "", legend=:topleft,
+              left_margin=13mm, bottom_margin=-3mm)
 foreach(branch -> plot_branch!(top, branch), sort(branches; by=b -> b.period, rev=true))
 for period in 1:6
     plot!(top, [NaN], [NaN]; color=COLORS[period], lw=3.5, label="period $period")
 end
-bottom = plot(; xlims=(1, 5.5), yticks=-0.5:0.5:0.5, xlabel="reference current (A)", ylabel="exponent", legend=false,
-              bottom_margin=8mm)
+bottom = plot(; xlims=(1, 5.5), yticks=-0.5:0.5:0.5, xlabel="reference current (A)", legend=false,
+              left_margin=13mm, bottom_margin=8mm)
 plot!(bottom, exponents.params, max.(exponents.exponents, 0); fillrange=0, lw=0, fillalpha=0.55, color=COLORS[3])
 plot!(bottom, exponents.params, min.(exponents.exponents, 0); fillrange=0, lw=0, fillalpha=0.55, color=COLORS[1])
 plot!(bottom, exponents.params, exponents.exponents; lw=0.7, color=:black)
+for (panel, name) in ((top, "output voltage (V)"), (bottom, "exponent"))
+    annotate!(panel, ((-0.125, 0.5), text(name, 13, :center, rotation=90)))
+end
 right = heatmap(periods.a_grid, periods.b_grid ./ 1000, permutedims(Float64.(periods.periodicity));
                 color=cgrad(["#f1ede4"; COLORS], 7; categorical=true), clims=(-0.5, 6.5), colorbar=false,
                 xlims=(1, 5.5), ylims=(0, 5), xlabel="reference current (A)", ylabel="slope compensation (A/ms)",
-                bottom_margin=8mm)
+                left_margin=7mm, bottom_margin=8mm)
 annotate!(right, 4.45, 1.9, text("chaos or\nlonger period", 12))
 
 figure = plot(top, bottom, right; layout=@layout([[a{0.72h}; b] c{0.4w}]), size=(1150, 560), dpi=120,
-              left_margin=7mm, right_margin=3mm, top_margin=2mm)
+              right_margin=3mm, top_margin=2mm)
 savefig(figure, joinpath(@__DIR__, "..", "src", "assets", "boost-converter.png"))

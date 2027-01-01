@@ -15,7 +15,7 @@ authors:
 license: MIT
 doi: 10.5281/zenodo.21327845
 repository-code: "https://github.com/victor-ci/DynamicsKit.jl"
-url: "https://victor-ci.github.io/DynamicsKit.jl/dev/"
+url: "https://victor-ci.github.io/DynamicsKit.jl/stable/"
 identifiers:
   - type: doi
     value: 10.5281/zenodo.21327845

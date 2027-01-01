@@ -59,7 +59,7 @@
         own = DiscreteMap((x, p) -> SVector(1 - p[1] * x[1]^2 + x[2], p[2] * x[1]), 2, [:a, :b], "Own map")
         sweep = BruteForceConfig(param_min=0.2, param_max=0.21, param_steps=1)
         in_b = BruteForceConfig(param_min=0.2, param_max=0.21, param_steps=1, param_index=2)
-        @test states(Float64[]) == states([1.0, 0.3])
+        @test occursin("no value for a.", message(() -> states(Float64[])))
         @test occursin("no value for a.", message(() -> find_periodic_skeleton(own, [1], 0.2; param_index=2)))
         @test occursin("no value for a.", message(() -> brute_force_diagram(own, in_b)))
 

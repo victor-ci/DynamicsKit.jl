@@ -38,7 +38,7 @@ branches each point reaches:
 orbit = only(filter(found -> found.stable,
                     find_periodic_skeleton(sys, [1], 0.9; params,
                                            search_min=[-5.0, -5.0], search_max=[6.0, 6.0])))
-branch = continuation_branch(sys, ContinuationConfig(p_min=0.72, p_max=0.99, dsmax=0.02), 1;
+branch = continuation_branch(sys, ContinuationConfig(p_min=0.5, p_max=0.99, dsmax=0.02), 1;
                              initial_point=orbit.point, params)
 grid = BranchReachabilityConfig(param_samples=0.75:0.05:0.95, base_params=params,
                                 max_period=8, iterations=2000,
@@ -73,8 +73,6 @@ spread evenly over this region.
 ## Limits
 
 - A narrow basin can lie between the grid points.
-- If a branch turns back at a fold, it has two orbits at the same parameter value, and the comparison can pick the
-  unstable one. End the branch before the fold, as `p_min=0.72` does above.
 - For a differential equation, the starting points are full states and the orbits are compared at the section.
 
 [`branch_family_assignments`](@ref) groups branches that belong together, and [`branch_basin_assignments`](@ref) tells

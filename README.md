@@ -1,6 +1,6 @@
 # DynamicsKit.jl
 
-[![Documentation](https://img.shields.io/badge/docs-dev-blue.svg)](https://victor-ci.github.io/DynamicsKit.jl/dev/)
+[![Documentation](https://img.shields.io/badge/docs-stable-blue.svg)](https://victor-ci.github.io/DynamicsKit.jl/stable/)
 [![CI](https://github.com/victor-ci/DynamicsKit.jl/actions/workflows/CI.yml/badge.svg)](https://github.com/victor-ci/DynamicsKit.jl/actions/workflows/CI.yml)
 [![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.21327845-blue.svg)](https://doi.org/10.5281/zenodo.21327845)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -49,22 +49,25 @@ Julia 1.11 or newer is needed.
 
 ## What it does
 
-- [Sweeps and two-parameter maps](https://victor-ci.github.io/DynamicsKit.jl/dev/sweeps/), also on a GPU
-- [Lyapunov exponents](https://victor-ci.github.io/DynamicsKit.jl/dev/lyapunov/), phase portraits and power spectra
-- [Continuation](https://victor-ci.github.io/DynamicsKit.jl/dev/continuation/) of stable and unstable periodic orbits
-- [Bifurcation points](https://victor-ci.github.io/DynamicsKit.jl/dev/bifurcation-points/) and their curves in two
+- [Sweeps and two-parameter maps](https://victor-ci.github.io/DynamicsKit.jl/stable/sweeps/), also on a GPU
+- [Lyapunov exponents](https://victor-ci.github.io/DynamicsKit.jl/stable/lyapunov/), phase portraits and power spectra
+- [Continuation](https://victor-ci.github.io/DynamicsKit.jl/stable/continuation/) of stable and unstable periodic orbits
+- [Bifurcation points](https://victor-ci.github.io/DynamicsKit.jl/stable/bifurcation-points/) and their curves in two
   parameters
-- [Border collisions, grazing and sliding](https://victor-ci.github.io/DynamicsKit.jl/dev/nonsmooth/) in systems that
+- [Border collisions, grazing and sliding](https://victor-ci.github.io/DynamicsKit.jl/stable/nonsmooth/) in systems that
   switch
-- [Robust chaos](https://victor-ci.github.io/DynamicsKit.jl/dev/robust-chaos/): intervals without periodic windows
-- [Component tolerances](https://victor-ci.github.io/DynamicsKit.jl/dev/tolerances/), drift and noise of real circuits
+- [Robust chaos](https://victor-ci.github.io/DynamicsKit.jl/stable/robust-chaos/): intervals without periodic windows
+- [Component tolerances](https://victor-ci.github.io/DynamicsKit.jl/stable/tolerances/), drift and noise of real circuits
 
-To begin, see [Getting started](https://victor-ci.github.io/DynamicsKit.jl/dev/getting-started/).
+To begin, see [Getting started](https://victor-ci.github.io/DynamicsKit.jl/stable/getting-started/).
 
 ## Citing
 
-Please cite the article that introduces the library, [A Bifurcation-Based Design Procedure for Operationally Robust
-Chaos in the Vilnius Oscillator](https://doi.org/10.3390/electronics0004707946), Electronics 2027, 16(1), 208.
+If you use DynamicsKit.jl in your work, please cite:
+
+> V. C. Iheanacho et al., "A Bifurcation-Based Design Procedure for Operationally Robust Chaos in the Vilnius
+> Oscillator", *Electronics* **16**(1), 208 (2027).
+> [doi:10.3390/electronics0004707946](https://doi.org/10.3390/electronics0004707946)
 
 ## Related
 

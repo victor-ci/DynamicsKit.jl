@@ -1,6 +1,6 @@
 # Documentation
 
-Read the documentation at <https://victor-ci.github.io/DynamicsKit.jl/dev/>. Its pages are in [`src`](src).
+Read the documentation at <https://victor-ci.github.io/DynamicsKit.jl/stable/>. Its pages are in [`src`](src).
 
 | Folder | Content |
 | :--- | :--- |

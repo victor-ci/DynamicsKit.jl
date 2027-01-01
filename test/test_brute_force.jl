@@ -100,6 +100,14 @@
         )
     end
 
+    @testset "The transient must leave iterations to record" begin
+        for sys in (henon_map(), rossler_oscillator())
+            config = BruteForceConfig(param_min=1.0, param_max=1.1, param_steps=2, iterations=50, transient=50)
+            @test_throws ArgumentError brute_force_diagram(sys, config)
+            @test_throws ArgumentError continuation_atlas(sys, AtlasConfig(periods=[1], brute_force=config))
+        end
+    end
+
     @testset "Brute force with custom initial point" begin
         sys = henon_map()
         config = BruteForceConfig(param_min=0.5, param_max=1.0, param_steps=10,

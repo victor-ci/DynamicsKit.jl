@@ -308,7 +308,7 @@ function _prepare_seed_points(seed_points::Union{Nothing, AbstractVector},
     spacing = _seed_point_spacing(lo, hi, n_initial)
     prepared = Vector{Vector{Float64}}()
     for point in seed_points
-        raw = collect(Float64, point)
+        raw = Vector{Float64}(point)
         length(raw) == length(lo) || continue
         # clamp with static-array bounds gives a SizedVector, which _push_unique_seed_point! does not accept.
         clamped = Vector{Float64}(clamp.(raw, lo, hi))

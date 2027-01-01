@@ -30,7 +30,9 @@ Share of the initial conditions that settles on each branch at one parameter val
 
 # Fields
 - `param`: parameter value.
-- `branch_ids`, `branch_periods`: names and minimal periods of the branches.
+- `branch_ids`, `branch_periods`: names and minimal periods of the branches. A branch with a fold can have several
+  orbits at `param`. The initial conditions are compared with all of them. The period,
+  `branch_stable` and `branch_confidence` are those of the first stable orbit, or of the first orbit if none is stable.
 - `branch_covered`: whether `param` lies in the parameter range of the branch, within `param_tolerance`. For a flow
   the orbit must also have been solved at `param`.
 - `branch_stable`: whether all multipliers lie inside the unit circle within `stability_tol`; also `false` if the
@@ -252,16 +254,12 @@ _ReachBranchAtParam(index, id, declared_period, covered, stable, period, cycle, 
     _ReachBranchAtParam(
         index, id, declared_period, covered, covered, stable, period, cycle, scale, confidence, "")
 
-# The state is interpolated between the recorded neighbours and then solved at `p`, because the nearest recorded point
-# can lie far away.
-function _reach_branch_state_at_param(sys::DiscreteMap,
-                                      branch::BranchResult,
-                                      index::Int,
-                                      branch_id::String,
-                                      p::Float64,
-                                      base_params::Vector{Float64},
-                                      config::BranchReachabilityConfig)
-    dim = sys.dim
+# A branch with a fold has several orbits at one parameter value. Each state is interpolated between recorded neighbours
+# and then solved at `p`, because the nearest recorded point can lie far away.
+function _reach_branch_orbits_at_param(sys::DynamicalSystem, branch::BranchResult, index::Int, branch_id::String,
+                                       p::Float64, base_params::Vector{Float64}, config::BranchReachabilityConfig,
+                                       solver_args...)
+    dim = state_dim(sys)
     period = max(branch.period, 1)
     entries = Tuple{Float64, Vector{Float64}}[]
     for pt in _branch_points(branch)
@@ -273,18 +271,14 @@ function _reach_branch_state_at_param(sys::DiscreteMap,
         all(isfinite, state) || continue
         push!(entries, (pv, state))
     end
-    isempty(entries) && return _ReachBranchAtParam(
-        index, branch_id, period, false, false, period, Vector{Float64}[], 1.0, 0.0)
-
-    params_min = minimum(first(entry) for entry in entries)
-    params_max = maximum(first(entry) for entry in entries)
-    if p < params_min - config.param_tolerance || p > params_max + config.param_tolerance
-        return _ReachBranchAtParam(
-            index, branch_id, period, false, false, period, Vector{Float64}[], 1.0, 0.0)
-    end
-
-    seed_state = _reach_interpolated_state(entries, p)
     params_at_p = inject_param(base_params, config.param_index, p, config.linked_param_indices)
+    orbits = [_reach_solve_orbit(sys, state, index, branch_id, period, params_at_p, config, solver_args...)
+              for state in _reach_interpolated_states(entries, p, config.param_tolerance)]
+    return _reach_distinct_orbits(orbits, index, branch_id, period, config)
+end
+
+function _reach_solve_orbit(sys::DiscreteMap, seed_state::Vector{Float64}, index::Int, branch_id::String, period::Int,
+                            params_at_p::Vector{Float64}, config::BranchReachabilityConfig)
     refined_state, converged = _reach_newton_fixed_point(
         sys, seed_state, params_at_p, period, config.newton_max_iter, config.newton_tol)
     state = converged ? refined_state : seed_state
@@ -311,46 +305,32 @@ function _reach_branch_state_at_param(sys::DiscreteMap,
         index, branch_id, period, true, stable, minimal_period, cycle, scale, confidence)
 end
 
-function _reach_interpolated_state(entries::Vector{Tuple{Float64, Vector{Float64}}}, p::Float64)
-    below_param = -Inf
-    below_state = last(first(entries))
-    above_param = Inf
-    above_state = last(first(entries))
-    have_below = false
-    have_above = false
-    for (pv, state) in entries
-        if pv <= p && pv >= below_param
-            below_param = pv
-            below_state = state
-            have_below = true
-        end
-        if pv >= p && pv <= above_param
-            above_param = pv
-            above_state = state
-            have_above = true
-        end
+# One state for each place where the branch passes `p`, in the order of the recorded points.
+function _reach_interpolated_states(entries::Vector{Tuple{Float64, Vector{Float64}}}, p::Float64, tolerance::Float64)
+    states = Vector{Float64}[]
+    for ((pa, a), (pb, b)) in zip(entries, Iterators.drop(entries, 1))
+        min(pa, pb) <= p <= max(pa, pb) || continue
+        push!(states, pa == pb ? copy(a) : a .+ (p - pa) / (pb - pa) .* (b .- a))
     end
-    if have_below && have_above
-        if above_param == below_param
-            return copy(below_state)
-        end
-        t = (p - below_param) / (above_param - below_param)
-        return below_state .+ t .* (above_state .- below_state)
-    elseif have_below
-        return copy(below_state)
-    elseif have_above
-        return copy(above_state)
+    (isempty(states) && !isempty(entries)) || return states
+    nearest = argmin(entry -> abs(first(entry) - p), entries)
+    return abs(first(nearest) - p) <= tolerance ? [copy(last(nearest))] : states
+end
+
+# A recorded point exactly at `p`, or a closed branch, gives the same orbit twice. Stable orbits come first.
+function _reach_distinct_orbits(orbits::Vector{_ReachBranchAtParam}, index::Int, branch_id::String, period::Int,
+                                config::BranchReachabilityConfig)
+    solved = filter(orbit -> orbit.confidence == 1.0, orbits)
+    distinct = _ReachBranchAtParam[]
+    for orbit in sort(isempty(solved) ? orbits : solved; by=orbit -> !orbit.stable)
+        orbit.covered || continue
+        any(distinct) do known
+            distance = _reach_cycle_distance(known.cycle, orbit.cycle)
+            _reach_normalized_distance(distance, known.scale, orbit.scale) <= config.precision
+        end || push!(distinct, orbit)
     end
-    nearest = firstindex(entries)
-    nearest_distance = abs(first(entries[nearest]) - p)
-    for idx in (firstindex(entries) + 1):lastindex(entries)
-        distance = abs(first(entries[idx]) - p)
-        if distance < nearest_distance
-            nearest = idx
-            nearest_distance = distance
-        end
-    end
-    return copy(last(entries[nearest]))
+    isempty(distinct) || return distinct
+    return [_ReachBranchAtParam(index, branch_id, period, false, false, period, Vector{Float64}[], 1.0, 0.0)]
 end
 
 # --- per-cell classification ---
@@ -379,10 +359,10 @@ function _reach_classify_cycle(seed_cycle::Vector{Vector{Float64}},
             _reach_cycle_distance(seed_cycle, branch.cycle), seed_scale, branch.scale)
         if branch.stable
             if dist < best_stable_dist
-                second_stable_dist = best_stable_dist
+                branch.index == best_stable_index || (second_stable_dist = best_stable_dist)
                 best_stable_dist = dist
                 best_stable_index = branch.index
-            elseif dist < second_stable_dist
+            elseif branch.index != best_stable_index && dist < second_stable_dist
                 second_stable_dist = dist
             end
         else
@@ -555,10 +535,10 @@ function branch_reachability(sys::DiscreteMap,
         isnothing(log) || log("branch_reachability: knot $knot_index/$(length(config.param_samples)) at $(sys.param_names[config.param_index])=$p")
         params_at_p = inject_param(base_params, config.param_index, p, config.linked_param_indices)
 
-        branches_at_p = [
-            _reach_branch_state_at_param(sys, branch, idx, branch_ids[idx], p, base_params, config)
+        branches_at_p = reduce(vcat, [
+            _reach_branch_orbits_at_param(sys, branch, idx, branch_ids[idx], p, base_params, config)
             for (idx, branch) in enumerate(branches)
-        ]
+        ])
 
         assignment = zeros(Int, nx, ny)
         status = zeros(Int, nx, ny)
@@ -642,7 +622,7 @@ end
 
 function _reach_assemble_sample(p::Float64,
                                 branch_ids::Vector{String},
-                                branches_at_p::Vector{_ReachBranchAtParam},
+                                orbits_at_p::Vector{_ReachBranchAtParam},
                                 branch_declared_periods::Vector{Int},
                                 assignment::Matrix{Int},
                                 status::Matrix{Int},
@@ -664,6 +644,7 @@ function _reach_assemble_sample(p::Float64,
     denom = n_seeds == 0 ? 1 : n_seeds
     matched_fractions = matched_counts ./ denom
 
+    branches_at_p = [orbits_at_p[findfirst(orbit -> orbit.index == k, orbits_at_p)] for k in 1:n_branches]
     branch_periods = [branch.covered ? branch.period : branch_declared_periods[branch.index]
                       for branch in branches_at_p]
     branch_stable = [branch.stable for branch in branches_at_p]
@@ -743,40 +724,11 @@ function _reach_reconstruct_continuous_cycle(sys::ContinuousODE,
 end
 
 # Unlike for a map, a branch that cannot be solved at `p` counts as not covered.
-function _reach_branch_state_at_param(sys::ContinuousODE,
-                                      branch::BranchResult,
-                                      index::Int,
-                                      branch_id::String,
-                                      p::Float64,
-                                      base_params::Vector{Float64},
-                                      config::BranchReachabilityConfig,
-                                      solver,
-                                      tmax::Union{Nothing, Float64})
-    proj_dim = state_dim(sys)
-    period = max(branch.period, 1)
+function _reach_solve_orbit(sys::ContinuousODE, seed_state::Vector{Float64}, index::Int, branch_id::String,
+                            period::Int, params_at_p::Vector{Float64}, config::BranchReachabilityConfig,
+                            solver, tmax::Union{Nothing, Float64})
     uncovered = _ReachBranchAtParam(
         index, branch_id, period, false, false, period, Vector{Float64}[], 1.0, 0.0)
-
-    entries = Tuple{Float64, Vector{Float64}}[]
-    for pt in _branch_points(branch)
-        hasproperty(pt, :param) || continue
-        pv = Float64(pt.param)
-        isfinite(pv) || continue
-        all(i -> hasproperty(pt, Symbol(:x, i)), 1:proj_dim) || continue
-        state = _reach_point_state(pt, proj_dim)
-        all(isfinite, state) || continue
-        push!(entries, (pv, state))
-    end
-    isempty(entries) && return uncovered
-
-    params_min = minimum(first(entry) for entry in entries)
-    params_max = maximum(first(entry) for entry in entries)
-    if p < params_min - config.param_tolerance || p > params_max + config.param_tolerance
-        return uncovered
-    end
-
-    seed_state = _reach_interpolated_state(entries, p)
-    params_at_p = inject_param(base_params, config.param_index, p, config.linked_param_indices)
     residual = x -> _map_residual(
         sys, x, params_at_p, period;
         solver=solver, reltol=_return_map_tol(config.newton_tol, config.ode_reltol),
@@ -912,10 +864,10 @@ function branch_reachability(sys::ContinuousODE,
         isnothing(log) || log("branch_reachability: knot $knot_index/$(length(config.param_samples)) at $(sys.param_names[config.param_index])=$p")
         params_at_p = inject_param(base_params, config.param_index, p, config.linked_param_indices)
 
-        branches_at_p = [
-            _reach_branch_state_at_param(sys, branch, idx, branch_ids[idx], p, base_params, config, solver, tmax)
+        branches_at_p = reduce(vcat, [
+            _reach_branch_orbits_at_param(sys, branch, idx, branch_ids[idx], p, base_params, config, solver, tmax)
             for (idx, branch) in enumerate(branches)
-        ]
+        ])
 
         assignment = zeros(Int, nx, ny)
         status = zeros(Int, nx, ny)
