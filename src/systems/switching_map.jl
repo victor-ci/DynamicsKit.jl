@@ -166,7 +166,7 @@ const _SW_MATRIX_EXP_PADE13_COEFFS = (
     16380.0,
     182.0,
     1.0,
-)
+) ./ 64764752532480000.0
 
 # Matrix exponential by scaling and squaring with a Padé(13) approximant. Written out here, because `exp` of
 # LinearAlgebra does not accept dual numbers.
@@ -236,6 +236,24 @@ function _affine_flow_nd(x::SVector{N}, A::SMatrix{N,N}, b::SVector{N}, tau) whe
     E = _sw_matrix_exp(M)
     y = E * y0
     return SVector{N}(ntuple(i -> y[i], N))
+end
+
+_sw_dual_depth(::Type) = 0
+_sw_dual_depth(::Type{<:ForwardDiff.Dual{<:Any, V}}) where {V} = 1 + _sw_dual_depth(V)
+
+# With plain numbers in A and b, the exponential needs no dual numbers, which are slow to compile in a matrix product.
+# For n nested dual numbers, the Taylor series in the dual part of tau ends after n terms, so it is exact.
+function _affine_flow_nd(x::SVector{N, <:Union{AbstractFloat, ForwardDiff.Dual}}, A::SMatrix{N, N, <:AbstractFloat},
+                         b::SVector{N, <:AbstractFloat}, tau::Union{AbstractFloat, ForwardDiff.Dual}) where {N}
+    M = vcat(hcat(A, b), zeros(SMatrix{1, N + 1, eltype(A)}))
+    tau0 = _sw_primal(tau)
+    y = _sw_matrix_exp(M * tau0) * vcat(x, SVector(one(eltype(x))))
+    term = y
+    for k in 1:_sw_dual_depth(typeof(tau))
+        term = (M * term) * ((tau - tau0) / k)
+        y = y + term
+    end
+    return pop(y)
 end
 
 _affine_flow_2d(x::SVector{2}, A::SMatrix{2,2}, b::SVector{2}, tau) =
@@ -359,13 +377,16 @@ function _sw_peak_current_on_time(x::SVector{N}, p, A_fn, b_fn, T,
         end
     end
 
-    # Bisection on primal values carries no derivative; one Newton step on the dual numbers restores it.
-    tau0 = hi
-    y = _affine_flow_nd(x, A, b, tau0)
-    dy = A * y + b
-    slope = _sw_sum_indices(dy, current_indices)
-    abs(Float64(_sw_primal(slope))) <= 10eps(Float64) && return tau0
-    return tau0 - _sw_peak_current_residual(x, A, b, tau0, current_indices, iref) / slope
+    # Bisection on primal values gives no derivatives. Each Newton step doubles the number of correct Taylor terms.
+    tau = hi
+    depth = _sw_dual_depth(typeof(gT))
+    for _ in 1:max(1, ceil(Int, log2(depth + 1)))
+        y = _affine_flow_nd(x, A, b, tau)
+        slope = _sw_sum_indices(A * y + b, current_indices)
+        abs(Float64(_sw_primal(slope))) <= 10eps(Float64) && return tau
+        tau = tau - (_sw_sum_indices(y, current_indices) - iref) / slope
+    end
+    return tau
 end
 
 function _sw_apply_final_mode(xc::SVector{N}, remaining, mode::AffineModeSpec, p) where {N}

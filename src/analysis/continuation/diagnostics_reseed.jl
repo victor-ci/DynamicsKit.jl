@@ -221,7 +221,26 @@ function _run_continuation_direction(prob, config::ContinuationConfig;
         save_sol_every_step = config.save_sol_every_step
     )
 
-    continuation(prob, PALC(), cont_opts; normC=norminf, verbosity=0)
+    continuation(prob, PALC(bls=_SingularSafeBorderedSolver()), cont_opts; normC=norminf, verbosity=0)
+end
+
+# Takes a least-squares step if the matrix is singular. The exception would end the run and lose all its points.
+Base.@kwdef struct _SingularSafeBorderedSolver{S} <: BifurcationKit.AbstractBorderedLinearSolver
+    solver::S = MatrixBLS()
+end
+
+function (bls::_SingularSafeBorderedSolver)(J, dR, dzu, dzp, R, n, ξu, ξp;
+                                            shift=nothing, dotp=nothing, applyξu! =nothing)
+    try
+        return bls.solver(J, dR, dzu, dzp, R, n, ξu, ξp; shift, dotp, applyξu!)
+    catch err
+        err isa SingularException || rethrow()
+    end
+    A = isnothing(shift) ? J : J + shift * I
+    M = vcat(hcat(A, dR), hcat(adjoint(dzu .* ξu), dzp * ξp))
+    isnothing(applyξu!) || applyξu!(@view(M[end, begin:(end - 1)]))
+    step = qr(M, ColumnNorm()) \ vcat(R, n)
+    return step[begin:(end - 1)], step[end], true, 1
 end
 
 _continuation_error_message(err) = err isa AbstractString ? String(err) : sprint(showerror, err)
@@ -231,6 +250,16 @@ function _report_continuation_error(on_error::Union{Nothing, Function}, context:
     on_error("$context: $(_continuation_error_message(err))")
     return nothing
 end
+
+function _report_early_end(on_error, context::AbstractString, result)
+    last_param = round(last(result.branch).param; sigdigits=6)
+    _report_continuation_error(
+        on_error, context,
+        "The branch ends at parameter $last_param, inside the interval. If it should continue, try a smaller dsmax.")
+end
+
+_warn_lost_direction(messages) =
+    @warn "The branch has no points on one side of its start. " * join(messages, "; ")
 
 # The norm of BifurcationKit, in which a regular step is about as long as its `ds`.
 function _step_length(a, b)
@@ -434,7 +463,14 @@ function _run_continuation_direction_with_reseed(prob_from_seed::Function,
         lo = x_query .- half
         hi = x_query .+ half
 
-        candidates = reseed_skeleton(p_query, x_query, lo, hi)
+        candidates = try
+            reseed_skeleton(p_query, x_query, lo, hi)
+        catch err
+            err isa InterruptException && rethrow()
+            _report_continuation_error(
+                on_error, "Search for a new start failed near parameter $(round(p_query, sigdigits=6))", err)
+            Vector{Float64}[]
+        end
         viable = [c for c in candidates if norm(c .- states[end]) > 1e-6]
         if isempty(viable)
             reason = :no_candidate; break
@@ -488,6 +524,8 @@ function _complete_continuous_branch(passes::Vector, p0::Float64, x0::AbstractVe
                                      reseed_skeleton::Union{Nothing, Function}=nothing,
                                      on_reseed::Union{Nothing, Function}=nothing)
     config = first(last(passes))
+    messages = String[]
+    messages_lock = ReentrantLock()
     use_reseed = reseed_cfg.enabled && !isnothing(reseed_skeleton)
 
     margin = 10eps(_param_scale(config.p_min, config.p_max))
@@ -510,7 +548,10 @@ function _complete_continuous_branch(passes::Vector, p0::Float64, x0::AbstractVe
     run_dir = function (p_lo, p_hi, dsdir, ctx)
         kept, kept_diag = nothing, nothing
         for (i, (pass_config, prob_from_seed)) in enumerate(passes)
-            report = i == length(passes) ? on_error : nothing
+            report = i < length(passes) ? nothing : message -> begin
+                lock(() -> push!(messages, message), messages_lock)
+                isnothing(on_error) || on_error(message)
+            end
             res, diag = run_pass(pass_config, prob_from_seed, p_lo, p_hi, dsdir, ctx, report)
             if _recorded_length(res) >= _recorded_length(kept)
                 kept, kept_diag = res, diag
@@ -518,9 +559,7 @@ function _complete_continuous_branch(passes::Vector, p0::Float64, x0::AbstractVe
             _finishes_direction(res, pass_config, p_lo, p_hi) &&
                 any(pt -> abs(pt.param - p0) > 1e-4 * (p_hi - p_lo), res.branch) && break
         end
-        isnothing(kept) || _finishes_direction(kept, config, p_lo, p_hi) || _report_continuation_error(
-            on_error, ctx, "The branch ends at parameter $(round(last(kept.branch).param; sigdigits=6)), inside the " *
-            "interval. With a smaller dsmax it may continue further.")
+        isnothing(kept) || _finishes_direction(kept, config, p_lo, p_hi) || _report_early_end(on_error, ctx, kept)
         return kept, kept_diag
     end
 
@@ -548,6 +587,10 @@ function _complete_continuous_branch(passes::Vector, p0::Float64, x0::AbstractVe
     if use_reseed && !isnothing(on_reseed)
         on_reseed(backward_diag, forward_diag)
     end
+
+    lost = (run_backward && isnothing(backward)) || (run_forward && isnothing(forward))
+    found = !(isnothing(backward) && isnothing(forward))
+    lost && found && isnothing(on_error) && _warn_lost_direction(messages)
 
     if isnothing(backward)
         return forward

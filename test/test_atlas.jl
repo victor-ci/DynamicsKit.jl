@@ -275,7 +275,7 @@
 
     @testset "Windows beyond the limit stay in the result" begin
         make(limit) = AtlasConfig(max_period=4,
-            brute_force=BruteForceConfig(param_min=0.2, param_max=1.05, param_steps=100, iterations=100,
+            brute_force=BruteForceConfig(param_min=0.2, param_max=1.05, param_steps=100, iterations=300,
                 transient=200, fixed_params=[0.2, 0.3]),
             continuation=ContinuationConfig(p_min=0.2, p_max=1.05),
             max_total_windows=limit, max_refinement_depth=0, cache_enabled=false)
@@ -292,7 +292,7 @@
     @testset "Gaps name the step that failed" begin
         # The Hénon attractor at a ≈ 1.4 has no orbit of period 3, so every window found here is false.
         result = continuation_atlas(henon_map(), AtlasConfig(periods=[3], recon_precision=0.5,
-            brute_force=BruteForceConfig(param_min=1.38, param_max=1.4, param_steps=40, iterations=100,
+            brute_force=BruteForceConfig(param_min=1.38, param_max=1.4, param_steps=40, iterations=207,
                 transient=200, fixed_params=[1.38, 0.3]),
             continuation=ContinuationConfig(p_min=1.38, p_max=1.4), max_refinement_depth=0, cache_enabled=false))
         @test !isempty(result.gaps)
@@ -667,7 +667,7 @@
         cubic = DiscreteMap((x, p) -> SVector((1 + p[1]) * x[1] - x[1]^3), 1, [:m], "Cubic")
         config = AtlasConfig(; periods=[1], recon_precision=1e-4, cache_enabled=false, seed_points_per_window=12,
             max_refinement_depth=1, seed_box_padding=6.0,
-            brute_force=BruteForceConfig(param_min=0.03, param_max=0.12, param_steps=30, iterations=100,
+            brute_force=BruteForceConfig(param_min=0.03, param_max=0.12, param_steps=30, iterations=700,
                                          transient=600, fixed_params=[0.03]),
             continuation=ContinuationConfig(p_min=0.03, p_max=0.12, ds=0.002, dsmax=0.01, max_steps=300))
         records = continuation_atlas(cubic, config; initial_point=[0.1]).branch_records
@@ -1010,6 +1010,20 @@
         @test haskey(result.diagnostics, "refinementAttempts")
         @test all(haskey(window.diagnostics, "attempts") for window in result.windows)
         @test all(haskey(window.diagnostics, "coverage") for window in result.windows)
+    end
+
+    @testset "Refinement adds no orbits of a smaller period" begin
+        sys = henon_map()
+        sweep = BruteForceConfig(param_min=1.2, param_max=1.32, param_steps=600, fixed_params=[1.2, 0.3],
+                                 iterations=440, transient=400)
+        steps = ContinuationConfig(p_min=1.2, p_max=1.32, dsmax=0.005)
+        atlas = continuation_atlas(sys, AtlasConfig(periods=[7], recon_steps=600, brute_force=sweep,
+                                                    continuation=steps))
+        @test !isempty(atlas_branches(atlas))
+        for branch in atlas_branches(atlas), pt in branch_points(branch)
+            x = SVector(pt.x1, pt.x2)
+            @test norm(sys.f(x, [pt.param, 0.3]) - x) > 1e-3
+        end
     end
 
     @testset "Atlas library cache stores and reloads results when a cache file is provided" begin

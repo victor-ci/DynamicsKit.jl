@@ -118,15 +118,16 @@ computes them accurately.
 Selected keywords:
 - `initial_point`: start value close to the orbit. The default is the origin for a map; for a flow an orbit is
   searched with `find_periodic_skeleton`, which uses `n_initial`, `search_min` and `search_max`.
-- `params`: full parameter vector. If the swept parameter has neither a given nor a default value, a map starts at
-  `1.0` and a flow throws an `ArgumentError`.
+- `params`: full parameter vector. An `ArgumentError` is thrown if a parameter, including the swept one, has
+  neither a given nor a default value.
 - `tol`: tolerance of the search for the start orbit (flows only). The search loosens `reltol` and `abstol` to match it.
 - `reltol`, `abstol`: tolerances of the integration (flows only). The default is a hundredth of `config.newton_tol`,
   but at least `1e-13` and at most `1e-8`. With less accurate integration Newton's method may not reach `newton_tol`.
   If the branch of a piecewise-linear flow still ends early, try `1e-13`. The first pass uses `coarse_tol / 1000`
   where that is larger.
-- `on_error`: function called with a message (flows only) if a direction fails or ends inside the interval, if points
-  are removed, or if the residual of a point exceeds ten times `newton_tol`.
+- `on_error`: function called with a message if a direction fails, or ends inside the interval before `max_steps` is
+  reached. For a flow it is also called if points are removed or if the residual of a point exceeds ten times
+  `newton_tol`. Without `on_error`, a warning is printed if the branch has no points on one side of its start.
 - `record`: recorder for BifurcationKit; it must return the state as `x1, x2, ...`. For a flow, it is also called
   with `iter=nothing` and `state=nothing` when a point is corrected, even with a single pass. Maps accept a recorder
   only without the argument `period`.
@@ -139,13 +140,14 @@ function continuation_branch(sys::DiscreteMap, config::ContinuationConfig;
                              initial_point::Union{Nothing, AbstractVector}=nothing,
                              params::Vector{Float64}=Float64[],
                              record::Union{Nothing, Function}=nothing,
+                             on_error::Union{Nothing, Function}=nothing,
                              reseed::ReseedConfig=ReseedConfig(),
                              on_reseed::Union{Nothing, Function}=nothing,
                              trim_to_minimal_period::Bool=false,
                              on_trim::Union{Nothing, Function}=nothing)
     dim = sys.dim
-    base_params = _resolve_params(sys, params, [config.param_index; config.linked_param_indices]; placeholder=1.0)
-    x0 = isnothing(initial_point) ? zeros(dim) : collect(Float64, initial_point)
+    base_params = _start_params(sys, params, config)
+    x0 = isnothing(initial_point) ? zeros(dim) : Vector{Float64}(initial_point)
 
     # F(x, p) = 0 at fixed points: f(x,p) - x = 0
     F = (x, p) -> begin
@@ -155,7 +157,7 @@ function continuation_branch(sys::DiscreteMap, config::ContinuationConfig;
 
     rec = isnothing(record) ? _default_record : record
 
-    branch = _run_discrete_continuation(sys, config, 1, x0, F, rec, base_params, reseed, on_reseed)
+    branch = _run_discrete_continuation(sys, config, 1, x0, F, rec, base_params, reseed, on_reseed, on_error)
     return _finalize_minimal_period_trim(
         sys, branch, base_params, config.linked_param_indices;
         trim_to_minimal_period=trim_to_minimal_period,
@@ -165,7 +167,8 @@ end
 
 function _run_discrete_continuation(sys::DiscreteMap, config::ContinuationConfig, period::Int,
                                     x0::Vector{Float64}, F, rec, params::Vector{Float64},
-                                    reseed::ReseedConfig, on_reseed::Union{Nothing, Function})
+                                    reseed::ReseedConfig, on_reseed::Union{Nothing, Function},
+                                    on_error::Union{Nothing, Function}=nothing)
     lens = (@optic _.p)
     p0 = params[config.param_index]
     prob_from_seed = (x_seed, p_seed) -> BifurcationProblem(
@@ -182,49 +185,21 @@ function _run_discrete_continuation(sys::DiscreteMap, config::ContinuationConfig
         run_backward = !run_forward
     end
 
-    if reseed.enabled
-        reseed_skeleton = (p_query, x_extrap, lo, hi) -> begin
-            sk = find_periodic_skeleton(
-                sys, [period], p_query;
-                search_min=lo, search_max=hi, seed_points=[x_extrap],
-                n_initial=reseed.n_skeleton_initial,
-                params=params, param_index=config.param_index,
-                linked_param_indices=config.linked_param_indices,
-                tol=config.newton_tol, max_iter=config.newton_max_iter,
-                threaded=false, cache_enabled=false
-            )
-            return [collect(Float64, item.point) for item in sk if item.period == period]
-        end
+    messages = String[]
+    report = message -> (push!(messages, message); isnothing(on_error) || on_error(message); nothing)
+    context(ds) = "Period-$period $(ds < 0 ? "backward" : "forward") continuation"
 
-        backward_branch = nothing
-        forward_branch = nothing
-        backward_diag = nothing
-        forward_diag = nothing
-        if run_backward
-            backward_branch, backward_diag = _run_continuation_direction_with_reseed(
-                prob_from_seed, reseed_skeleton, config, reseed, x0, p0;
-                p_min=config.p_min, p_max=p0, ds=-abs(config.ds),
-                context="Discrete period-$period backward continuation")
-        end
-        if run_forward
-            forward_branch, forward_diag = _run_continuation_direction_with_reseed(
-                prob_from_seed, reseed_skeleton, config, reseed, x0, p0;
-                p_min=p0, p_max=config.p_max, ds=abs(config.ds),
-                context="Discrete period-$period forward continuation")
-        end
-        isnothing(on_reseed) || on_reseed(backward_diag, forward_diag)
-
-        if isnothing(backward_branch) && isnothing(forward_branch)
-            error("No continuation steps converged for the period-$period branch of $(sys.name).")
-        end
-        merged = if isnothing(backward_branch)
-            forward_branch
-        elseif isnothing(forward_branch)
-            backward_branch
-        else
-            _merge_continuation_branches(backward_branch, forward_branch)
-        end
-        return BranchResult(merged, period, sys.name, sys.param_names[config.param_index], now())
+    reseed_skeleton = (p_query, x_extrap, lo, hi) -> begin
+        sk = find_periodic_skeleton(
+            sys, [period], p_query;
+            search_min=lo, search_max=hi, seed_points=[x_extrap],
+            n_initial=reseed.n_skeleton_initial,
+            params=params, param_index=config.param_index,
+            linked_param_indices=config.linked_param_indices,
+            tol=config.newton_tol, max_iter=config.newton_max_iter,
+            threaded=false, cache_enabled=false
+        )
+        return [collect(Float64, item.point) for item in sk if item.period == period]
     end
 
     newton_opts = NewtonPar(tol = config.newton_tol, max_iterations = config.newton_max_iter)
@@ -237,39 +212,47 @@ function _run_discrete_continuation(sys::DiscreteMap, config::ContinuationConfig
         η = _first_step_divisor(ds, config.p_min, config.p_max, ds > 0 ? config.p_max - p0 : p0 - config.p_min),
         save_sol_every_step = config.save_sol_every_step
     )
-    safe_run(ds) = try
-        (
-            continuation(prob_from_seed(x0, p0), PALC(), build_par(ds); normC = norminf, verbosity = 0),
-            nothing,
-        )
-    catch err
-        err isa InterruptException && rethrow()
-        (nothing, sprint(showerror, err))
+
+    run_direction = function (ds)
+        p_lo, p_hi = ds < 0 ? (config.p_min, p0) : (p0, config.p_max)
+        result, diagnostics = if reseed.enabled
+            _run_continuation_direction_with_reseed(
+                prob_from_seed, reseed_skeleton, config, reseed, x0, p0;
+                p_min=p_lo, p_max=p_hi, ds, on_error=report, context=context(ds))
+        else
+            try
+                continuation(prob_from_seed(x0, p0), PALC(bls=_SingularSafeBorderedSolver()), build_par(ds);
+                             normC=norminf, verbosity=0), nothing
+            catch err
+                err isa InterruptException && rethrow()
+                _report_continuation_error(report, context(ds), err)
+                nothing, nothing
+            end
+        end
+        # Without reseeding, a branch that turns at a fold may run past its start to the other end of the interval.
+        bounds = reseed.enabled ? (p_lo, p_hi) : (config.p_min, config.p_max)
+        isnothing(result) || _finishes_direction(result, config, bounds...) ||
+            _report_early_end(on_error, context(ds), result)
+        return result, diagnostics
     end
 
-    backward, backward_error = run_backward ? safe_run(-abs(config.ds)) : (nothing, nothing)
-    forward, forward_error = run_forward ? safe_run(abs(config.ds)) : (nothing, nothing)
+    backward, backward_diag = run_backward ? run_direction(-abs(config.ds)) : (nothing, nothing)
+    forward, forward_diag = run_forward ? run_direction(abs(config.ds)) : (nothing, nothing)
+    reseed.enabled && !isnothing(on_reseed) && on_reseed(backward_diag, forward_diag)
 
-    if isnothing(backward) && isnothing(forward)
-        failures = String[]
-        !isnothing(backward_error) && push!(failures, "backward: $backward_error")
-        !isnothing(forward_error) && push!(failures, "forward: $forward_error")
-        details = isempty(failures) ? "" : " " * join(failures, "; ")
-        error("No continuation steps converged for the period-$period branch of $(sys.name).$details")
-    end
-    merged = if isnothing(backward)
-        forward
-    elseif isnothing(forward)
-        backward
-    else
-        _merge_continuation_branches(backward, forward)
-    end
+    isnothing(backward) && isnothing(forward) && error(
+        "No continuation steps converged for the period-$period branch of $(sys.name). " * join(messages, "; "))
+    lost = (run_backward && isnothing(backward)) || (run_forward && isnothing(forward))
+    lost && isnothing(on_error) && _warn_lost_direction(messages)
+    merged = isnothing(backward) ? forward :
+             isnothing(forward) ? backward : _merge_continuation_branches(backward, forward)
     return BranchResult(merged, period, sys.name, sys.param_names[config.param_index], now())
 end
 
 function continuation_branch(sys::DiscreteMap, config::ContinuationConfig, period::Int;
                              initial_point::Union{Nothing, AbstractVector}=nothing,
                              params::Vector{Float64}=Float64[],
+                             on_error::Union{Nothing, Function}=nothing,
                              reseed::ReseedConfig=ReseedConfig(),
                              on_reseed::Union{Nothing, Function}=nothing,
                              trim_to_minimal_period::Bool=false,
@@ -281,13 +264,13 @@ function continuation_branch(sys::DiscreteMap, config::ContinuationConfig, perio
 
     if period == 1
         return continuation_branch(sys, config; initial_point=initial_point, params=params,
-                                   reseed=reseed, on_reseed=on_reseed,
+                                   on_error=on_error, reseed=reseed, on_reseed=on_reseed,
                                    trim_to_minimal_period=trim_to_minimal_period,
                                    on_trim=on_trim)
     end
 
-    base_params = _resolve_params(sys, params, [config.param_index; config.linked_param_indices]; placeholder=1.0)
-    x0 = isnothing(initial_point) ? zeros(dim) : collect(Float64, initial_point)
+    base_params = _start_params(sys, params, config)
+    x0 = isnothing(initial_point) ? zeros(dim) : Vector{Float64}(initial_point)
 
     # F^period(x, p) - x = 0
     F = (x, p) -> begin
@@ -299,7 +282,8 @@ function continuation_branch(sys::DiscreteMap, config::ContinuationConfig, perio
         Array(sv) .- x
     end
 
-    branch = _run_discrete_continuation(sys, config, period, x0, F, _default_record, base_params, reseed, on_reseed)
+    branch = _run_discrete_continuation(sys, config, period, x0, F, _default_record, base_params, reseed, on_reseed,
+                                        on_error)
     return _finalize_minimal_period_trim(
         sys, branch, base_params, config.linked_param_indices;
         trim_to_minimal_period=trim_to_minimal_period,
@@ -307,7 +291,7 @@ function continuation_branch(sys::DiscreteMap, config::ContinuationConfig, perio
     )
 end
 
-function _flow_start_params(sys::ContinuousODE, params, config::ContinuationConfig)
+function _start_params(sys::DynamicalSystem, params, config::ContinuationConfig)
     start_params = _resolve_params(sys, params, config.linked_param_indices)
     _check_param_indices(sys, [config.param_index], length(start_params))
     return start_params
@@ -347,7 +331,7 @@ function continuation_branch(sys::ContinuousODE, config::ContinuationConfig, per
     period >= 1 || throw(ArgumentError(period == 0 ?
         "continuation_branch period must be >= 1, got 0; Π^0(x) - x = 0 is the trivial identity, satisfied everywhere." :
         "continuation_branch period must be >= 1, got $(period)."))
-    base_params = _flow_start_params(sys, params, config)
+    base_params = _start_params(sys, params, config)
     p0 = base_params[config.param_index]
     x0 = _resolve_continuous_seed(
         sys,
@@ -414,7 +398,8 @@ distinct branch.
 
 Two branches of equal period count as one if the ends of their parameter ranges agree within
 `signature_param_tol` and three samples of the first coordinate within `signature_state_tol`. Failures are passed
-to `on_error` as text; a failed search can leave out all branches of its period.
+to `on_error` as text; a failed search can leave out all branches of its period. Without `on_error`, a warning is
+printed if a branch has no points on one side of its start.
 
 `reuse_neighbor_seeds=true` also starts from the orbits found at the previous parameter values, which are then
 searched one after the other. Threads do not change the result as long as no search fails.
@@ -451,7 +436,7 @@ function continuation_branches(sys::ContinuousODE, config::ContinuationConfig, p
                                 skeleton_cache_resolver::Union{Nothing, Function}=nothing,
                                on_error::Union{Nothing, Function}=nothing)
     results = BranchResult[]
-    base_params = _flow_start_params(sys, params, config)
+    base_params = _start_params(sys, params, config)
     isnothing(initial_point) || (initial_point = _lift_section_state(sys.section, initial_point, sys.dim))
     skeleton_threaded = isnothing(threaded_skeleton) ? !threaded : threaded_skeleton
     # Off unless requested: a default tied to `threaded` would make the result depend on the thread count.

@@ -348,7 +348,7 @@ function _resolve_continuous_seed(sys::ContinuousODE, period::Int, param_value::
                                   tmax::Union{Nothing, Float64}=nothing,
                                   min_crossing_time::Float64=1e-6)
     if !isnothing(initial_point)
-        raw = collect(Float64, initial_point)
+        raw = Vector{Float64}(initial_point)
         return length(raw) == sys.dim ? _project_section_state(sys.section, raw) : raw
     end
 
@@ -367,7 +367,7 @@ function _resolve_continuous_seed(sys::ContinuousODE, period::Int, param_value::
             min_crossing_time=min_crossing_time
         )
     else
-        collect(Float64, search_min), collect(Float64, search_max)
+        Vector{Float64}(search_min), Vector{Float64}(search_max)
     end
 
     seed_points = sample_seed_points ? _collect_trajectory_seed_points(

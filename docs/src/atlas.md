@@ -23,16 +23,16 @@ end
 The interval contains two windows in which the motion has period 7. Their limits are the first and the last sampled
 value with this period, so they are as fine as the sampling.
 
-The plot shows the first window and its branch:
+The plot shows the first window with the branches of the atlas:
 
 ```@example atlas
 diagram = brute_force_diagram(sys, sweep)
-plot_overlay(diagram, atlas_branches(atlas)[1:1]; system=sys, params=[1.2, 0.3], title="",
+plot_overlay(diagram, atlas_branches(atlas); system=sys, params=[1.2, 0.3], title="",
              xlabel="a", ylabel="x", xlims=(1.22, 1.275), legend=(0.4, 0.3))
 savefig("atlas-henon.png"); nothing # hide
 ```
 
-![The first period-7 window of the Hénon map with one branch](atlas-henon.png)
+![The first period-7 window of the Hénon map with its branches](atlas-henon.png)
 
 The window opens at a fold, where a stable and an unstable orbit appear together. The stable orbit then doubles its
 period again and again until the motion is chaotic.

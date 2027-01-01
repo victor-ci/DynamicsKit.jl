@@ -36,8 +36,9 @@ fixed point itself, even after it has lost its stability. The curve that it trac
 
 ```@example henon
 settings = ContinuationConfig(p_min=0.0, p_max=1.4, dsmax=0.02)
-period1 = continuation_branch(sys, settings)
-flip = only(map_special_points(sys, period1, [0.0, 0.3]))    # a and b; a varies
+params = [0.2, 0.3]    # a and b; the branch starts at a = 0.2
+period1 = continuation_branch(sys, settings; params)
+flip = only(map_special_points(sys, period1, params))
 (flip.kind, round(flip.param; digits=4))
 ```
 

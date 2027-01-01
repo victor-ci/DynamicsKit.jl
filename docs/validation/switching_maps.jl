@@ -119,7 +119,7 @@ function locate_flip(sys, iref_seed, iref_min, iref_max, other_params, x0; iters
         p_min=iref_min, p_max=iref_max, param_index=1,
         ds=0.01, dsmax=0.02, dsmin=1e-6, max_steps=80, newton_tol=1e-11, newton_max_iter=30)
     branch = continuation_branch(sys, cont; initial_point=Vector{Float64}(seed), params=p0)
-    points = map_special_points(sys, branch, p0; detect=(:pd,), attach_normal_forms=false)
+    points = map_special_points(sys, branch, p0; detect=(:pd,))
     isempty(points) && error("locate_flip: no period-doubling point found on [$iref_min, $iref_max]")
     return points[1]
 end

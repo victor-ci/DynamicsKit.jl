@@ -71,43 +71,19 @@ function _normal_form_map(sys::ContinuousODE, params, period::Int;
     end
 end
 
-function _ad_first_directional(G, x, v)
-    y = G(x)
-    return [ForwardDiff.derivative(t -> G(x .+ t .* v)[i], zero(eltype(x)))
-            for i in eachindex(y)]
-end
+_ad_first_directional(G, x, v) = ForwardDiff.derivative(t -> G(x .+ t .* v), zero(eltype(x)))
 
-function _ad_second_directional(G, x, u, v)
-    y = G(x)
-    return [ForwardDiff.derivative(
-                t -> _ad_first_directional(G, x .+ t .* u, v)[i],
-                zero(eltype(x)))
-            for i in eachindex(y)]
-end
+_ad_second_directional(G, x, u, v) =
+    ForwardDiff.derivative(t -> _ad_first_directional(G, x .+ t .* u, v), zero(eltype(x)))
 
-function _ad_third_directional(G, x, u, v, w)
-    y = G(x)
-    return [ForwardDiff.derivative(
-                t -> _ad_second_directional(G, x .+ t .* w, u, v)[i],
-                zero(eltype(x)))
-            for i in eachindex(y)]
-end
+_ad_third_directional(G, x, u, v, w) =
+    ForwardDiff.derivative(t -> _ad_second_directional(G, x .+ t .* w, u, v), zero(eltype(x)))
 
-function _ad_fourth_directional(G, x, u, v, w, z)
-    y = G(x)
-    return [ForwardDiff.derivative(
-                t -> _ad_third_directional(G, x .+ t .* z, u, v, w)[i],
-                zero(eltype(x)))
-            for i in eachindex(y)]
-end
+_ad_fourth_directional(G, x, u, v, w, z) =
+    ForwardDiff.derivative(t -> _ad_third_directional(G, x .+ t .* z, u, v, w), zero(eltype(x)))
 
-function _ad_fifth_directional(G, x, u, v, w, z, r)
-    y = G(x)
-    return [ForwardDiff.derivative(
-                t -> _ad_fourth_directional(G, x .+ t .* r, u, v, w, z)[i],
-                zero(eltype(x)))
-            for i in eachindex(y)]
-end
+_ad_fifth_directional(G, x, u, v, w, z, r) =
+    ForwardDiff.derivative(t -> _ad_fourth_directional(G, x .+ t .* r, u, v, w, z), zero(eltype(x)))
 
 function _discrete_normal_form_derivatives(G, x)
     A = ForwardDiff.jacobian(G, x)

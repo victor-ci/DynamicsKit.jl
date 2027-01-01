@@ -198,6 +198,7 @@ function _atlas_continue_switched_seed(sys::DiscreteMap,
         initial_point=seed_point,
         params=params,
         reseed=ReseedConfig(enabled=false),
+        on_error=Returns(nothing),
         trim_to_minimal_period=true
     )
 end
@@ -223,6 +224,7 @@ function _atlas_continue_switched_seed(sys::ContinuousODE,
         abstol=_return_map_tol(local_config.newton_tol, abstol),
         min_crossing_time=min_crossing_time,
         reseed=ReseedConfig(enabled=false),
+        on_error=Returns(nothing),
         trim_to_minimal_period=true
     )
 end
@@ -1063,6 +1065,7 @@ function continuation_atlas(sys::DynamicalSystem,
     started_at = time()
     periods = _atlas_requested_periods(config)
     bf_config = _atlas_bruteforce_config(config, periods)
+    _check_kept_iterations(bf_config)
     cont_config = _atlas_continuation_config(config, bf_config)
     base_params = _atlas_base_params(sys, params, bf_config, cont_config)
 

@@ -72,7 +72,7 @@ function continuation_orbit_collocation(sys::ContinuousODE, config::CollocationC
                                         abstol::Float64=1e-9)
     period >= 1 || throw(ArgumentError("continuation_orbit_collocation period must be >= 1, got $period."))
     cont = config.continuation
-    base_params = _flow_start_params(sys, params, cont)
+    base_params = _start_params(sys, params, cont)
     p0 = base_params[cont.param_index]
     base_params = inject_param(base_params, cont.param_index, p0, cont.linked_param_indices)
 

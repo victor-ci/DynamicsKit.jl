@@ -70,16 +70,19 @@ function _recover_window_branches(sys::DiscreteMap,
         seed_success = false
         for (retry_idx, retry_config) in enumerate(retry_configs)
             try
+                messages = String[]
                 push!(branches, continuation_branch(sys, retry_config, window.period;
                     initial_point=seed.point, params=local_params,
-                    reseed=atlas_config.reseed, on_reseed=on_reseed))
+                    reseed=atlas_config.reseed, on_reseed=on_reseed,
+                    on_error=message -> push!(messages, message)))
                 push!(continuation_attempts, Dict(
                     "retryIndex" => retry_idx,
                     "status" => "ok",
                     "seedPoint" => copy(seed.point),
                     "pMin" => retry_config.p_min,
                     "pMax" => retry_config.p_max,
-                    "ds" => retry_config.ds
+                    "ds" => retry_config.ds,
+                    "messages" => messages
                 ))
                 seed_success = true
                 break
@@ -375,6 +378,10 @@ function _atlas_maybe_auto_refine_branch(sys::DynamicalSystem,
             "$(sprint(showerror, err)). Keeping the unrefined branch.")
         return branch, _atlas_auto_refine_diag(branch, "refine_error"; intervals=length(before_intervals))
     end
+    kept, _ = _atlas_trim_recovered_branches(
+        sys, [refined], base_params, cont_config.linked_param_indices;
+        solver=get(kwargs, :solver, Tsit5()), reltol, abstol, min_crossing_time=get(kwargs, :min_crossing_time, 1e-6))
+    refined = isempty(kept) ? branch : only(kept)
     after_points = length(_branch_points(refined))
     return refined, _atlas_auto_refine_diag(
         refined,

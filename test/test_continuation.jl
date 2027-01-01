@@ -170,6 +170,88 @@
         @test 0.75 in line_widths
     end
 
+    @testset "A singular Newton step does not end the branch" begin
+        sys = boost_converter()
+        params = [4.0, 10.0, 20.0, 0.0]
+        orbit = only(find_periodic_skeleton(sys, [2], 4.0; params, search_min=[5.0, 0.0], search_max=[45.0, 4.0]))
+        config = ContinuationConfig(p_min=1.0, p_max=5.5, dsmax=0.05)
+        branch = continuation_branch(sys, config, 2; initial_point=orbit.point, params)
+        @test minimum(pt.param for pt in branch_points(branch)) < 1.75
+
+        # The regular part has one solution; the undetermined component stays zero.
+        solve = DynamicsKit._SingularSafeBorderedSolver()
+        dx, dp, ok, _ = solve([2.0 0.0; 0.0 0.0], [0.0, 0.0], [0.0, 0.0], 1.0, [4.0, 0.0], 3.0, 1.0, 1.0)
+        @test ok && dx ≈ [2.0, 0.0] && dp ≈ 3.0
+    end
+
+    @testset "A lost direction of a map is reported" begin
+        sys = DiscreteMap((x, p) -> SVector(0.5 * x[1] + sqrt(p[1] - 1)), 1, [:p], "Half line")
+        config = ContinuationConfig(p_min=0.5, p_max=2.0, dsmax=0.05)
+        start = (initial_point=[0.0], params=[1.0])
+        for reseed in (ReseedConfig(), ReseedConfig(enabled=true))
+            messages = String[]
+            branch = continuation_branch(sys, config, 1; start..., reseed, on_error=text -> push!(messages, text))
+            @test minimum(pt.param for pt in branch_points(branch)) >= 1
+            @test any(contains("backward"), messages)
+            @test_logs (:warn, r"no points on one side") match_mode=:any continuation_branch(
+                sys, config, 1; start..., reseed)
+        end
+    end
+
+    @testset "A lost direction of a flow is reported" begin
+        function f!(du, u, p, t)
+            r = hypot(u[1], u[2])
+            growth = 1 + sqrt(p[1] - 1) - r
+            du[1] = growth * u[1] - u[2]
+            du[2] = u[1] + growth * u[2]
+        end
+        section = PoincareSection((u, t, integrator) -> u[2]; direction=:up, projection=[1], template=[0.0, 0.0])
+        sys = ContinuousODE(f!, 2, section, [:p], "Half line flow"; tspan_hint=8.0, default_initial_state=[1.0, 0.0])
+        config = ContinuationConfig(p_min=0.5, p_max=2.0, dsmax=0.05)
+        start = (initial_point=SVector(1.0), params=[1.0])
+        messages = String[]
+        branch = @test_logs min_level=Base.CoreLogging.Warn match_mode=:any continuation_branch(
+            sys, config, 1; start..., on_error=text -> push!(messages, text))
+        @test minimum(pt.param for pt in branch_points(branch)) >= 1
+        @test any(contains("Backward"), messages)
+        @test_logs (:warn, r"no points on one side") match_mode=:any continuation_branch(sys, config, 1; start...)
+    end
+
+    @testset "A map branch that ends inside the interval is reported" begin
+        sys = DiscreteMap((x, p) -> SVector(0.5 * x[1] + sqrt(1 - p[1])), 1, [:p], "Ends at 1")
+        messages = String[]
+        continuation_branch(sys, ContinuationConfig(p_min=0.0, p_max=2.0, dsmax=0.05), 1;
+                            initial_point=[2sqrt(0.5)], params=[0.5], on_error=text -> push!(messages, text))
+        @test !isempty(messages)
+    end
+
+    @testset "An undefined map beyond the end of a branch" begin
+        sys = DiscreteMap((x, p) -> SVector(0.5 * x[1] + log(p[1])), 1, [:p], "Logarithm")
+        branch = continuation_branch(sys, ContinuationConfig(p_min=-1.0, p_max=2.0, dsmax=0.05), 1;
+                                     initial_point=[0.0], params=[1.0], reseed=ReseedConfig(enabled=true))
+        @test maximum(pt.param for pt in branch_points(branch)) == 2.0
+    end
+
+    @testset "Refinement of a map across a fold" begin
+        sys = DiscreteMap((x, p) -> SVector(x[1] + 0.5 * (p[1] - x[1]^2)), 1, [:p], "Fold")
+        branch = continuation_branch(sys, ContinuationConfig(p_min=-0.5, p_max=1.0, dsmax=0.05), 1;
+                                     initial_point=[0.9], params=[0.81])
+        refined = refine_branch(sys, branch, RefinementConfig(from_param=-0.2, to_param=0.5, dsmax=0.01))
+        states = [pt.x1 for pt in branch_points(refined)]
+        @test all(pt -> isapprox(pt.x1^2, pt.param; atol=1e-8), branch_points(refined))
+        @test minimum(states) < 0 < maximum(states)
+    end
+
+    @testset "Start values of a map" begin
+        sys = DiscreteMap((x, p) -> SVector(0.5 * x[1] + p[1]), 1, [:p], "Without defaults")
+        config = ContinuationConfig(p_min=0.0, p_max=1.0)
+        @test_throws ArgumentError continuation_branch(sys, config, 1; initial_point=[0.0])
+        for period in (1, 2)
+            branch = continuation_branch(sys, config, period; initial_point=SVector(1.0), params=[0.5])
+            @test extrema(pt.param for pt in branch_points(branch)) == (0.0, 1.0)
+        end
+    end
+
     @testset "Discrete auto-refine detects sparse short branches" begin
         sys = DiscreteMap((_, p) -> SVector(p[1]), 1, [:a], "Param fixed")
         config = ContinuationConfig(
@@ -547,6 +629,15 @@
         @test DynamicsKit._phase_jump_break_indices([
             [0.0, 0.0, 0.0, 0.0, 5.0, 5.0, 5.0, 5.0]
         ]) == Set([4])
+
+        # Large steps in one direction belong to a fold, a single one to a jump.
+        fast = [0.0, 0.01, 0.02, 0.03, 0.04, 0.3, 0.6, 0.8, 0.81, 0.82, 0.83, 0.84]
+        @test isempty(DynamicsKit._phase_jump_break_indices([fast]))
+        growing = [0.0, 0.01, 0.02, 0.03, 0.04, 0.06, 0.11, 0.21, 0.91, 0.92, 0.93, 0.94]
+        @test 8 in DynamicsKit._phase_jump_break_indices([growing])
+        isolated = [0:0.01:0.1; 1.0; 2:0.01:2.1]
+        @test DynamicsKit._phase_jump_break_indices([isolated]) == Set([11, 12])
+        @test DynamicsKit._phase_jump_break_indices([[fast[1:5]; 0.8 .+ fast[1:5]]]) == Set([5])
 
         # Fully constant branches must produce zero breaks: state_range == 0 means
         # every threshold candidate is zero, but there is also nothing to break.
@@ -1423,7 +1514,7 @@
             points = branch_points(branch)
             @test 0.49 < minimum(sign * pt.param for pt in points) < 0.492
             @test all(pt -> isapprox(pt.x1^2 + 0.49, sign * pt.param; atol=1e-8), points)
-            @test any(contains("With a smaller dsmax"), messages)
+            @test any(contains("try a smaller dsmax"), messages)
         end
     end
 

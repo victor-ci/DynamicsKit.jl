@@ -216,6 +216,19 @@
         @test sum(values(reachability_category_fractions(sample))) ≈ 1.0
     end
 
+    @testset "both orbits of a folded branch" begin
+        # Fixed points x = ±sqrt(p); the positive one is stable.
+        fold = DiscreteMap((x, p) -> SVector(x[1] + 0.5 * (p[1] - x[1]^2), 0.5 * x[2]), 2, [:p], "Fold")
+        points = [(param=x^2, x1=x, x2=0.0, stable=x > 0) for x in -0.9:0.1:0.9]
+        for order in (points, reverse(points))
+            branch = BranchResult(CombinedBranchResult(order, Any[]), 1, fold.name, :p, DateTime(2026, 1, 1))
+            sample = only(branch_reachability(fold, [branch], even_grid_cfg(x_min=-0.3)).samples)
+            @test sample.n_matched == sample.matched_counts[1] == sample.n_seeds
+            @test sample.branch_stable == [true]
+            @test sample.diagnostics["coveredBranchCount"] == 1
+        end
+    end
+
     # --- 10. unresolved: ambiguous between two equidistant branches ---------------------------
     @testset "unresolved ambiguity" begin
         # A contracting map with three coexisting stable fixed points (-1, 0), (0, 0), (1, 0).
@@ -468,6 +481,24 @@
         # Phase invariance: the two section-crossing phases (y=-0.1 and y=+0.1 launch states) reach
         # the same branch identity at each radius.
         @test sample.assignment[:, 1] == sample.assignment[:, 2]
+    end
+
+    @testset "continuous Poincaré, both orbits of a folded branch" begin
+        function f!(du, u, p, t)
+            r = hypot(u[1], u[2])
+            rate = (p[1] - (r - 2)^2) / r
+            du[1] = rate * u[1] - u[2]
+            du[2] = rate * u[2] + u[1]
+        end
+        section = PoincareSection((u, t, integrator) -> u[2]; direction=:up, projection=[1], template=[0.0, 0.0])
+        sys = ContinuousODE(f!, 2, section, [:p], "RadialFold"; tspan_hint=8.0, default_initial_state=[2.5, 0.0])
+        for radii in (1.0:0.125:3.0, 3.0:-0.125:1.0)
+            points = [(param=(r - 2)^2, x1=r, x2=0.0, stable=r > 2) for r in radii]
+            branch = BranchResult(CombinedBranchResult(points, Any[]), 1, sys.name, :p, DateTime(2026, 1, 1))
+            sample = only(branch_reachability(sys, [branch], radial_cfg(param_samples=[0.25], x_min=1.75)).samples)
+            @test sample.n_matched == sample.n_seeds
+            @test sample.branch_stable == [true]
+        end
     end
 
     # --- 18. ContinuousODE Poincaré: unstable separator receives zero -------------------------

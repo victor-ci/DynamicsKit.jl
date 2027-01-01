@@ -6,6 +6,7 @@ Settings of a one-parameter sweep.
 # Fields
 - `param_min`, `param_max`, `param_steps`: sweep with `param_steps + 1` values, both ends included.
 - `iterations`, `transient`: map iterations or Poincaré returns per value, and how many of them are discarded.
+  `transient` must be smaller than `iterations`.
 - `param_index`: position of the swept parameter in the parameter vector.
 - `linked_param_indices`: further positions that take the swept value.
 - `fixed_params`: full parameter vector; the swept positions are overwritten.

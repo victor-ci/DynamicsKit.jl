@@ -1,6 +1,7 @@
 using Test
 using DynamicsKit
 using ForwardDiff
+using LinearAlgebra
 using StaticArrays
 
 @testset "Switching map generator" begin
@@ -580,6 +581,62 @@ using StaticArrays
         end
         @test_throws ArgumentError cuk_converter_description(L1=-1.0)
         @test_throws ArgumentError sepic_converter_description(C1=0.0)
+    end
+
+    @testset "The affine flow is type-stable and does not allocate" begin
+        A, b, x = SMatrix{2, 2}(-1.0, 0.5, 2.0, -3.0), SVector(1.0, 0.0), SVector(0.2, 0.1)
+        flow = DynamicsKit._affine_flow_nd
+        @test (@inferred flow(x, A, b, 0.1)) isa SVector{2, Float64}
+        @inferred flow(x, A, b, ForwardDiff.Dual(0.1, 1.0))
+        allocations(x, A, b) = @allocated flow(x, A, b, 0.1)
+        allocations(x, A, b)
+        @test allocations(x, A, b) == 0
+    end
+
+    @testset "higher derivatives through the switching time" begin
+        # Reference: BigFloat map with the switching time solved by Newton's method, and central differences.
+        function reference_map(desc, x0, p)
+            on, off = desc.modes
+            T = big(DynamicsKit._sw_period(desc.period, p))
+            matrices(mode) = (big.(Matrix(DynamicsKit._sw_A(mode.A_fn, p))),
+                              big.(Vector(DynamicsKit._sw_b(mode.b_fn, p))))
+            function flow(x, (A, b), t)
+                M = [A b; zeros(BigFloat, 1, length(x) + 1)] * t
+                term = total = [x; big(1.0)]
+                for k in 1:80
+                    term = M * term / k
+                    total += term
+                end
+                return total[1:length(x)]
+            end
+            A, b = matrices(on)
+            t = big(Float64(on.duration_fn(SVector{4}(Float64.(x0)), p)))
+            for _ in 1:8
+                y = flow(x0, (A, b), t)
+                rate = A * y + b
+                t -= (y[2] + y[4] - big(p[1])) / (rate[2] + rate[4])
+            end
+            return flow(flow(x0, (A, b), t), matrices(off), T - t)
+        end
+
+        setprecision(BigFloat, 256) do
+            h = big"1e-12"
+            for (desc, start, p) in (
+                (cuk_converter_description(), [18.0, 1.8, 33.0, 2.2], [3.9, 20.0, 10.0]),
+                (sepic_converter_description(), [22.0, 1.9, 26.0, 1.4], [5.25, 24.0, 10.0]),
+            )
+                v = normalize([1.0, 2.0, 3.0, 4.0])
+                G = x -> collect(switching_map(desc).f(SVector{4}(x), p))
+                x0 = foldl((x, _) -> G(x), 1:4000; init=start)
+                period = DynamicsKit._sw_period(desc.period, p)
+                @test 0 < first(desc.modes).duration_fn(SVector{4}(x0), p) < period
+                g(k) = reference_map(desc, big.(x0) .+ k * h .* big.(v), p)
+                second = Float64.((g(1) - 2g(0) + g(-1)) / h^2)
+                third = Float64.((g(2) - 2g(1) + 2g(-1) - g(-2)) / (2h^3))
+                @test DynamicsKit._ad_second_directional(G, x0, v, v) ≈ second rtol=1e-10
+                @test DynamicsKit._ad_third_directional(G, x0, v, v, v) ≈ third rtol=1e-10
+            end
+        end
     end
 
     @testset "switching_map forwards switching events" begin

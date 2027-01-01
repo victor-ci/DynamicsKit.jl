@@ -1,3 +1,8 @@
+_check_kept_iterations(config::BruteForceConfig) =
+    config.transient < config.iterations || throw(ArgumentError(
+        "BruteForceConfig: `iterations` ($(config.iterations)) must be larger than " *
+        "`transient` ($(config.transient)), because it includes the transient."))
+
 """
     brute_force_diagram(sys, config::BruteForceConfig; initial_point=nothing, kwargs...) -> BruteForceResult
 
@@ -11,6 +16,7 @@ the requested number of crossings.
 function brute_force_diagram(sys::DiscreteMap, config::BruteForceConfig;
                              initial_point::Union{Nothing, AbstractVector}=nothing,
                              amplitude_cutoff::Float64=500.0)
+    _check_kept_iterations(config)
     param_values = range(config.param_min, config.param_max, length=config.param_steps + 1)
     x0 = isnothing(initial_point) ? zeros(SVector{sys.dim, Float64}) : SVector{sys.dim}(initial_point)
 
@@ -56,11 +62,12 @@ function brute_force_diagram(sys::ContinuousODE, config::BruteForceConfig;
                              solver=Tsit5(),
                              reltol::Float64=1e-8,
                              abstol::Float64=1e-8)
+    _check_kept_iterations(config)
     param_values = range(config.param_min, config.param_max, length=config.param_steps + 1)
     u0 = _resolve_initial_state(sys, initial_point)
     proj = sys.section.projection
     map_dim = length(proj)
-    n_keep = max(config.iterations - config.transient, 0)
+    n_keep = config.iterations - config.transient
 
     all_points = Vector{Vector{Vector{Float64}}}(undef, length(param_values))
     base_params = build_sweep_params(sys, config, config.param_min)

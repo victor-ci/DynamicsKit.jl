@@ -9,6 +9,8 @@ const _PHASE_JUMP_MULTIPLIER = 8.0
 const _PHASE_JUMP_RANGE_FRACTION = 0.05
 const _PHASE_JUMP_MIN_STEPS = 4
 const _PHASE_JUMP_MAX_BREAKS = typemax(Int)
+const _FOLD_WINDOW = 3
+const _FOLD_MOVEMENT_RATIO = 1.2
 
 function _contiguous_runs(indices::AbstractVector{<:Integer}; break_after::AbstractSet{<:Integer}=Set{Int}())
     isempty(indices) && return UnitRange{Int}[]
@@ -71,7 +73,7 @@ function _phase_jump_break_indices(values_per_dim::AbstractVector{<:AbstractVect
 
     candidates = Tuple{Int, Float64}[]
     for (i, d) in enumerate(jumps)
-        if isfinite(d) && d > threshold
+        if isfinite(d) && d > threshold && !_belongs_to_fold(values_per_dim, jumps, i)
             push!(candidates, (i, d))
         end
     end
@@ -86,6 +88,16 @@ function _phase_jump_break_indices(values_per_dim::AbstractVector{<:AbstractVect
         push!(breaks, i)
     end
     return breaks
+end
+
+# Near a fold, the neighbouring steps together move further in the same direction than the step itself. A jump to
+# another orbit stands alone.
+function _belongs_to_fold(values_per_dim, steps::Vector{Float64}, i::Int)
+    nearby = [j for j in max(1, i - _FOLD_WINDOW):min(length(steps), i + _FOLD_WINDOW) if j != i && isfinite(steps[j])]
+    moved = sum(nearby; init=0.0) do j
+        max(0.0, sum((v[j + 1] - v[j]) * (v[i + 1] - v[i]) for v in values_per_dim if length(v) > length(steps)))
+    end
+    return moved > _FOLD_MOVEMENT_RATIO * steps[i]^2
 end
 
 _trace_breaks(trace) = hasproperty(trace, :breaks) ? trace.breaks : Set{Int}()
@@ -1107,7 +1119,8 @@ const orbit_phase_alignment_shift = _orbit_phase_alignment_shift
 Return the indices after which a branch jumps to another orbit, given one vector of values per state variable.
 
 A step is a jump if it exceeds both a multiple of the lower quartile of all steps (`multiplier`) and a fraction of
-the extent of the branch (`range_fraction`). Steps to or from `NaN` are ignored.
+the extent of the branch (`range_fraction`). A long step near a fold does not count as a jump. It is recognised by its
+neighbouring steps, which together move further in the same direction. Steps to or from `NaN` are ignored.
 """
 const phase_jump_break_indices = _phase_jump_break_indices
 

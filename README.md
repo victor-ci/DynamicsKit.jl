@@ -63,8 +63,11 @@ To begin, see [Getting started](https://victor-ci.github.io/DynamicsKit.jl/dev/g
 
 ## Citing
 
-Please cite the article that introduces the library, [A Bifurcation-Based Design Procedure for Operationally Robust
-Chaos in the Vilnius Oscillator](https://doi.org/10.3390/electronics0004707946), Electronics 2027, 16(1), 208.
+If you use DynamicsKit.jl in your work, please cite:
+
+> V. C. Iheanacho et al., "A Bifurcation-Based Design Procedure for Operationally Robust Chaos in the Vilnius
+> Oscillator", *Electronics* **16**(1), 208 (2027).
+> [doi:10.3390/electronics0004707946](https://doi.org/10.3390/electronics0004707946)
 
 ## Related
 

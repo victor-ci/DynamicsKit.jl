@@ -825,11 +825,6 @@ function _atlas_recon_bruteforce_reuse_candidate(sys::DynamicalSystem,
     )
 
     n_keep = bf_config.iterations - bf_config.transient
-    n_keep >= 0 || return nothing, _atlas_recon_bruteforce_reuse_diagnostics(;
-        reused=false,
-        reason="negative_post_transient_count",
-        base_diag_kwargs...
-    )
 
     if sys isa ContinuousODE
         _atlas_continuous_recon_crossings(periods) == n_keep || return nothing, _atlas_recon_bruteforce_reuse_diagnostics(;

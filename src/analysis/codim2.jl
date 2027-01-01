@@ -231,6 +231,7 @@ function codim2_curve(sys::DynamicalSystem,
                 sys,
                 local_continuation,
                 period;
+                on_error=Returns(nothing),
                 initial_point=initial_point,
                 params=slice_params,
                 kwargs...
@@ -683,7 +684,7 @@ function _codim2_defining_curve(sys::DynamicalSystem,
         step = abs(curve_cfg.ds)
         for _ in 1:3
             result = try
-                continuation(build_prob(z0, p2_seed), PALC(), build_par(step);
+                continuation(build_prob(z0, p2_seed), PALC(bls=_SingularSafeBorderedSolver()), build_par(step);
                              normC=norminf, verbosity=0, bothside=true)
             catch err
                 err isa InterruptException && rethrow()

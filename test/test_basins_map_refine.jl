@@ -902,8 +902,7 @@ end
         # would pick a seed at ~0.50 (the midpoint of [0.0, 1.0]) — but the only
         # candidates in-window cluster around 0.10–0.30 and at 0.95, so the
         # midpoint rule lands at 0.30. The coverage-aware rule should instead
-        # target the centre of the big gap (~0.60) and pick the candidate
-        # closest to that, which is 0.95 — the under-covered side.
+        # pick the point after the big gap, which is 0.95.
         dense_cluster = [0.10, 0.15, 0.20, 0.25, 0.30]
         far_point = 0.95
         points = Any[(param=p, x1=Float64(i)) for (i, p) in enumerate(vcat(dense_cluster, [far_point]))]

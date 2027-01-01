@@ -18,9 +18,8 @@ function _check_param_indices(sys::DynamicalSystem, indices, n::Int)
         "$(sys.name): parameter index $(first(filter(!in(1:n), indices))) is outside the $n parameters of the system."))
 end
 
-# `NaN` counts as missing. Most callers overwrite the positions `written`, so these need no value. The continuation of
-# a map starts from `placeholder` there.
-function _resolve_params(sys::DynamicalSystem, given::AbstractVector{<:Real}, written=Int[]; placeholder=0.0)
+# `NaN` counts as missing. Most callers overwrite the positions `written`, so these need no value.
+function _resolve_params(sys::DynamicalSystem, given::AbstractVector{<:Real}, written=Int[])
     n = max(length(sys.param_names), length(sys.default_params), length(given))
     isempty(sys.param_names) && (n = max(n, maximum(written; init=0)))
     _check_param_indices(sys, written, n)
@@ -30,7 +29,7 @@ function _resolve_params(sys::DynamicalSystem, given::AbstractVector{<:Real}, wr
         isnan(value) || (params[idx] = value)
     end
     for idx in written
-        isnan(params[idx]) && (params[idx] = placeholder)
+        isnan(params[idx]) && (params[idx] = 0.0)
     end
     label(idx) = idx <= length(sys.param_names) ? String(sys.param_names[idx]) : "p[$idx]"
     missing_ones = [label(idx) for idx in 1:n if isnan(params[idx])]

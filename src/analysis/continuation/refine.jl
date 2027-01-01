@@ -510,37 +510,17 @@ function _discrete_branch_refinement_intervals(branch::BranchResult, config::Con
     return _merge_param_intervals(intervals)
 end
 
-# Point next to the largest gap in the interval, where new points are needed most. Fewer than two points inside
-# define no gap; then the point nearest to the middle is taken.
+# Point after the widest gap between neighbouring recorded points in the interval, where new points are needed most.
+# Without such a gap, the point nearest to the middle is taken.
 function _refinement_seed_index(branch::BranchResult, from_param::Float64, to_param::Float64)
-    points = _branch_points(branch)
-    pars = Float64[pt.param for pt in points]
-    lo = min(from_param, to_param)
-    hi = max(from_param, to_param)
+    pars = Float64[pt.param for pt in _branch_points(branch)]
+    lo, hi = minmax(from_param, to_param)
     margin = 100eps(_param_scale(lo, hi))
-    in_window = findall(p -> lo - margin <= p <= hi + margin, pars)
-
-    if length(in_window) >= 2
-        sorted_window = sort(in_window; by=i -> pars[i])
-        sorted_pars = pars[sorted_window]
-        boundaries = Float64[lo, sorted_pars..., hi]
-        best_gap_size = -Inf
-        best_gap_center = (lo + hi) / 2
-        for k in 1:(length(boundaries) - 1)
-            gap = boundaries[k + 1] - boundaries[k]
-            if gap > best_gap_size
-                best_gap_size = gap
-                best_gap_center = (boundaries[k + 1] + boundaries[k]) / 2
-            end
-        end
-        local_idx = argmin(abs.(sorted_pars .- best_gap_center))
-        return sorted_window[local_idx]
-    end
-
-    mid = (lo + hi) / 2
-    search_set = isempty(in_window) ? collect(eachindex(pars)) : in_window
-    local_idx = argmin(abs.(pars[search_set] .- mid))
-    return search_set[local_idx]
+    inside = [lo - margin <= p <= hi + margin for p in pars]
+    steps = [i for i in 1:(length(pars) - 1) if inside[i] && inside[i + 1]]
+    isempty(steps) || return argmax(i -> abs(pars[i + 1] - pars[i]), steps) + 1
+    candidates = any(inside) ? findall(inside) : eachindex(pars)
+    return argmin(i -> abs(pars[i] - (lo + hi) / 2), candidates)
 end
 
 _branch_param_tol(points) = 1e-10 * maximum(abs(Float64(pt.param)) for pt in points; init=0.0)
@@ -704,8 +684,8 @@ Repeat the continuation of `original` between `config.from_param` and `config.to
 `config`.
 
 The result contains only the new branch in this interval; `auto_refine_branch` also inserts it into the original.
-A map starts at `from_param`, a flow at a recorded point next to the widest gap in the interval. Pass the `params`
-and `linked_param_indices` used for `original`, because a `BranchResult` does not store them.
+The continuation starts at a recorded point next to the widest gap between recorded points. Pass the `params` and
+`linked_param_indices` used for `original`, because a `BranchResult` does not store them.
 """
 function refine_branch(sys::ContinuousODE, original::BranchResult, config::RefinementConfig;
                        params::Vector{Float64}=Float64[],
@@ -980,85 +960,36 @@ function refine_branch(sys::DiscreteMap, original::BranchResult, config::Refinem
                        reseed::ReseedConfig=ReseedConfig(),
                        on_reseed::Union{Nothing, Function}=nothing)
     period = original.period
-    branch = original.branch
     param_index = something(findfirst(==(original.param_name), sys.param_names), 1)
     base_params = _resolve_params(sys, params, [param_index; linked_param_indices])
 
-    branch_points = collect(branch.branch)
-    all_pars = [pt.param for pt in branch_points]
-    all_x1 = [getproperty(pt, :x1) for pt in branch_points]
+    points = _branch_points(original)
+    isempty(points) && error("Cannot refine an empty branch.")
 
-    from_p = min(config.from_param, config.to_param)
-    to_p = max(config.from_param, config.to_param)
-    start_param = clamp(config.from_param, from_p, to_p)
-
-    # `from_param` may be the upper end of the interval; the branch then runs to lower parameters.
-    before_idx = findlast(p -> p <= start_param, all_pars)
-    after_idx = findfirst(p -> p >= start_param, all_pars)
-
-    if isnothing(before_idx) && isnothing(after_idx)
-        error("Refinement interval [$from_p, $to_p] has no overlap with branch parameter range [$(minimum(all_pars)), $(maximum(all_pars))]")
-    end
-
-    hint_idx = isnothing(before_idx) ? after_idx : before_idx
+    from_p, to_p = minmax(config.from_param, config.to_param)
+    lowest, highest = extrema(Float64(pt.param) for pt in points)
+    (from_p <= highest && to_p >= lowest) || error(
+        "The refinement interval [$from_p, $to_p] does not overlap the parameter range [$lowest, $highest] " *
+        "of the branch.")
+    seed = points[_refinement_seed_index(original, from_p, to_p)]
+    start_param = clamp(Float64(seed.param), from_p, to_p)
 
     dim = sys.dim
 
-    F_start = (x) -> begin
-        pv = inject_param(base_params, param_index, start_param, linked_param_indices)
+    F = (x, p) -> begin
+        pv = inject_param(base_params, param_index, p.p, linked_param_indices)
         sv = SVector{dim}(x)
         for _ in 1:period
             sv = sys.f(sv, pv)
         end
         Array(sv) .- x
     end
-    # All coordinates are needed: with zeros beyond x1, Newton can fail even well inside the branch.
-    hint_state = _branch_point_state(branch_points[hint_idx])
-    x1_hint = isempty(hint_state) ? all_x1[hint_idx] : hint_state[1]
-    x0_guess = zeros(dim)
-    if isempty(hint_state)
-        x0_guess[1] = x1_hint
-    else
-        @inbounds for d in 1:min(length(hint_state), dim)
-            x0_guess[d] = hint_state[d]
-        end
-    end
-
-    x0, converged = _newton_for_refine(F_start, x0_guess, 1e-10, 50)
-    if !converged
-        for scale in [0.3, 0.1, -0.3, 0.5, -0.5]
-            x0_guess2 = copy(x0_guess)
-            for d in 2:dim
-                x0_guess2[d] = abs(x0_guess[d]) > 1e-9 ? x0_guess[d] * (1 + scale) : x1_hint * scale
-            end
-            x0, converged = _newton_for_refine(F_start, x0_guess2, 1e-10, 50)
-            converged && break
-        end
-    end
-    if !converged
-        error("Could not find fixed point at start of refinement interval (param=$start_param)")
-    end
-
-    if period == 1
-        F = (x, p) -> begin
-            pv = inject_param(base_params, param_index, p.p, linked_param_indices)
-            Array(sys.f(SVector{dim}(x), pv)) .- x
-        end
-    else
-        F = (x, p) -> begin
-            pv = inject_param(base_params, param_index, p.p, linked_param_indices)
-            sv = SVector{dim}(x)
-            for _ in 1:period
-                sv = sys.f(sv, pv)
-            end
-            Array(sv) .- x
-        end
-    end
+    x0, converged = _newton_for_refine(x -> F(x, (p=start_param,)), _branch_point_state(seed), 1e-10, 50)
+    converged || error("Could not find an orbit of the branch at the start of the refinement (param=$start_param)")
 
     local_config = ContinuationConfig(
         p_min=from_p, p_max=to_p,
-        ds=sign(config.to_param - config.from_param) == 0 ? config.ds : sign(config.to_param - config.from_param) * abs(config.ds),
-        dsmax=config.dsmax, dsmin=config.dsmin,
+        ds=config.ds, dsmax=config.dsmax, dsmin=config.dsmin,
         max_steps=config.max_steps,
         newton_tol=config.newton_tol, newton_max_iter=config.newton_max_iter,
         detect_bifurcation=config.detect_bifurcation,
