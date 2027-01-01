@@ -1,9 +1,12 @@
-# Clock jitter and current-reference noise in a peak-current boost converter (runs in under a minute on 8 threads).
-#
-# The noise levels are assumed. Replace them with the clock jitter and the current-reference noise of
-# your circuit.
-#
-# Run from the repository root: julia -t auto --project=. docs/examples/cycle_noise.jl
+"""
+Clock jitter and noise of the current reference in a boost converter with peak-current control.
+
+The noise levels are assumed. Replace them with those of your circuit.
+
+Run (under a minute on 8 threads):
+
+    julia --threads auto --project=. docs/examples/cycle_noise.jl
+"""
 
 using DynamicsKit
 using Plots

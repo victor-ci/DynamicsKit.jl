@@ -11,5 +11,5 @@ var/
 /docs/dev/
 
 # PkgBenchmark artifacts
-/benchmark/
-/bench/result.md
+/benchmark/tune.json
+/benchmark/result.md

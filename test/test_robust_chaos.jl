@@ -502,6 +502,37 @@ using Dates: DateTime
         @test only(rt.regions).leaf_cell_count == region.leaf_cell_count
     end
 
+    @testset "Integration — a periodic strip of known width stays outside the certified regions" begin
+        low, high = 0.44, 0.56
+        sys = DiscreteMap(2, [:a, :b], "Cat map with a periodic strip") do x, p
+            low <= p[1] <= high ? x / 4 : SVector(mod(x[1] + x[2], 1.0), mod(x[1] + 2x[2], 1.0))
+        end
+        plane = BifurcationMapConfig(
+            a_min=0.0, a_max=1.0, a_steps=8, b_min=0.0, b_max=1.0, b_steps=4, a_index=1, b_index=2,
+            base_params=[0.25, 0.5], max_period=3, iterations=120, precision=1e-6, reuse_neighbor_seeds=false,
+            lyapunov_iterations=140, lyapunov_transient=30)
+        atlas = AtlasConfig(
+            brute_force=BruteForceConfig(param_min=0.0, param_max=1.0, param_steps=6, fixed_params=[0.25, 0.5],
+                                         iterations=120, transient=50),
+            continuation=ContinuationConfig(p_min=0.0, p_max=1.0, ds=0.04, dsmax=0.08, max_steps=40),
+            periods=1:3, max_period=3, recon_steps=5, cache_enabled=false)
+        basins = BasinsConfig(bif_param=0.25, fixed_params=[0.25, 0.5], x_min=0.13, x_max=0.87, x_steps=1,
+                              y_min=0.17, y_max=0.83, y_steps=1, iterations=40, max_period=3)
+        function certified_regions(total_budget, max_depth)
+            cfg = RobustChaosRegionConfig(
+                map=plane, adaptive=AdaptiveMapConfig(; total_budget, max_depth), lyapunov_field=plane,
+                atlas=atlas, basins=basins, max_atlas_slices_per_region=2, max_basin_knots_per_region=2)
+            result = robust_chaos_region_certificate(sys, cfg; initial_point=[sqrt(2) - 1, sqrt(3) - 1])
+            return filter(region -> region.verdict == :certified, result.regions)
+        end
+        area(regions) = sum(region.area for region in regions)
+        fine, coarse = certified_regions(850, 3), certified_regions(45, 0)
+        @test length(fine) == 2
+        @test all(region -> region.a_max <= low || region.a_min >= high, [fine; coarse])
+        @test 0 < area(coarse) < area(fine) <= 1 - (high - low)
+        @test area(fine) >= 0.87
+    end
+
     @testset "min_crossing_time propagation rebuilds the config intact" begin
         # Pins the regression directly: the transform used to write the
         # rebuilt ROOT config into AtlasConfig.brute_force. The corruption

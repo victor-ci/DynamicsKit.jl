@@ -105,4 +105,4 @@ variable `DYNAMICSKIT_CUDA_HEAP_MB` above its default of 256.
 All times except those in the GPU table are from an Apple M1 Pro with Julia 1.12. Time the second call in your own
 tests, because the first one includes compilation. The branches were computed with one thread unless stated otherwise.
 Scripts for your own comparisons are in
-[`docs/benchmarks`](https://github.com/victor-ci/DynamicsKit.jl/tree/main/docs/benchmarks).
+[`benchmark`](https://github.com/victor-ci/DynamicsKit.jl/tree/main/benchmark).

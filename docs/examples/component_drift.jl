@@ -1,15 +1,16 @@
-# Do circuits that work when they are built keep working in service?
-#
-# 1. A Vilnius oscillator that must stay chaotic between 0 and 60 °C.
-# 2. A boost converter that must stay in period one while its output capacitor ages.
-#
-# Temperature coefficients and ageing limits come from the datasheets cited beside them. Values marked as
-# assumed have no datasheet source. The part tolerances are typical grades and the settings of the trimmer
-# and of the supply are assumed.
-#
-# Run from the repository root (about 5 minutes on 8 threads):
-#   julia -t 8 --project=. docs/examples/component_drift.jl
-# Settings: DRIFT_CIRCUITS (oscillators drawn, default 60).
+"""
+Share of the circuits that still work in service, among those that work when they are built.
+
+  1. A Vilnius oscillator that must stay chaotic between 0 and 60 °C.
+  2. A boost converter that must stay in period 1 while its output capacitor ages.
+
+Temperature coefficients and ageing limits come from the datasheets cited beside them. Values marked as assumed have no
+datasheet source. The part tolerances are typical grades, and the settings of the trimmer and of the supply are assumed.
+
+Run (about 5 minutes on 8 threads; the environment variable DRIFT_CIRCUITS sets the number of oscillators, default 60):
+
+    julia --threads auto --project=. docs/examples/component_drift.jl
+"""
 
 using DynamicsKit
 using Plots

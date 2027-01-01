@@ -1,8 +1,12 @@
-# Noise of the operational amplifier in the Vilnius oscillator (runs in about a minute on 8 threads).
-#
-# The part values are assumed. Replace them, and the amplifier noise, with those of your circuit.
-#
-# Run from the repository root: julia -t auto --project=. docs/examples/circuit_noise.jl
+"""
+Noise of the operational amplifier in the Vilnius oscillator.
+
+The part values are assumed. Replace them, and the amplifier noise, with those of your circuit.
+
+Run (about a minute on 8 threads):
+
+    julia --threads auto --project=. docs/examples/circuit_noise.jl
+"""
 
 using DynamicsKit
 using Plots
