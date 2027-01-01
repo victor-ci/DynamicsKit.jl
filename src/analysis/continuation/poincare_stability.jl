@@ -493,59 +493,28 @@ function _map_multipliers(sys::DiscreteMap,
     return eigvals(map_jacobian)
 end
 
-function _map_multipliers(sys::ContinuousODE,
-                          state::AbstractVector,
-                          params::AbstractVector,
-                          period::Int;
-                          fd_step::Float64=1e-6,
-                          solver=Tsit5(),
-                          reltol::Float64=1e-8,
-                          abstol::Float64=1e-8,
-                          tmax::Union{Nothing, Float64}=nothing,
-                          min_crossing_time::Float64=1e-6,
-                          ode_jacobian_method::Symbol=:finite_difference)
+# NaN if the trajectory does not return to the section.
+function _map_jacobian(sys::ContinuousODE, state::AbstractVector, params::AbstractVector, period::Int;
+                       fd_step::Float64=1e-6, ode_jacobian_method::Symbol=:finite_difference,
+                       residual::Union{Nothing, Function}=nothing, solver=Tsit5(), reltol::Float64=1e-8,
+                       abstol::Float64=1e-8, tmax::Union{Nothing, Float64}=nothing, min_crossing_time::Float64=1e-6)
     x0 = collect(Float64, state)
-    map_dim = length(x0)
-    local_params = collect(Float64, params)
+    ode = (; solver, reltol, abstol, tmax, min_crossing_time)
     if ode_jacobian_method == :variational
-        map_jacobian, found = _poincare_projected_jacobian_variational(
-            sys,
-            x0,
-            local_params;
-            period=period,
-            solver=solver,
-            reltol=reltol,
-            abstol=abstol,
-            tmax=tmax,
-            min_crossing_time=min_crossing_time
-        )
-        found || error("Variational Poincaré derivative failed to find a period-$period return for $(sys.name).")
-        all(isfinite, map_jacobian) || error(
-            "Variational Poincare return-map Jacobian contains non-finite values for $(sys.name).")
-        return eigvals(map_jacobian)
-    elseif ode_jacobian_method != :finite_difference
-        throw(ArgumentError("Unknown ODE Jacobian method $(repr(ode_jacobian_method)); expected :finite_difference or :variational."))
+        jacobian, found = _poincare_projected_jacobian_variational(sys, x0, collect(Float64, params); period, ode...)
+        return found ? jacobian : fill(NaN, length(x0), length(x0))
     end
+    ode_jacobian_method == :finite_difference || throw(ArgumentError(
+        "Unknown ODE Jacobian method $(repr(ode_jacobian_method)); expected :finite_difference or :variational."))
+    return _fd_jacobian(something(residual, x -> _map_residual(sys, x, params, period; ode...)), x0, fd_step) + I
+end
 
-    F = x -> begin
-        next_point, found = _poincare_projected(
-            sys,
-            x,
-            local_params;
-            period=period,
-            solver=solver,
-            reltol=reltol,
-            abstol=abstol,
-            tmax=tmax,
-            min_crossing_time=min_crossing_time
-        )
-        found || return fill(NaN, map_dim)
-        next_point .- x
-    end
-    map_jacobian = _fd_jacobian(F, x0, fd_step) + Matrix{Float64}(I, map_dim, map_dim)
-    all(isfinite, map_jacobian) || error(
-        "Finite-difference Poincare return-map Jacobian contains non-finite values for $(sys.name).")
-    return eigvals(map_jacobian)
+function _map_multipliers(sys::ContinuousODE, state::AbstractVector, params::AbstractVector, period::Int; kwargs...)
+    jacobian = _map_jacobian(sys, state, params, period; kwargs...)
+    all(isfinite, jacobian) || error(
+        "The derivative of the period-$period return map of $(sys.name) is not finite. The trajectory may not return " *
+        "to the section.")
+    return eigvals(jacobian)
 end
 
 function _map_stability(sys::DynamicalSystem,

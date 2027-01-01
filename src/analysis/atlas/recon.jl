@@ -537,8 +537,8 @@ function _atlas_verify_periodic_anchor(sys::DynamicalSystem,
         )
         ode_kwargs = sys isa ContinuousODE ? (
             solver=solver,
-            reltol=reltol,
-            abstol=abstol,
+            reltol=_return_map_tol(tol, reltol),
+            abstol=_return_map_tol(tol, abstol),
             min_crossing_time=min_crossing_time,
         ) : NamedTuple()
         seeds = find_periodic_skeleton(sys, [period], sample.param; common_kwargs..., ode_kwargs...)

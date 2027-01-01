@@ -11,35 +11,32 @@ Start Julia with several threads:
 julia --threads auto
 ```
 
-Most functions then use all of them. A bifurcation diagram of the Rössler system with 201 parameter values takes 8.7 s
-with one thread and 1.2 s with eight.
-
-A single branch uses at most two threads, because each of its points starts from the previous one, and
-[`noise_regime`](@ref) runs mostly on one.
+Most functions then use all of them, while [`noise_regime`](@ref) runs mostly on one. A bifurcation diagram of the
+Rössler system with 201 parameter values takes 8.7 s with one thread and 1.2 s with eight.
 
 ## Accuracy of a branch
 
-For a differential equation, the accuracy of the branch decides how long it takes to follow. It is set by `newton_tol`
-in [`ContinuationConfig`](@ref): the orbit at every point must close to within this value. The accuracy of the
-integration is chosen to match.
+[`continuation_branch`](@ref) computes the branch of a differential equation in two passes. The first pass follows the
+branch with low accuracy. The second corrects each point to the accuracy `newton_tol` in
+[`ContinuationConfig`](@ref), by default `1e-10`. The points do not depend on each other in the second pass, so it uses
+all threads.
 
-The table gives the time of a [`continuation_atlas`](@ref), a search for the periodic orbits in an interval. It covers
-the Rössler system with ``c`` from 2.4 to 4.4 and periods 1 to 6:
+For the period-1 branches of three oscillators, two passes are faster than a single accurate pass:
 
-| `newton_tol` | Time |
-| :--- | ---: |
-| `1e-10` (default) | 23 s |
-| `1e-8` | 9 s |
-| `1e-6` | 5 s |
+| Oscillator | One pass | Two passes | Two passes, eight threads |
+| :--- | ---: | ---: | ---: |
+| Rössler | 0.21 s | 0.09 s | 0.04 s |
+| Vilnius | 4.9 s | 2.9 s | 0.8 s |
+| Simple Colpitts | 1.5 s | 0.4 s | 0.1 s |
 
-All three find the same windows. With `1e-6`, however, a point close to a bifurcation can be marked stable when it is
-unstable, or the reverse. Two steps give both speed and accuracy:
+Both methods give the same orbits. If the first pass fails on one side of the start value, that side is repeated with
+full accuracy. To use one pass throughout, set `coarse_tol=0`.
 
-1. Follow the branch with `newton_tol=1e-8` or `1e-6`. Values above `1e-6` save no more time.
-2. Locate its bifurcations with [`map_special_points`](@ref), which computes the orbits there again. A fold is only as
-   accurate as the steps of the branch, so use a small `dsmax` near it.
+The integration tolerances `reltol` and `abstol` are chosen to match `newton_tol`. Do not loosen them alone, because
+Newton's method may then not reach `newton_tol`.
 
-Do not loosen `reltol` and `abstol` alone. The orbits then cannot close to within `newton_tol`, and the branch fails.
+To locate the bifurcations on a branch, use [`map_special_points`](@ref). A fold is only as accurate as the steps of the
+branch, so use a small `dsmax` near it.
 
 ## Choose a solver
 
@@ -50,8 +47,9 @@ Do not loosen `reltol` and `abstol` alone. The orbits then cannot close to withi
 | stiff: some parts react much faster than others | [`select_ode_solver`](@ref)`("rosenbrock23")` |
 | not stiff, high accuracy | `Vern9()` from OrdinaryDiffEqVerner.jl |
 
-`Vern9()` can save time at the default accuracy of a branch. A period-1 branch of the Rössler system takes 0.27 s with
-`Tsit5()` and 0.09 s with `Vern9()`. For the Vilnius oscillator the gain is smaller, 7.0 s and 5.1 s.
+`Vern9()` can save time at the default accuracy of a branch. With two passes on one thread, it shortens the Rössler
+branch in the table above from 0.09 s to 0.04 s and the simple Colpitts branch from 0.4 s to 0.2 s. The Vilnius branch
+does not become faster.
 
 Rosenbrock23 is a low-order method and becomes slow at small tolerances. If [`map_special_points`](@ref) or
 [`find_periodic_skeleton`](@ref) is slow with it, pass a larger `tol`, for example `1e-7`. The integration
@@ -105,6 +103,6 @@ variable `DYNAMICSKIT_CUDA_HEAP_MB` above its default of 256.
 ## How the times were measured
 
 All times except those in the GPU table are from an Apple M1 Pro with Julia 1.12. Time the second call in your own
-tests, because the first one includes compilation. The branches were computed with one thread, the atlas with eight.
+tests, because the first one includes compilation. The branches were computed with one thread unless stated otherwise.
 Scripts for your own comparisons are in
 [`docs/benchmarks`](https://github.com/victor-ci/DynamicsKit.jl/tree/main/docs/benchmarks).

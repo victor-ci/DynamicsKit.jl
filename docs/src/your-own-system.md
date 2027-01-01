@@ -161,6 +161,34 @@ described in [Component tolerances](tolerances.md).
 
 This circuit is included as [`boost_converter`](@ref), together with [further converters](@ref api-systems).
 
+## Running on several threads
+
+When Julia runs with [several threads](@ref "Use all threads"), the analyses evaluate your equations for several
+orbits at the same time. Apart from `du`, the function must therefore not change any array or variable defined outside
+it. For example, this version of the Lorenz equations is not safe:
+
+```julia
+using LinearAlgebra
+
+const A = [-10 10 0; 0 -1 0; 0 0 -8/3]
+const products = zeros(3)    # shared by all threads
+
+function unsafe_lorenz!(du, u, p, t)
+    mul!(products, A, u)
+    du[1] = products[1]
+    du[2] = products[2] + u[1] * (p[1] - u[3])
+    du[3] = products[3] + u[1] * u[2]
+    return nothing
+end
+```
+
+One thread can overwrite `products` while another still needs it. The results can then be wrong without any error
+message. Keep intermediate values in local variables, as `lorenz!` does in the example above, or write them to `du`.
+Arrays that are only read, such as `A`, are safe.
+
+The same rule applies to every function you supply: the function of a map, the Poincaré section, and the matrices and
+durations of a switching circuit.
+
 ## Use with DynamicalSystems.jl
 
 After `using DynamicalSystemsBase`, [`to_dynamicalsystem`](@ref) converts a system for ChaosTools, Attractors and the

@@ -118,7 +118,8 @@ end
 A flow `du/dt = f(u, p, t)` with a Poincaré section. The periodic-orbit analyses assume an autonomous system.
 
 # Fields
-- `f`: in-place right-hand side `(du, u, p, t) -> nothing`, used on the CPU.
+- `f`: in-place right-hand side `(du, u, p, t) -> nothing`, used on the CPU. Several threads call it at the same time,
+  so it must not write to memory that the calls share, such as a preallocated array.
 - `dim`: number of state variables.
 - `section`: the `PoincareSection`.
 - `param_names`: names of the parameters, in the order of the parameter vector `p`.

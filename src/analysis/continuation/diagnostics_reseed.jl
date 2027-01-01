@@ -216,7 +216,7 @@ function _run_continuation_direction(prob, config::ContinuationConfig;
         detect_bifurcation = config.detect_bifurcation,
         n_inversion = 6,
         a = config.a,
-        η = _first_step_divisor(ds, config.p_min, config.p_max, p_max - p_min),
+        η = _first_step_divisor(ds, config.p_min, config.p_max, p_max - p_min; config.newton_tol),
         detect_fold = config.detect_fold,
         save_sol_every_step = config.save_sol_every_step
     )
@@ -232,14 +232,52 @@ function _report_continuation_error(on_error::Union{Nothing, Function}, context:
     return nothing
 end
 
+# The norm of BifurcationKit, in which a regular step is about as long as its `ds`.
+function _step_length(a, b)
+    n = max(1, length(_branch_point_state(b)))
+    return sqrt((_branch_point_distance(a, b)^2 / n + (b.param - a.param)^2) / 2)
+end
+
+# A much longer step has either passed a sharp bend or reached another orbit. Smaller steps lead to the same point only
+# at a bend.
+function _without_jumps(result, prob_from_seed::Function, config::ContinuationConfig)
+    points = _segment_points(result)
+    for i in 2:length(points)
+        a, b = points[i - 1], points[i]
+        ds = max(abs(a.ds), abs(b.ds))
+        _step_length(a, b) > 2.5 * ds || continue
+        towards = i > 2 ? a.param - points[i - 2].param : b.param - a.param
+        _small_steps_connect(prob_from_seed, config, a, b, copysign(ds / 10, towards)) && continue
+        return CombinedBranchResult(points[1:(i - 1)], filter(special -> special.idx < i, _segment_specials(result)))
+    end
+    return result
+end
+
+function _small_steps_connect(prob_from_seed::Function, config::ContinuationConfig, a, b, ds::Float64)
+    step, h = _step_length(a, b), abs(ds)
+    small = ContinuationConfig(config; ds=h, dsmax=h, dsmin=h / 10, max_steps=ceil(Int, 3step / h),
+                               detect_bifurcation=0)
+    points = try
+        _segment_points(_run_continuation_direction(prob_from_seed(_branch_point_state(a), a.param), small;
+                                                    p_min=config.p_min, p_max=config.p_max, ds))
+    catch err
+        err isa InterruptException && rethrow()
+        return false
+    end
+    nearest = argmin(_step_length(pt, b) for pt in points)
+    return _step_length(points[nearest], b) < 0.1 * step &&
+           all(_step_length(points[k], points[k + 1]) < 0.5 * step for k in 1:(nearest - 1))
+end
+
 function _run_continuation_direction_safe(prob_builder::Function, config::ContinuationConfig;
                                           p_min::Float64,
                                           p_max::Float64,
                                           ds::Float64,
+                                          check::Function=identity,
                                           on_error::Union{Nothing, Function}=nothing,
                                           context::AbstractString="Continuation direction failed")
     try
-        return _run_continuation_direction(prob_builder(), config; p_min=p_min, p_max=p_max, ds=ds)
+        return check(_run_continuation_direction(prob_builder(), config; p_min=p_min, p_max=p_max, ds=ds))
     catch err
         err isa InterruptException && rethrow()
         _report_continuation_error(on_error, context, err)
@@ -259,8 +297,8 @@ function _merge_continuation_branches(backward, forward)
     if !isnothing(forward)
         forward_points = collect(forward.branch)
         if !isempty(points) && !isempty(forward_points)
-            same_start = abs(points[end].param - forward_points[1].param) <= 1e-10 &&
-                         abs(getproperty(points[end], :x1) - getproperty(forward_points[1], :x1)) <= 1e-8
+            # The first states can differ slightly if one direction was repeated with higher accuracy.
+            same_start = points[end].param == forward_points[1].param
             forward_points = same_start ? forward_points[2:end] : forward_points
         end
         append!(points, forward_points)
@@ -287,12 +325,12 @@ function _segment_specials(result)
 end
 
 function _append_segment!(points::Vector{Any}, specials::Vector{Any}, result;
-                          param_tol::Float64=1e-9, state_tol::Float64=1e-8)
+                          state_tol::Float64=1e-8)
     seg_points = _segment_points(result)
     if !isempty(points) && !isempty(seg_points)
         last_pt = points[end]
         first_pt = seg_points[1]
-        if abs(last_pt.param - first_pt.param) <= param_tol &&
+        if isapprox(last_pt.param, first_pt.param; rtol=1e-9) &&
            abs(getproperty(last_pt, :x1) - getproperty(first_pt, :x1)) <= state_tol
             seg_points = seg_points[2:end]
         end
@@ -342,6 +380,7 @@ function _run_continuation_direction_with_reseed(prob_from_seed::Function,
                                                  p_min::Float64,
                                                  p_max::Float64,
                                                  ds::Float64,
+                                                 check::Function=identity,
                                                  on_error::Union{Nothing, Function}=nothing,
                                                  context::AbstractString="Continuation direction failed")
     direction = ds >= 0 ? 1.0 : -1.0
@@ -351,7 +390,7 @@ function _run_continuation_direction_with_reseed(prob_from_seed::Function,
 
     result = _run_continuation_direction_safe(
         () -> prob_from_seed(collect(Float64, x0), p0), config;
-        p_min=p_min, p_max=p_max, ds=ds, on_error=on_error, context=context)
+        p_min=p_min, p_max=p_max, ds=ds, check=check, on_error=on_error, context=context)
 
     isnothing(result) && return nothing, ReseedDiagnostics(0, Float64[], :initial_failure)
 
@@ -404,7 +443,7 @@ function _run_continuation_direction_with_reseed(prob_from_seed::Function,
 
         seg = _run_continuation_direction_safe(
             () -> prob_from_seed(new_seed, p_query), config;
-            p_min=p_min, p_max=p_max, ds=ds, on_error=on_error,
+            p_min=p_min, p_max=p_max, ds=ds, check=check, on_error=on_error,
             context="Re-seeded continuation failed near parameter $(round(p_query, sigdigits=6))")
 
         if isnothing(seg)
@@ -429,31 +468,60 @@ function _run_continuation_direction_with_reseed(prob_from_seed::Function,
     return CombinedBranchResult(points, specials), ReseedDiagnostics(length(reseed_params), reseed_params, reason)
 end
 
-function _complete_continuous_branch(prob_builder::Function, config::ContinuationConfig, p0::Float64;
+function _finishes_direction(result, config::ContinuationConfig, p_min::Float64, p_max::Float64)
+    isnothing(result) && return false
+    info = diagnose_continuation_termination(result, ContinuationConfig(config; p_min, p_max))
+    return info.reason in (REACHED_BOUNDARY, HIT_MAX_STEPS)
+end
+
+function _recorded_length(result)
+    isnothing(result) && return -1.0
+    points = [[Float64(pt.param); _branch_point_state(pt)] for pt in result.branch]
+    return sum(norm(points[i + 1] - points[i]) for i in 1:(length(points) - 1); init=0.0)
+end
+
+# `passes` lists settings and problems from coarse to accurate. A direction that stops early in one is repeated with
+# the next, and the longest result is kept.
+function _complete_continuous_branch(passes::Vector, p0::Float64, x0::AbstractVector;
                                      on_error::Union{Nothing, Function}=nothing,
                                      reseed_cfg::ReseedConfig=ReseedConfig(),
-                                     prob_from_seed::Union{Nothing, Function}=nothing,
                                      reseed_skeleton::Union{Nothing, Function}=nothing,
-                                     x0::Union{Nothing, AbstractVector}=nothing,
                                      on_reseed::Union{Nothing, Function}=nothing)
-    use_reseed = reseed_cfg.enabled && !isnothing(prob_from_seed) &&
-                 !isnothing(reseed_skeleton) && !isnothing(x0)
+    config = first(last(passes))
+    use_reseed = reseed_cfg.enabled && !isnothing(reseed_skeleton)
 
     margin = 10eps(_param_scale(config.p_min, config.p_max))
     run_backward = p0 > config.p_min + margin
     run_forward = p0 < config.p_max - margin
 
-    run_dir = function (p_lo, p_hi, dsdir, ctx)
+    run_pass = function (pass_config, prob_from_seed, p_lo, p_hi, dsdir, ctx, report)
+        check = result -> _without_jumps(result, prob_from_seed, pass_config)
         if use_reseed
             return _run_continuation_direction_with_reseed(
-                prob_from_seed, reseed_skeleton, config, reseed_cfg, x0, p0;
-                p_min=p_lo, p_max=p_hi, ds=dsdir, on_error=on_error, context=ctx)
-        else
-            res = _run_continuation_direction_safe(
-                prob_builder, config; p_min=p_lo, p_max=p_hi, ds=dsdir,
-                on_error=on_error, context=ctx)
-            return res, nothing
+                prob_from_seed, reseed_skeleton, pass_config, reseed_cfg, x0, p0;
+                p_min=p_lo, p_max=p_hi, ds=dsdir, check=check, on_error=report, context=ctx)
         end
+        res = _run_continuation_direction_safe(
+            () -> prob_from_seed(x0, p0), pass_config; p_min=p_lo, p_max=p_hi, ds=dsdir,
+            check=check, on_error=report, context=ctx)
+        return res, nothing
+    end
+
+    run_dir = function (p_lo, p_hi, dsdir, ctx)
+        kept, kept_diag = nothing, nothing
+        for (i, (pass_config, prob_from_seed)) in enumerate(passes)
+            report = i == length(passes) ? on_error : nothing
+            res, diag = run_pass(pass_config, prob_from_seed, p_lo, p_hi, dsdir, ctx, report)
+            if _recorded_length(res) >= _recorded_length(kept)
+                kept, kept_diag = res, diag
+            end
+            _finishes_direction(res, pass_config, p_lo, p_hi) &&
+                any(pt -> abs(pt.param - p0) > 1e-4 * (p_hi - p_lo), res.branch) && break
+        end
+        isnothing(kept) || _finishes_direction(kept, config, p_lo, p_hi) || _report_continuation_error(
+            on_error, ctx, "The branch ends at parameter $(round(last(kept.branch).param; sigdigits=6)), inside the " *
+            "interval. With a smaller dsmax it may continue further.")
+        return kept, kept_diag
     end
 
     backward = nothing

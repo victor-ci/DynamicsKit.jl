@@ -161,6 +161,7 @@ function _atlas_branch_switching_skeleton(sys::ContinuousODE,
                                           kwargs...)
     lo, hi, seed_points = _atlas_branch_switching_seed_box(seed_state, atlas_config)
     local_params = inject_param(base_params, cont_config.param_index, param, cont_config.linked_param_indices)
+    tol = max(cont_config.newton_tol, 1e-8)
     seeds = find_periodic_skeleton(
         sys,
         [period],
@@ -172,11 +173,11 @@ function _atlas_branch_switching_skeleton(sys::ContinuousODE,
         params=local_params,
         param_index=cont_config.param_index,
         linked_param_indices=cont_config.linked_param_indices,
-        tol=max(cont_config.newton_tol, 1e-8),
+        tol=tol,
         max_iter=max(cont_config.newton_max_iter, 40),
         solver=solver,
-        reltol=reltol,
-        abstol=abstol,
+        reltol=_return_map_tol(tol, reltol),
+        abstol=_return_map_tol(tol, abstol),
         min_crossing_time=min_crossing_time,
         threaded=false,
         cache_enabled=false
@@ -1037,8 +1038,8 @@ trajectory can be missed.
 Selected keywords:
 - `initial_point`: start point of every sampled orbit.
 - `params`: full parameter vector; the default is `config.brute_force.fixed_params`.
-- `reltol`, `abstol`: tolerances (flows only). Continuation and refinement use the default tolerances of
-  `continuation_branch` where these are smaller.
+- `reltol`, `abstol`: tolerances (flows only). The orbit search, continuation and refinement use the default tolerances
+  of `find_periodic_skeleton` and `continuation_branch` where these are smaller.
 - `log`: function called with progress messages.
 - `cache_file`: file for the result. A stored result is returned if the library version and all inputs that affect
   the result are the same; otherwise the result is computed again and the file is replaced. To detect changed
