@@ -1101,6 +1101,27 @@
         pars = [pt.param for pt in merged.branch.branch]
         @test xs == [0.00, 0.21, 0.30, 0.39, 0.60, 1.40, 1.60, 1.80]
         @test pars == [0.00, 0.20, 0.30, 0.40, 0.60, 0.40, 0.20, 0.00]
+
+        # A segment that stops at the fold must not replace the points beyond it.
+        stopped = [(param=p, x1=p, stable=true) for p in 0.1:0.1:0.6]
+        segment = BranchResult(DynamicsKit.CombinedBranchResult(stopped, []), 1, "FoldedMock", :a, DynamicsKit.now())
+        kept = DynamicsKit._splice_refined_continuous_branches(folded_branch, [segment])
+        @test branch_points(kept) == [folded_points[1]; stopped; folded_points[5:end]]
+
+        # A segment that runs past the end of the branch replaces all points up to this end.
+        cubic(xs) = [(param=x^3 - x, x1=x, stable=true) for x in xs]
+        short = BranchResult(DynamicsKit.CombinedBranchResult(cubic(-0.25:0.1:1.25), []), 1, "Cubic", :a,
+                             DynamicsKit.now())
+        long = BranchResult(DynamicsKit.CombinedBranchResult(cubic(-1.2:0.02:1.3), []), 1, "Cubic", :a,
+                            DynamicsKit.now())
+        @test branch_points(DynamicsKit._splice_refined_continuous_branches(short, [long])) == branch_points(long)
+
+        # The state is constant except for rounding errors.
+        constant(ps) = BranchResult(DynamicsKit.CombinedBranchResult(
+            [(param=p, x1=1 / 3 + 1e-15 * (-1)^k, stable=true) for (k, p) in enumerate(ps)], []), 1, "Constant", :a,
+                                    DynamicsKit.now())
+        refined = DynamicsKit._splice_refined_continuous_branches(constant(0:0.1:1), [constant(0.2:0.03:0.8)])
+        @test issorted(pt.param for pt in branch_points(refined))
     end
 
     @testset "Phase 2: _fd_jacobian per-column step scaling" begin
@@ -1160,6 +1181,8 @@
     end
 
     @testset "Continuation/reseed/refinement config validation" begin
+        @test_throws AssertionError ContinuationConfig(p_min=0.0, p_max=1.0, coarse_tol=-1.0)
+        @test_throws AssertionError RefinementConfig(from_param=0.0, to_param=1.0, coarse_tol=NaN)
         @test_throws AssertionError ContinuationConfig(p_min=0.0, p_max=1.0, ds=0.0)
         @test_throws AssertionError ContinuationConfig(p_min=0.0, p_max=1.0, dsmin=0.1, dsmax=0.01)
         @test_throws AssertionError ContinuationConfig(p_min=0.0, p_max=1.0, save_sol_every_step=0)
@@ -1230,6 +1253,223 @@
         config = ContinuationConfig(p_min=0.0, p_max=1e5, ds=0.02, dsmax=2e3)
         branch = continuation_branch(sys, config; initial_point=[1.3, 0.4], params=[0.03, 0.3])
         @test extrema(pt.param for pt in branch_points(branch)) == (0.0, 1e5)
+    end
+
+    @testset "A flow branch is followed in two passes" begin
+        rossler, evaluations = rossler_oscillator(), Threads.Atomic{Int}(0)
+        counted = ContinuousODE((du, u, p, t) -> (Threads.atomic_add!(evaluations, 1); rossler.f(du, u, p, t)), 3,
+                                rossler.section, rossler.param_names, "Rössler"; tspan_hint=rossler.tspan_hint)
+        config = ContinuationConfig(p_min=2.4, p_max=3.2, ds=0.02, dsmax=0.1, param_index=3)
+        branches = map((1e-6, 0.0)) do coarse_tol
+            evaluations[] = 0
+            branch = continuation_branch(counted, ContinuationConfig(config; coarse_tol);
+                                         initial_point=[4.58, 1.53], params=[0.2, 0.2, 2.5])
+            (; branch, points=branch_points(branch), evaluations=evaluations[])
+        end
+        two, one = branches
+        @test two.evaluations < 0.6 * one.evaluations
+        @test map(pt -> pt.param, two.points[[1, end]]) == [2.4, 3.2]
+        for i in (1, length(two.points))
+            j = argmin(abs(pt.param - two.points[i].param) for pt in one.points)
+            @test two.points[i].x1 ≈ one.points[j].x1 atol=1e-9
+        end
+        flips = [only(map_special_points(rossler, b.branch, [0.2, 0.2, 2.5]; detect=(:pd,),
+                                         attach_normal_forms=false)).param for b in branches]
+        @test flips[1] ≈ flips[2] atol=1e-7
+        @test all(pt -> pt.stable == (pt.param < flips[2]), two.points)
+    end
+
+    @testset "Two passes give the exact cycle on both sides of a fold" begin
+        # The radius follows r' = r (μ + r^2 - r^4), so cycles satisfy μ = r^4 - r^2 with a fold at r^2 = 1/2.
+        sys = ContinuousODE((du, u, p, t) -> begin
+            r2 = u[1]^2 + u[2]^2
+            growth = p[1] + r2 - r2^2
+            du[1] = u[2] + u[1] * growth
+            du[2] = -u[1] + u[2] * growth
+            nothing
+        end, 2, PoincareSection((u, t, i) -> u[2]; direction=:up, projection=[1], template=[0.0, 0.0]), [:μ],
+                            "Cycle fold"; tspan_hint=7.0)
+        config = ContinuationConfig(p_min=-0.3, p_max=-0.02, ds=0.005, dsmax=0.03)
+        radius = sqrt((1 + sqrt(1 - 4 * 0.02)) / 2)
+        branch = continuation_branch(sys, config; initial_point=[-radius], params=[-0.02],
+                                     record=(x, p; k...) -> (x1=x[1], energy=x[1]^2 / 2))
+        points = branch_points(branch)
+        @test extrema(pt.x1^2 for pt in points)[1] < 0.3
+        for pt in points
+            r2 = pt.x1^2
+            @test pt.param ≈ r2^2 - r2 atol=1e-9
+            @test pt.energy ≈ r2 / 2 atol=1e-12
+            @test pt.stable == (r2 > 0.5)
+        end
+
+        # The branch turns back at -0.25. No cycle exists between there and the end of the interval.
+        short = ContinuationConfig(p_min=-0.2501, p_max=-0.249, ds=0.01, dsmax=0.03)
+        points = branch_points(continuation_branch(sys, short; initial_point=[-sqrt((1 + sqrt(0.002)) / 2)],
+                                                   params=[-0.2495]))
+        @test all(pt -> isapprox(pt.param, pt.x1^4 - pt.x1^2; atol=1e-9), points)
+    end
+
+    @testset "A branch is followed through sharp bends" begin
+        config = ContinuationConfig(p_min=0.0, p_max=1.0, ds=0.01, dsmax=0.05)
+        section = PoincareSection((u, t, i) -> u[2]; direction=:up, projection=[1, 3], template=zeros(3))
+        bent(rate) = ContinuousODE((du, u, p, t) -> begin
+            radial = 1 - u[1]^2 - u[2]^2
+            du[1] = -u[2] + u[1] * radial
+            du[2] = u[1] + u[2] * radial
+            du[3] = rate(u[3], p[1])
+            nothing
+        end, 3, section, [:p], "Bend"; tspan_hint=7.0)
+
+        # The cycle has x = 10 max(p - 0.5, 0).
+        sys = bent((x, p) -> 10 * max(p - 0.5, 0.0) - x)
+        for p0 in (0.1, 0.107, 0.113)
+            points = branch_points(continuation_branch(sys, config; initial_point=[1.0, 0.0], params=[p0]))
+            @test extrema(pt.param for pt in points) == (0.0, 1.0)
+            @test all(pt -> isapprox(pt.x2, 10 * max(pt.param - 0.5, 0.0); atol=1e-8), points)
+        end
+
+        # The cycle satisfies p = 0.5 + 10x / 3 for x < 0 and p = 0.5 - x / 10 for x > 0, so the branch turns back.
+        sys = bent((x, p) -> 0.1 * (p - 0.5 - (x < 0 ? 10x / 3 : -x / 10)))
+        for p0 in (0.1, 0.107, 0.113, 0.121, 0.127)
+            points = branch_points(continuation_branch(sys, config; initial_point=[1.0, 0.3 * (p0 - 0.5)], params=[p0]))
+            @test maximum(pt.x2 for pt in points) > 3
+        end
+    end
+
+    @testset "A period-2 branch started next to its period doubling stays on it" begin
+        sys = flip_oscillator(strength=0.01)
+        config = ContinuationConfig(p_min=-0.2, p_max=1.0, ds=0.01, dsmax=0.05)
+        points = branch_points(continuation_branch(sys, config, 2; initial_point=[1.0, 0.03, 0.0], params=[0.0009]))
+        @test maximum(pt.param for pt in points) == 1.0
+        @test all(pt -> isapprox(pt.x2^2 + pt.x3^2, pt.param; atol=1e-7), points)
+    end
+
+    @testset "The correction reaches orbits with weak damping" begin
+        # The cycle has radius sqrt(μ). A small residual leaves a large error, because the multiplier is 0.994.
+        sys = ContinuousODE((du, u, p, t) -> begin
+            growth = 1e-3 * (p[1] - u[1]^2 - u[2]^2)
+            du[1] = u[2] + u[1] * growth
+            du[2] = -u[1] + u[2] * growth
+            nothing
+        end, 2, PoincareSection((u, t, i) -> u[2]; direction=:up, projection=[1], template=[0.0, 0.0]), [:μ],
+                            "Weakly damped"; tspan_hint=7.0)
+        config = ContinuationConfig(p_min=0.498, p_max=0.502, ds=1e-4, dsmax=1e-4)
+        record(x, p; iter, state, k...) = (x1=x[1],)
+        points = branch_points(continuation_branch(sys, config; initial_point=[-sqrt(0.5)], params=[0.5], record))
+        @test extrema(pt.param for pt in points) == (0.498, 0.502)
+        @test all(pt -> isapprox(pt.x1^2, pt.param; atol=1e-6), points)
+    end
+
+    @testset "Refinement keeps the order of points for a parameter far from zero" begin
+        # The fixed point rises and falls again, so each state occurs at two parameter values.
+        sys = DiscreteMap((x, p) -> SVector(x[1] + 0.5 * (4 * (p[1] - 100) * (101 - p[1]) - x[1])), 1, [:R], "Arch")
+        config = ContinuationConfig(p_min=100.0, p_max=101.0, ds=0.02, dsmax=0.07)
+        branch = continuation_branch(sys, config; initial_point=[0.0], params=[100.0])
+        refined = [pt.param for pt in branch_points(auto_refine_branch(sys, branch, config; params=[100.0]))]
+        @test length(refined) > length(branch_points(branch))
+        @test issorted(refined)
+    end
+
+    @testset "Two passes give accurate period-2 orbits and their stability" begin
+        # The period-2 orbit of the Rössler system with a = b = 0.2 loses its stability at c = 3.84.
+        sys = rossler_oscillator()
+        seed = only(find_periodic_skeleton(sys, [2], 3.2; params=[0.2, 0.2, 3.2], param_index=3)).point
+        for method in (:finite_difference, :variational)
+            config = ContinuationConfig(p_min=3.0, p_max=4.0, ds=0.02, dsmax=0.05, param_index=3,
+                                        ode_jacobian_method=method)
+            points = branch_points(continuation_branch(sys, config, 2; initial_point=seed, params=[0.2, 0.2, 3.2]))
+            @test extrema(pt.param for pt in points) == (3.0, 4.0)
+            for pt in points
+                misfit = DynamicsKit._map_residual(sys, [pt.x1, pt.x2], [0.2, 0.2, pt.param], 2; reltol=1e-13,
+                                                   abstol=1e-13)
+                @test maximum(abs, misfit) < 1e-9
+                abs(pt.param - 3.84) > 0.01 && @test pt.stable == (pt.param < 3.84)
+            end
+        end
+    end
+
+    @testset "A direction that stops early in the first pass is repeated in the second" begin
+        sys = radial_oscillator()
+        config = ContinuationConfig(p_min=0.2, p_max=1.0, ds=0.02, dsmax=0.05)
+        ode = (solver=DynamicsKit.Tsit5(), reltol=1e-12, abstol=1e-12, tmax=nothing, min_crossing_time=1e-6)
+        problem(system) = DynamicsKit._flow_problem_from_seed(system, config, 1, [0.5]; fd_step=1e-6, ode...,
+                                                              record=DynamicsKit._default_record)
+        broken = ContinuousODE((du, u, p, t) -> p[1] > 0.7 ? fill!(du, 0.0) : sys.f(du, u, p, t), 2, sys.section,
+                               sys.param_names, sys.name; tspan_hint=sys.tspan_hint)
+        messages = String[]
+        passes = [(ContinuationConfig(config; newton_tol=1e-6), problem(broken)), (config, problem(sys))]
+        branch = DynamicsKit._complete_continuous_branch(passes, 0.5, [sqrt(0.5) + 1e-7];
+                                                         on_error=m -> push!(messages, m))
+        params = [pt.param for pt in branch.branch]
+        @test extrema(params) == (0.2, 1.0)
+        @test allunique(params)
+        @test isempty(messages)
+    end
+
+    @testset "Points found before an orbit leaves the section are kept" begin
+        # The cycle has radius sqrt(μ) and crosses the section at height 0.7 only for μ > 0.49.
+        sys = radial_oscillator(level=0.7)
+        reversed = ContinuousODE((du, u, p, t) -> sys.f(du, u, -p, t), 2, sys.section, [:q], "Reversed";
+                                 tspan_hint=sys.tspan_hint)
+        for (flow, sign) in ((sys, 1), (reversed, -1)), method in (:finite_difference, :variational),
+            coarse_tol in (0.0, 1e-6)
+
+            p_min, p_max = minmax(0.3sign, 1.0sign)
+            config = ContinuationConfig(; p_min, p_max, ds=0.01, dsmax=0.05, dsmin=1e-4, coarse_tol,
+                                        ode_jacobian_method=method)
+            messages = String[]
+            branch = continuation_branch(flow, config; initial_point=[-sqrt(1.0 - 0.49)], params=[1.0 * sign],
+                                         on_error=m -> push!(messages, m))
+            points = branch_points(branch)
+            @test 0.49 < minimum(sign * pt.param for pt in points) < 0.492
+            @test all(pt -> isapprox(pt.x1^2 + 0.49, sign * pt.param; atol=1e-8), points)
+            @test any(contains("With a smaller dsmax"), messages)
+        end
+    end
+
+    @testset "The correction reports points above newton_tol" begin
+        messages = String[]
+        config = ContinuationConfig(p_min=0.4, p_max=0.6, ds=0.02, dsmax=0.05, newton_tol=1e-17)
+        branch = continuation_branch(radial_oscillator(), config; initial_point=[sqrt(0.5)], params=[0.5],
+                                     on_error=m -> push!(messages, m))
+        @test any(contains("above 10 times newton_tol"), messages)
+        @test all(pt -> isapprox(pt.x1^2, pt.param; atol=1e-10), branch_points(branch))
+    end
+
+    @testset "A point that cannot be corrected is removed" begin
+        sys, config = radial_oscillator(level=0.7), ContinuationConfig(p_min=0.3, p_max=1.0)
+        point(μ, x) = (x1=x, param=μ, stable=true)
+        branch(points) = BranchResult(DynamicsKit.CombinedBranchResult(points, []), 1, "Radial", :μ,
+                                      DynamicsKit.now())
+        messages = String[]
+        ode = (solver=DynamicsKit.Tsit5(), reltol=1e-12, abstol=1e-12, tmax=nothing, min_crossing_time=1e-6)
+        correct(points) = DynamicsKit._corrected_branch(sys, branch(points), config, [1.0]; fd_step=1e-6, ode...,
+            record=DynamicsKit._default_record, on_error=m -> push!(messages, m))
+        good, lost = [point(μ, -sqrt(μ - 0.49) + 1e-7) for μ in (0.8, 0.9)], point(0.35, -0.01)
+        corrected = branch_points(correct([good; lost]))
+        @test [pt.param for pt in corrected] == [0.8, 0.9]
+        @test all(pt -> isapprox(pt.x1^2 + 0.49, pt.param; atol=1e-9), corrected)
+        @test only(messages) |> contains("1 of 3 points were removed")
+        @test_throws ErrorException correct([lost])
+    end
+
+    @testset "Refinement fills a gap for very small parameters" begin
+        henon, radial, unit = henon_map(), radial_oscillator(), 1e-9
+        map = DiscreteMap((x, p) -> henon.f(x, [p[1] / unit, p[2]]), 2, [:a, :b], "Hénon")
+        flow = ContinuousODE((du, u, p, t) -> radial.f(du, u, p ./ unit, t), 2, radial.section, radial.param_names,
+                             radial.name; tspan_hint=radial.tspan_hint)
+        for (sys, params, initial_point) in ((map, [0.4 * unit, 0.3], [0.6, 0.1]), (flow, [0.4 * unit], [sqrt(0.4)]))
+            config = ContinuationConfig(p_min=0.2 * unit, p_max=1.2 * unit, ds=0.02, dsmax=0.05)
+            branch = continuation_branch(sys, config; initial_point, params)
+            points = branch_points(branch)
+            outside = filter(pt -> !(0.6unit < pt.param < 0.9unit), points)
+            gappy = BranchResult(DynamicsKit.CombinedBranchResult(outside, []), 1, branch.system_name,
+                                 branch.param_name, branch.timestamp)
+            refined = [pt.param / unit for pt in branch_points(auto_refine_branch(sys, gappy, config; params))]
+            @test issorted(refined) || issorted(refined; rev=true)
+            @test count(p -> 0.6 < p < 0.9, refined) >= count(pt -> 0.6unit < pt.param < 0.9unit, points)
+            @test count(p -> !(0.6 < p < 0.9), refined) >= length(outside)
+        end
     end
 
     @testset "Targeted re-seed recovers a truncated continuous branch" begin

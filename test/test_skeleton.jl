@@ -247,6 +247,29 @@ end
         end
     end
 
+    @testset "Each orbit is found once near a period doubling" begin
+        # The period doubling of the period-1 orbit is at a = 3 (1 - b)^2 / 4 = 0.3675.
+        for (a, periods) in ((0.3674, [1, 1]), (0.367499, [1, 1]), (0.36751, [1, 1, 2]), (0.368, [1, 1, 2]))
+            orbits = find_periodic_skeleton(henon_map(), [1, 2], a; params=[a, 0.3])
+            @test [orbit.period for orbit in orbits] == periods
+        end
+
+        henon, unit = henon_map(), 1e-5
+        small = DiscreteMap((x, p) -> unit * henon.f(x / unit, p), 2, henon.param_names, "Small Hénon")
+        orbits = find_periodic_skeleton(small, [1, 2], 0.4; params=[0.4, 0.3], search_min=fill(-2.5unit, 2),
+                                        search_max=fill(2.5unit, 2))
+        @test [orbit.period for orbit in orbits] == [1, 1, 2]
+
+        rossler = rossler_oscillator()
+        for (c, periods) in ((2.83, [1]), (2.84, [1, 2]))
+            point = collect_poincare_points(rossler, [0.2, 0.2, c]; crossings=1, transient=300)[1]
+            orbits = find_periodic_skeleton(rossler, [1, 2], c; params=[0.2, 0.2, c], param_index=3, n_initial=4,
+                                            search_min=point .- 0.3, search_max=point .+ 0.3)
+            @test [orbit.period for orbit in orbits] == periods
+            @test last(orbits).stable
+        end
+    end
+
     @testset "Skeleton cache accepts any captured value" begin
         curve(shift) = ComputedCurve([0.1 * i + shift for i in 1:20])
         buffers = Vector{Vector{Float64}}(undef, 2)

@@ -2,7 +2,7 @@ module TestFixtures
 
 using DynamicsKit
 
-export henon_atlas_payload, henon_two_cycle, radial_oscillator, with_temp_workbench_dirs
+export flip_oscillator, henon_atlas_payload, henon_two_cycle, radial_oscillator, with_temp_workbench_dirs
 
 function henon_atlas_payload(; run_config=Dict{String, Any}(), payload=Dict{String, Any}())
     base_run_config = Dict{String, Any}(
@@ -69,6 +69,23 @@ function radial_oscillator(; speed=1.0, direction=:up, level=0.0)
         default_initial_state=[1.0, 0.1],
         default_params=[0.25]
     )
+end
+
+# The period-1 orbit at y = z = 0 doubles its period at p = 0. The period-2 orbit has y^2 + z^2 = p on the section.
+function flip_oscillator(; strength=0.1, damping=0.3)
+    function f!(du, u, p, t)
+        c, s, y, z = u
+        du[1] = -s + c * (1 - c^2 - s^2)
+        du[2] = c + s * (1 - c^2 - s^2)
+        along = y^2 * (1 + c) / 2 + z^2 * (1 - c) / 2 + y * z * s
+        growth = strength * (p[1] - along)
+        growth /= sqrt(1 + growth^2)
+        du[3] = -z / 2 + (growth * (1 + c) - damping * (1 - c)) / 2 * y + (growth + damping) * s / 2 * z
+        du[4] = y / 2 + (growth + damping) * s / 2 * y + (growth * (1 - c) - damping * (1 + c)) / 2 * z
+        nothing
+    end
+    section = PoincareSection((u, t, integrator) -> u[2]; direction=:up, projection=[1, 3, 4], template=zeros(4))
+    return ContinuousODE(f!, 4, section, [:p], "Flip Oscillator"; tspan_hint=7.0)
 end
 
 function with_temp_workbench_dirs(f::Function)

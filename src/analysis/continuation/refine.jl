@@ -137,8 +137,6 @@ function _canonicalize_branch_representatives(sys::DiscreteMap,
     )
 end
 
-_canonicalize_branch_representatives(::ContinuousODE, branch::BranchResult, _base_params::AbstractVector, _linked_param_indices::Vector{Int}) = branch
-
 # Closure limits for the minimal period, far above the error that Newton leaves at a converged point. The value for
 # flows is larger because every return carries integration error.
 const _PERIOD_TRIM_PRECISION_DISCRETE = 1e-4
@@ -220,28 +218,30 @@ function _minimal_period_trim_diagnostics(branch::BranchResult;
     )
 end
 
-function _finalize_minimal_period_trim(sys::DynamicalSystem,
-                                       branch::BranchResult,
-                                       base_params::AbstractVector,
-                                       linked_param_indices::Vector{Int};
-                                       trim_to_minimal_period::Bool=false,
-                                       on_trim::Union{Nothing, Function}=nothing,
-                                       kwargs...)
-    if !trim_to_minimal_period
-        canonical = _canonicalize_branch_representatives(sys, branch, base_params, linked_param_indices)
-        return _branch_with_recomputed_stability(sys, canonical, base_params, linked_param_indices; kwargs...)
-    end
+function _trimmed_to_minimal_period(sys::DynamicalSystem,
+                                    branch::BranchResult,
+                                    base_params::AbstractVector,
+                                    linked_param_indices::Vector{Int};
+                                    trim_to_minimal_period::Bool=false,
+                                    on_trim::Union{Nothing, Function}=nothing,
+                                    kwargs...)
+    trim_to_minimal_period || return branch
     diag_ref = Ref{Any}(nothing)
-    trim_kwargs = filter(option -> first(option) ∉ (:fd_step, :ode_jacobian_method), kwargs)
     trimmed = _trim_branch_to_period(sys, branch, base_params, linked_param_indices;
-                                     trim_diagnostics=diag_ref, trim_kwargs...)
+                                     trim_diagnostics=diag_ref, kwargs...)
     isnothing(on_trim) || on_trim(diag_ref[])
     if isnothing(trimmed)
         dropped = diag_ref[] isa AbstractDict ? get(diag_ref[], "droppedCount", length(_branch_points(branch))) : length(_branch_points(branch))
         error("Minimal-period trimming removed all $dropped points from the period-$(branch.period) branch of $(branch.system_name); the continued curve is a lower-period alias.")
     end
+    return trimmed
+end
+
+function _finalize_minimal_period_trim(sys::DiscreteMap, branch::BranchResult, base_params::AbstractVector,
+                                       linked_param_indices::Vector{Int}; kwargs...)
+    trimmed = _trimmed_to_minimal_period(sys, branch, base_params, linked_param_indices; kwargs...)
     canonical = _canonicalize_branch_representatives(sys, trimmed, base_params, linked_param_indices)
-    return _branch_with_recomputed_stability(sys, canonical, base_params, linked_param_indices; kwargs...)
+    return _branch_with_recomputed_stability(sys, canonical, base_params, linked_param_indices)
 end
 
 # Smallest m with f^m(x) ≈ x. A solution of f^N(x) = x can have any divisor of N as its minimal period. Returns
@@ -397,13 +397,23 @@ function _merge_param_intervals(intervals::Vector{Tuple{Float64, Float64}})
     merged = Tuple{Float64, Float64}[ordered[1]]
     for (lo, hi) in Iterators.drop(ordered, 1)
         prev_lo, prev_hi = merged[end]
-        if lo <= prev_hi + 100eps(Float64)
+        if lo <= prev_hi + 100eps(_param_scale(lo, prev_hi))
             merged[end] = (prev_lo, max(prev_hi, hi))
         else
             push!(merged, (lo, hi))
         end
     end
     return merged
+end
+
+# If the parameter range is narrower than `dsmax`, as for a capacitance in farads, no parameter gap can exceed it. The
+# median gap is then used instead.
+function _parameter_steps(gaps, config::ContinuationConfig)
+    ds = abs(config.ds)
+    dsmax = max(abs(config.dsmax), ds, eps(Float64))
+    config.p_max - config.p_min > dsmax && return ds, dsmax
+    typical = _diagnostic_median(gaps)
+    return typical * ds / dsmax, typical
 end
 
 function _continuous_branch_refinement_intervals(branch::BranchResult, config::ContinuationConfig;
@@ -418,8 +428,7 @@ function _continuous_branch_refinement_intervals(branch::BranchResult, config::C
 
     pars = Float64[pt.param for pt in points]
     gaps = abs.(diff(pars))
-    abs_ds = abs(config.ds)
-    dsmax_scale = max(abs(config.dsmax), abs_ds, eps(Float64))
+    abs_ds, dsmax_scale = _parameter_steps(gaps, config)
     intervals = Tuple{Float64, Float64}[]
 
     for i in 1:(length(pars) - 1)
@@ -466,16 +475,16 @@ function _discrete_branch_refinement_intervals(branch::BranchResult, config::Con
     gaps = abs.(diff(pars))
     isempty(gaps) && return Tuple{Float64, Float64}[]
 
-    dsmax_scale = max(abs(config.dsmax), abs(config.ds), eps(Float64))
+    abs_ds, dsmax_scale = _parameter_steps(gaps, config)
     reference_gaps = length(gaps) > tail_window ? gaps[1:max(end - tail_window, 1)] : gaps
-    typical_gap = max(_diagnostic_median(reference_gaps), abs(config.ds), eps(Float64))
+    typical_gap = max(_diagnostic_median(reference_gaps), abs_ds)
     # Below dsmax, so that the wide gaps left by steps close to dsmax are found.
     max_allowed_gap = max(gap_factor * typical_gap, gap_dsmax_factor * dsmax_scale)
     intervals = Tuple{Float64, Float64}[]
 
     for i in eachindex(gaps)
         gaps[i] > max_allowed_gap || continue
-        pad = max(interval_padding_factor * gaps[i], abs(config.ds))
+        pad = max(interval_padding_factor * gaps[i], abs_ds)
         lo = max(config.p_min, min(pars[i], pars[i + 1]) - pad)
         hi = min(config.p_max, max(pars[i], pars[i + 1]) + pad)
         hi > lo && push!(intervals, (lo, hi))
@@ -508,7 +517,8 @@ function _refinement_seed_index(branch::BranchResult, from_param::Float64, to_pa
     pars = Float64[pt.param for pt in points]
     lo = min(from_param, to_param)
     hi = max(from_param, to_param)
-    in_window = findall(p -> lo - 100eps(Float64) <= p <= hi + 100eps(Float64), pars)
+    margin = 100eps(_param_scale(lo, hi))
+    in_window = findall(p -> lo - margin <= p <= hi + margin, pars)
 
     if length(in_window) >= 2
         sorted_window = sort(in_window; by=i -> pars[i])
@@ -533,8 +543,10 @@ function _refinement_seed_index(branch::BranchResult, from_param::Float64, to_pa
     return search_set[local_idx]
 end
 
+_branch_param_tol(points) = 1e-10 * maximum(abs(Float64(pt.param)) for pt in points; init=0.0)
+
 function _deduplicate_branch_points(points::AbstractVector;
-                                    param_tol::Float64=1e-10,
+                                    param_tol::Float64=_branch_param_tol(points),
                                     state_tol::Float64=1e-7)
     isempty(points) && return points
     deduped = Any[points[1]]
@@ -567,19 +579,13 @@ function _contiguous_index_runs(indices::Vector{Int})
     return runs
 end
 
+# On a constant branch, the span is only rounding error and would be useless as a scale.
 function _branch_state_scale(points::AbstractVector)
-    states = [_branch_point_state(pt) for pt in points]
-    nonempty = [state for state in states if !isempty(state)]
-    isempty(nonempty) && return 1.0
-    dim = minimum(length.(nonempty))
-    dim == 0 && return 1.0
-    spans = Float64[]
-    for j in 1:dim
-        vals = Float64[state[j] for state in nonempty if length(state) >= j]
-        isempty(vals) && continue
-        push!(spans, maximum(vals) - minimum(vals))
-    end
-    return max(isempty(spans) ? 0.0 : maximum(spans), 1.0)
+    states = filter(!isempty, [_branch_point_state(pt) for pt in points])
+    isempty(states) && return 1.0
+    dim = minimum(length, states)
+    span = maximum(-(reverse(extrema(state[j] for state in states))...) for j in 1:dim)
+    return max(span, 1e-6 * maximum(norm(state, Inf) for state in states), 1e-9)
 end
 
 function _branch_point_metric(a, b, param_scale::Float64, state_scale::Float64)
@@ -588,20 +594,25 @@ function _branch_point_metric(a, b, param_scale::Float64, state_scale::Float64)
     return hypot(p_dist, s_dist)
 end
 
-function _refined_segment_run_score(points::AbstractVector,
-                                    segment_points::AbstractVector,
-                                    run::UnitRange{Int},
-                                    param_scale::Float64,
-                                    state_scale::Float64)
-    isempty(segment_points) && return Inf
-    samples = unique(round.(Int, range(1, length(segment_points), length=min(5, length(segment_points)))))
-    isempty(samples) && return Inf
-    total = 0.0
-    for sample_idx in samples
-        seg_pt = segment_points[sample_idx]
-        total += minimum(_branch_point_metric(seg_pt, points[i], param_scale, state_scale) for i in run)
+# The longest run of points that lie on the line through the segment points.
+function _run_covered_by_segment(points, segment_points, param_scale::Float64, state_scale::Float64)
+    coordinates(pt) = [Float64(pt.param) / param_scale; _branch_point_state(pt) ./ state_scale]
+    segment = coordinates.(segment_points)
+    covered = findall(points) do pt
+        x = coordinates(pt)
+        any(a -> norm(x - a) <= 1e-9, segment) && return true
+        return any(1:(length(segment) - 1)) do i
+            edge = segment[i + 1] - segment[i]
+            offset = x - segment[i]
+            along = dot(offset, edge) / max(dot(edge, edge), floatmin())
+            return norm(offset - clamp(along, 0, 1) * edge) <= 0.25 * norm(edge)
+        end
     end
-    return total / length(samples)
+    isempty(covered) && return 1:0
+    # A point at a sharp corner can lie farther from the line than its neighbours.
+    joined = [i for i in first(covered):last(covered) if any(j -> i <= j <= i + 2, covered) &&
+                                                         any(j -> i - 2 <= j <= i, covered)]
+    return argmax(length, _contiguous_index_runs(joined))
 end
 
 function _orient_refined_segment(points::AbstractVector,
@@ -621,22 +632,18 @@ end
 
 function _splice_refined_segment_points(points::AbstractVector,
                                         segment_points::AbstractVector;
-                                        param_tol::Float64=1e-10,
+                                        param_tol::Float64=_branch_param_tol(segment_points),
                                         state_tol::Float64=1e-7)
     isempty(segment_points) && return points
     isempty(points) && return segment_points
 
-    segment_params = Float64[Float64(pt.param) for pt in segment_points]
-    lo, hi = extrema(segment_params)
-    param_scale = max(maximum(Float64[Float64(pt.param) for pt in vcat(points, segment_points)]) -
-                      minimum(Float64[Float64(pt.param) for pt in vcat(points, segment_points)]), abs(hi - lo), 1.0)
-    state_scale = _branch_state_scale(vcat(points, segment_points))
-    candidate_indices = Int[i for i in eachindex(points) if lo - param_tol <= Float64(points[i].param) <= hi + param_tol]
-    runs = _contiguous_index_runs(candidate_indices)
+    all_points = vcat(points, segment_points)
+    p_min, p_max = extrema(Float64(pt.param) for pt in all_points)
+    param_scale = p_max > p_min ? p_max - p_min : 1.0
+    state_scale = _branch_state_scale(all_points)
+    run = _run_covered_by_segment(points, segment_points, param_scale, state_scale)
 
-    if !isempty(runs)
-        scores = Float64[_refined_segment_run_score(points, segment_points, run, param_scale, state_scale) for run in runs]
-        run = runs[argmin(scores)]
+    if !isempty(run)
         ordered_segment = _orient_refined_segment(points, segment_points, run, param_scale, state_scale)
         merged = Any[
             points[1:(first(run) - 1)]...,
@@ -661,7 +668,7 @@ end
 
 function _splice_refined_branches(original::BranchResult,
                                   refined_segments::Vector{BranchResult};
-                                  param_tol::Float64=1e-10,
+                                  param_tol::Float64=_branch_param_tol(_branch_points(original)),
                                   state_tol::Float64=1e-7)
     isempty(refined_segments) && return original
     special_points = Any[]
@@ -686,7 +693,7 @@ end
 
 _splice_refined_continuous_branches(original::BranchResult,
                                     refined_segments::Vector{BranchResult};
-                                    param_tol::Float64=1e-10,
+                                    param_tol::Float64=_branch_param_tol(_branch_points(original)),
                                     state_tol::Float64=1e-7) =
     _splice_refined_branches(original, refined_segments; param_tol=param_tol, state_tol=state_tol)
 
@@ -736,6 +743,7 @@ function refine_branch(sys::ContinuousODE, original::BranchResult, config::Refin
         max_steps=config.max_steps,
         newton_tol=config.newton_tol,
         newton_max_iter=config.newton_max_iter,
+        coarse_tol=config.coarse_tol,
         detect_bifurcation=config.detect_bifurcation,
         param_index=param_index,
         linked_param_indices=copy(linked_param_indices),
@@ -775,7 +783,8 @@ Find parts of a branch with too few points, repeat the continuation there with s
 points.
 
 A part is repeated if the parameter gap between two points exceeds a limit: `gap_factor` times `ds` for a flow,
-and for a map `gap_factor` times the median gap, but at least `0.7 dsmax`. With `detect_short_branches`, short
+and for a map `gap_factor` times the median gap, but at least `0.7 dsmax`. If the parameter range is narrower than
+`dsmax`, the median gap is used as `dsmax`, and `ds` is reduced in proportion. With `detect_short_branches`, short
 branches with wide gaps throughout are repeated as a whole. Each of up to `max_passes` passes divides the steps by
 `refine_factor`. An interval in which the continuation fails raises an error. Pass the `params` used for
 `original`.
@@ -832,6 +841,7 @@ function auto_refine_branch(sys::ContinuousODE, original::BranchResult, base_con
                 max_steps=max(current_config.max_steps, ceil(Int, current_config.max_steps * refine_factor)),
                 newton_tol=current_config.newton_tol,
                 newton_max_iter=max(current_config.newton_max_iter, 30),
+                coarse_tol=current_config.coarse_tol,
                 detect_bifurcation=current_config.detect_bifurcation,
                 a=current_config.a,
                 detect_fold=current_config.detect_fold,
@@ -862,19 +872,6 @@ function auto_refine_branch(sys::ContinuousODE, original::BranchResult, base_con
         end
 
         refined = _splice_refined_branches(refined, refined_segments)
-        refined = _branch_with_recomputed_stability(
-            sys,
-            refined,
-            base_params,
-            linked_param_indices;
-            fd_step=fd_step,
-            solver=solver,
-            reltol=reltol,
-            abstol=abstol,
-            tmax=tmax,
-            ode_jacobian_method=current_config.ode_jacobian_method,
-            min_crossing_time=min_crossing_time
-        )
         current_config = ContinuationConfig(current_config;
             ds=abs(current_config.ds) / refine_factor,
             dsmax=max(abs(current_config.ds) / refine_factor, current_config.dsmax / refine_factor),

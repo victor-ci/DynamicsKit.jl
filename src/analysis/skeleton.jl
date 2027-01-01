@@ -53,7 +53,9 @@ Find periodic orbits of the given `periods` at one parameter value by Newton ite
 An element `(period, point, multipliers, stable)` holds one point of the orbit, the eigenvalues of the Jacobian
 of the `period`-fold map at this point, and whether all of them lie inside the unit circle. For a flow the map
 is the Poincaré map in section coordinates, with a finite-difference Jacobian. An orbit is listed once and
-only under its minimal period. Orbits that no start point converges to are missing.
+only under its minimal period. Orbits that no start point converges to are missing. Close to a period doubling or a
+fold, neighbouring orbits count as one if their distance is within the accuracy of the search; a smaller `tol`
+separates them.
 
 # Keyword arguments
 Selected keywords:
@@ -123,18 +125,11 @@ function find_periodic_skeleton(sys::DiscreteMap, periods::AbstractVector{Int},
                 continue
             end
 
-            if !_is_different_regime(map_step, point, found_points, found_periods, tol * 100)
-                continue
-            end
-
-            if !_is_true_period(map_step, point, period, tol)
-                continue
-            end
-
             # F(x) = f^p(x) - x, so the Jacobian of f^p is J + I.
             J = ForwardDiff.jacobian(F, point)
             map_jacobian = J + Matrix{Float64}(I, length(point), length(point))
             multipliers = eigvals(map_jacobian)
+            _is_new_orbit(map_step, point, period, multipliers, found_points, found_periods, tol) || continue
             stable = all(abs.(multipliers) .< 1.0)
 
             push!(results, (period=period, point=point, multipliers=multipliers, stable=stable))
@@ -227,7 +222,7 @@ function find_periodic_skeleton(sys::ContinuousODE, periods::AbstractVector{Int}
         found || error("Poincaré return failed during skeleton search")
         next_point
     end
-
+    newton_step = _flow_fd_step(fd_step, max(reltol, abstol))
     for period in periods
         F = x -> begin
             next_point, found = _poincare_projected(
@@ -247,7 +242,7 @@ function find_periodic_skeleton(sys::ContinuousODE, periods::AbstractVector{Int}
 
         candidates = _collect_skeleton_candidates(
             initial_points,
-            x0 -> _newton_fd(F, x0, tol, max_iter, fd_step; stop=x -> _far_from_box(x, lo, hi));
+            x0 -> _newton_fd(F, x0, tol, max_iter, newton_step; stop=x -> _far_from_box(x, lo, hi));
             threaded=threaded
         )
 
@@ -265,9 +260,12 @@ function find_periodic_skeleton(sys::ContinuousODE, periods::AbstractVector{Int}
                 continue
             end
 
-            J = _fd_jacobian(F, point, fd_step)
-            map_jacobian = J + Matrix{Float64}(I, length(point), length(point))
-            multipliers = eigvals(map_jacobian)
+            # Smaller tolerances, because the finite difference divides the integration errors by `fd_step`.
+            jacobian = _map_jacobian(sys, point, base_params, period; fd_step, solver, tmax, min_crossing_time,
+                                     reltol=_return_map_tol(reltol, reltol), abstol=_return_map_tol(abstol, abstol))
+            all(isfinite, jacobian) || continue
+            multipliers = eigvals(jacobian)
+            _is_new_orbit(map_step, point, period, multipliers, found_points, found_periods, tol) || continue
             stable = all(abs.(multipliers) .< 1.0)
 
             push!(results, (period=period, point=point, multipliers=multipliers, stable=stable))
@@ -456,6 +454,17 @@ function _is_different_regime(map_step, point, found_points, found_periods, tol)
         end
     end
     return true
+end
+
+# Points closer than `limit` count as the same orbit. The error of an orbit is about tol / |1 - μ|, where μ is the
+# multiplier closest to 1, and about cbrt(tol) at a bifurcation. Next to a period doubling, the search for period 2 can
+# therefore return the period-1 orbit. The term with `norm(point)` keeps the orbits of systems with small states apart.
+function _is_new_orbit(map_step, point, period, multipliers, found_points, found_periods, tol)
+    gap = minimum(abs(1 - m) for m in multipliers)
+    residual = _newton_convergence_threshold(point, tol)
+    limit = max(100 * residual, min(100 * residual / gap, 5 * cbrt(residual), 0.05 * norm(point)))
+    return _is_true_period(map_step, point, period, limit) &&
+           _is_different_regime(map_step, point, found_points, found_periods, limit)
 end
 
 function _is_unique(point, found_points, tol)

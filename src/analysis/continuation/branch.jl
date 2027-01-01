@@ -109,17 +109,27 @@ The branch solves `f^period(x, p) = x`, where `f` is the map or, for a flow, the
 coordinates. It starts at `params[config.param_index]` and runs in both directions to `config.p_min` and
 `config.p_max`. `stable` of each recorded point is computed from the eigenvalues of the Jacobian of `f^period`.
 
+The branch of a flow is computed in two passes. The first follows it with the larger tolerance `config.coarse_tol`, and
+the second corrects each point to `config.newton_tol`. A direction that fails in the first pass is repeated with
+`newton_tol`. The special points found by BifurcationKit keep the accuracy of the first pass; `map_special_points`
+computes them accurately.
+
 # Keyword arguments
 Selected keywords:
 - `initial_point`: start value close to the orbit. The default is the origin for a map; for a flow an orbit is
   searched with `find_periodic_skeleton`, which uses `n_initial`, `search_min` and `search_max`.
 - `params`: full parameter vector. If the swept parameter has neither a given nor a default value, a map starts at
   `1.0` and a flow throws an `ArgumentError`.
+- `tol`: tolerance of the search for the start orbit (flows only). The search loosens `reltol` and `abstol` to match it.
 - `reltol`, `abstol`: tolerances of the integration (flows only). The default is a hundredth of `config.newton_tol`,
-  but at least `1e-13` and at most `1e-8`. With less accurate integration Newton's method may not reach
-  `newton_tol`. If the branch of a piecewise-linear flow still ends early, try `1e-13`.
-- `record`: recorder for BifurcationKit; it must return the state as `x1, x2, ...`. Maps accept it only without
-  the argument `period`.
+  but at least `1e-13` and at most `1e-8`. With less accurate integration Newton's method may not reach `newton_tol`.
+  If the branch of a piecewise-linear flow still ends early, try `1e-13`. The first pass uses `coarse_tol / 1000`
+  where that is larger.
+- `on_error`: function called with a message (flows only) if a direction fails or ends inside the interval, if points
+  are removed, or if the residual of a point exceeds ten times `newton_tol`.
+- `record`: recorder for BifurcationKit; it must return the state as `x1, x2, ...`. For a flow, it is also called
+  with `iter=nothing` and `state=nothing` when a point is corrected, even with a single pass. Maps accept a recorder
+  only without the argument `period`.
 - `reseed`: `ReseedConfig` for resuming a direction that stops inside the range. `on_reseed` is called with the
   diagnostics of the backward and the forward direction.
 - `trim_to_minimal_period`: remove points whose orbit has a period smaller than `period`. An error is thrown if none
@@ -357,63 +367,15 @@ function continuation_branch(sys::ContinuousODE, config::ContinuationConfig, per
         max_iter=max_iter,
         fd_step=fd_step,
         solver=solver,
-        reltol=reltol,
-        abstol=abstol,
+        reltol=_search_ode_tol(tol, reltol),
+        abstol=_search_ode_tol(tol, abstol),
         tmax=tmax,
         min_crossing_time=min_crossing_time
     )
 
-    F = (x, p) -> begin
-        pv = inject_param(base_params, config.param_index, p.p, config.linked_param_indices)
-        next_point, found = _poincare_projected(
-            sys,
-            x,
-            pv;
-            period=period,
-            solver=solver,
-            reltol=reltol,
-            abstol=abstol,
-            tmax=tmax,
-            min_crossing_time=min_crossing_time
-        )
-        found || return fill(1e6, length(x))
-        next_point .- x
-    end
-
-    J = if config.ode_jacobian_method == :variational
-        (x, p) -> begin
-            pv = inject_param(base_params, config.param_index, p.p, config.linked_param_indices)
-            map_jacobian, found = _poincare_projected_jacobian_variational(
-                sys,
-                x,
-                pv;
-                period=period,
-                solver=solver,
-                reltol=reltol,
-                abstol=abstol,
-                tmax=tmax,
-                min_crossing_time=min_crossing_time
-            )
-            found || error("Variational Poincaré derivative failed to find a period-$period return for $(sys.name).")
-            return map_jacobian - Matrix{Float64}(I, length(x), length(x))
-        end
-    else
-        (x, p) -> _fd_jacobian(z -> F(z, p), x, fd_step)
-    end
     rec = isnothing(record) ? _default_record : record
-
-    lens = (@optic _.p)
-    prob_from_seed = (x_seed, p_seed) -> BifurcationProblem(
-        F,
-        collect(Float64, x_seed),
-        (p = p_seed,),
-        lens;
-        J=J,
-        R01=BifurcationKit.FiniteDifferences(),
-        delta=_param_fd_step(fd_step, config.p_min, config.p_max),
-        record_from_solution=rec
-    )
-    prob_builder = () -> prob_from_seed(x0, p0)
+    ode = (; solver, reltol, abstol, tmax, min_crossing_time)
+    passes = _flow_passes(sys, config, period, base_params, x0; record=rec, fd_step, ode...)
 
     reseed_skeleton = (p_query, x_extrap, lo, hi) -> begin
         sk = find_periodic_skeleton(
@@ -423,7 +385,8 @@ function continuation_branch(sys::ContinuousODE, config::ContinuationConfig, per
             params=base_params, param_index=config.param_index,
             linked_param_indices=config.linked_param_indices,
             tol=tol, max_iter=max_iter, fd_step=fd_step,
-            solver=solver, reltol=reltol, abstol=abstol, tmax=tmax,
+            solver=solver, reltol=_search_ode_tol(tol, reltol),
+            abstol=_search_ode_tol(tol, abstol), tmax=tmax,
             min_crossing_time=min_crossing_time,
             threaded=false, cache_enabled=false
         )
@@ -431,26 +394,15 @@ function continuation_branch(sys::ContinuousODE, config::ContinuationConfig, per
     end
 
     branch = _complete_continuous_branch(
-        prob_builder, config, p0;
-        on_error=on_error, reseed_cfg=reseed, prob_from_seed=prob_from_seed,
-        reseed_skeleton=reseed_skeleton, x0=x0, on_reseed=on_reseed
+        passes, p0, x0; on_error=on_error, reseed_cfg=reseed, reseed_skeleton=reseed_skeleton, on_reseed=on_reseed
     )
     isnothing(branch) && error("No continuation steps converged for the period-$period branch of $(sys.name) near parameter $p0.")
     length(branch) > 0 || error("No continuation points were recorded for the period-$period branch of $(sys.name) near parameter $p0.")
 
     result = BranchResult(branch, period, sys.name, sys.param_names[config.param_index], now())
-    return _finalize_minimal_period_trim(
-        sys, result, base_params, config.linked_param_indices;
-        trim_to_minimal_period=trim_to_minimal_period,
-        on_trim=on_trim,
-        fd_step=fd_step,
-        solver=solver,
-        reltol=reltol,
-        abstol=abstol,
-        tmax=tmax,
-        ode_jacobian_method=config.ode_jacobian_method,
-        min_crossing_time=min_crossing_time
-    )
+    result = _trimmed_to_minimal_period(sys, result, base_params, config.linked_param_indices;
+                                        trim_to_minimal_period, on_trim, ode...)
+    return _corrected_branch(sys, result, config, base_params; record=rec, fd_step, on_error, ode...)
 end
 
 """

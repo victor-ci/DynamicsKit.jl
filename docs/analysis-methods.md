@@ -70,6 +70,7 @@ Configuration highlights:
 | `ds`, `dsmin`, `dsmax` | Pseudo-arclength step controls |
 | `max_steps` | Step budget |
 | `newton_tol`, `newton_max_iter` | Newton solve controls |
+| `coarse_tol` | Newton tolerance of the first pass along the branch of a flow; `0` for one pass |
 | `detect_bifurcation` | BifurcationKit detection level |
 | `param_index`, `linked_param_indices` | Parameter injection controls |
 | `a` | PALC step-adaptation aggressiveness |

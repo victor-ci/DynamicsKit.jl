@@ -129,8 +129,10 @@ poincare_projected(sys::ContinuousODE, point, params; kwargs...) =
 
 """
     splice_refined_continuous_branches(original::BranchResult, refined_segments::Vector{BranchResult};
-                                       param_tol=1e-10, state_tol=1e-7) -> BranchResult
+                                       param_tol, state_tol=1e-7) -> BranchResult
 
-Insert refined segments into the branch they were computed from.
+Insert refined segments into the branch they were computed from. Of two neighbouring points that differ by at most
+`param_tol` in the parameter and `state_tol` in the state, only the first is kept. `param_tol` defaults to `1e-10` times
+the largest absolute parameter value of `original`.
 """
 const splice_refined_continuous_branches = _splice_refined_continuous_branches

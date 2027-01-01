@@ -107,6 +107,10 @@ Settings of pseudo-arclength continuation with BifurcationKit.
   from its seed, so the sign of `ds` has no effect; `CollocationConfig` with `bothside=false` is the exception.
 - `max_steps`: step limit per direction.
 - `newton_tol`, `newton_max_iter`: residual tolerance and iteration limit of the corrector.
+- `coarse_tol`: residual tolerance of the first pass along the branch of a flow. The second pass corrects each point to
+  `newton_tol`. A single pass with `newton_tol`, which takes longer, is used if `coarse_tol` is not larger than
+  `newton_tol`, for example `0`. The value is reduced automatically if the start point is small or close to a
+  bifurcation.
 - `detect_bifurcation`: `0` off, `1` eigenvalues only, `2` bifurcations detected, `3` also located by bisection.
 - `param_index`, `linked_param_indices`: see [`BruteForceConfig`](@ref).
 - `a`: strength of the step-size adaptation; a larger value changes the step faster.
@@ -123,6 +127,7 @@ Settings of pseudo-arclength continuation with BifurcationKit.
     max_steps::Int = 1000
     newton_tol::Float64 = 1e-10
     newton_max_iter::Int = 25
+    coarse_tol::Float64 = 1e-6
     detect_bifurcation::Int = 3
     param_index::Int = 1
      linked_param_indices::Vector{Int} = Int[]
@@ -138,6 +143,7 @@ Settings of pseudo-arclength continuation with BifurcationKit.
     @assert max_steps >= 1 "ContinuationConfig.max_steps must be >= 1"
     @assert isfinite(newton_tol) && newton_tol > 0.0 "ContinuationConfig.newton_tol must be finite and > 0"
     @assert newton_max_iter >= 1 "ContinuationConfig.newton_max_iter must be >= 1"
+    @assert isfinite(coarse_tol) && coarse_tol >= 0.0 "ContinuationConfig.coarse_tol must be finite and >= 0"
     @assert 0 <= detect_bifurcation <= 3 "ContinuationConfig.detect_bifurcation must be in 0:3"
     @assert param_index >= 1 "ContinuationConfig.param_index must be >= 1"
     @assert all(>=(1), linked_param_indices) "ContinuationConfig.linked_param_indices must be positive indices"
@@ -152,8 +158,8 @@ end
 Settings of `continuation_orbit_collocation`, which continues a periodic orbit together with its period.
 
 # Fields
-- `continuation`: `ContinuationConfig` of the parameter. Its `newton_max_iter`, `detect_bifurcation`,
-  `detect_fold`, `save_sol_every_step` and `ode_jacobian_method` are ignored.
+- `continuation`: `ContinuationConfig` of the parameter. Its `newton_max_iter`, `coarse_tol`,
+  `detect_bifurcation`, `detect_fold`, `save_sol_every_step` and `ode_jacobian_method` are ignored.
 - `ntst`, `m`: number of mesh intervals, and polynomial degree on each.
 - `mesh_adapt`: adapt the mesh along the branch.
 - `newton_max_iter`: iteration limit of the orbit corrector.
@@ -754,8 +760,8 @@ Settings of `refine_branch`, which repeats part of a branch with smaller steps.
 
 # Fields
 - `from_param`, `to_param`: ends of the parameter interval, in any order.
-- `ds`, `dsmin`, `dsmax`, `max_steps`, `newton_tol`, `newton_max_iter`, `detect_bifurcation`, `a`, `detect_fold`,
-  `save_sol_every_step`, `ode_jacobian_method`: see [`ContinuationConfig`](@ref).
+- `ds`, `dsmin`, `dsmax`, `max_steps`, `newton_tol`, `newton_max_iter`, `coarse_tol`, `detect_bifurcation`, `a`,
+  `detect_fold`, `save_sol_every_step`, `ode_jacobian_method`: see [`ContinuationConfig`](@ref).
 """
 @with_kw struct RefinementConfig
     from_param::Float64
@@ -766,6 +772,7 @@ Settings of `refine_branch`, which repeats part of a branch with smaller steps.
     max_steps::Int = 2000
     newton_tol::Float64 = 1e-10
     newton_max_iter::Int = 25
+    coarse_tol::Float64 = 1e-6
     detect_bifurcation::Int = 3
     a::Float64 = 0.5
     detect_fold::Bool = true
@@ -780,6 +787,7 @@ Settings of `refine_branch`, which repeats part of a branch with smaller steps.
     @assert max_steps >= 1 "RefinementConfig.max_steps must be >= 1"
     @assert isfinite(newton_tol) && newton_tol > 0.0 "RefinementConfig.newton_tol must be finite and > 0"
     @assert newton_max_iter >= 1 "RefinementConfig.newton_max_iter must be >= 1"
+    @assert isfinite(coarse_tol) && coarse_tol >= 0.0 "RefinementConfig.coarse_tol must be finite and >= 0"
     @assert 0 <= detect_bifurcation <= 3 "RefinementConfig.detect_bifurcation must be in 0:3"
     @assert isfinite(a) && a > 0.0 "RefinementConfig.a must be finite and > 0"
     @assert save_sol_every_step > 0 "RefinementConfig.save_sol_every_step must be > 0"
