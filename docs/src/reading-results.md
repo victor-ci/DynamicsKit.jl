@@ -19,9 +19,10 @@ short. Where the sweep shows points but no branch, either a branch is missing or
 
 ## Period 0
 
-A detected period is the smallest number of iterations, or of section crossings for a differential equation, after
-which the orbit returns to itself to within `precision`. Period `0` means only that no such period was found up to
-`max_period`. The reason is one of these statuses:
+A detected period is the smallest number of iterations, or of section crossings for a differential equation, after which
+the orbit returns to itself to within `precision`. Period `0` means only that no such period was found up to
+`max_period`. The reason is one of the following statuses. [`bifurcation_map_kernel`](@ref) returns them for a map of
+two parameters, and the tolerance, drift and noise functions report them as `status`:
 
 | Status | Meaning | What to do |
 | :--- | :--- | :--- |
@@ -40,8 +41,9 @@ without it.
 
 Multipliers tell whether a periodic orbit is stable. Each one is the factor by which a small disturbance grows or
 shrinks over one period of the orbit, so the disturbance dies out if all of them are smaller than 1 in magnitude. In
-mathematical terms they are the eigenvalues of the derivative of the ``N``-fold map for an orbit of period ``N``. For
-a differential equation the map is the Poincaré map, and they are also called Floquet multipliers.
+mathematical terms they are the eigenvalues of the derivative of the ``N``-fold map for an orbit of period ``N``. For a
+differential equation the map is the Poincaré map, and they are also called Floquet multipliers. Every periodic orbit of
+a differential equation also has a multiplier ``+1`` in the direction of motion, which is left out here.
 
 | Multipliers | Meaning |
 | :--- | :--- |
@@ -61,7 +63,7 @@ without any multiplier reaching the unit circle. [`border_collision_points`](@re
 The largest Lyapunov exponent tells whether two neighbouring orbits move apart (positive) or together (negative), and
 how fast.
 
-For a map it is the natural logarithm of the average growth factor per iteration. For a differential equation,
+For a map it is the natural logarithm of the growth factor, averaged over the iterations. For a differential equation,
 [`lyapunov_diagram`](@ref) gives it per return to the section, while [`lyapunov_spectrum`](@ref) and, by default,
 [`lyapunov_field`](@ref) give it per unit of time.
 

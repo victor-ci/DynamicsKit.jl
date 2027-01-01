@@ -29,8 +29,8 @@ For the period-1 branches of three oscillators, two passes are faster than a sin
 | Vilnius | 4.9 s | 2.9 s | 0.8 s |
 | Simple Colpitts | 1.5 s | 0.4 s | 0.1 s |
 
-Both methods give the same orbits. If the first pass fails on one side of the start value, that side is repeated with
-full accuracy. To use one pass throughout, set `coarse_tol=0`.
+Both methods give the same orbits. If the first pass fails on one side of the starting parameter value, that side is
+repeated with full accuracy. To use one pass throughout, set `coarse_tol=0`.
 
 The integration tolerances `reltol` and `abstol` are chosen to match `newton_tol`. Do not loosen them alone, because
 Newton's method may then not reach `newton_tol`.
@@ -59,7 +59,7 @@ tolerances then increase too, and the result becomes slightly less accurate.
 
 - Begin with few parameter values and a small `max_period`. Refine only the interval that matters.
 - Set a `divergence_cutoff` in bifurcation maps, basins and Lyapunov computations, so that diverging orbits end early.
-- Use [`adaptive_bifurcation_map`](@ref) for a plane of two parameters. It refines only where the regime changes.
+- Use [`adaptive_bifurcation_map`](@ref) for a plane of two parameters. It refines only where the period changes.
 
 
 !!! note "Stored results"

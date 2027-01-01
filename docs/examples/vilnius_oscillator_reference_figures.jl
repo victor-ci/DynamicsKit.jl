@@ -12,7 +12,7 @@ Reference:
 
 Run:
 
-    julia --project=. examples/vilnius_oscillator_reference_figures.jl
+    julia --project=. docs/examples/vilnius_oscillator_reference_figures.jl
 
 See the `VILNIUS_*` environment variables below for resolution/figure controls.
 """

@@ -5,11 +5,11 @@ Automatic continuation atlas: `continuation_atlas` combines a reconnaissance
 brute-force sweep with automatic seed discovery and continuation to recover
 every periodic branch across a parameter window without hand-picking seeds
 for each one — demonstrated here on the peak-current-mode boost converter's
-current-mode subharmonic cascade (see `docs/systems-catalog.md`).
+current-mode subharmonic cascade.
 
 Run:
 
-    julia --project=. examples/atlas_continuation.jl
+    julia --project=. docs/examples/atlas_continuation.jl
 """
 
 using DynamicsKit

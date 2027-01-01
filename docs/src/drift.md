@@ -17,7 +17,7 @@ using DynamicsKit, Plots
 life = 6000 * 2^((105 - 65) / 10)
 parts = [
     CircuitPart(:C, 12e-6, 0.20),
-    CircuitPart(:loss, 0.125, 0.999),    # 0 to 25 % at the end of life
+    CircuitPart(:loss, 0.125, 0.999),        # 0.125 ± 99.9 %: 0 to 25 % loss
     CircuitPart(:L, 1e-3, 0.10),
     CircuitPart(:Iref, 1.5, 0.05),
     CircuitPart(:E, 10.0, 0.02),
@@ -51,8 +51,8 @@ slope compensation of 1000 A/s all of them keep working.
 
 The capacitor data come from the datasheets of
 [Rubycon](https://www.rubycon.co.jp/wp-content/uploads/catalog-aluminum/ZLH.pdf) and
-[Nichicon](https://www.nichicon.co.jp/english/products/pdf/aluminum.pdf). They give the loss at the end of life but
-not its course over time, so we assume a steady loss.
+[Nichicon](https://www.nichicon.co.jp/english/products/pdf/aluminum.pdf). They give the loss at the end of life but not
+its course over time, so we assume a steady loss.
 
 ## Read the result
 
@@ -85,16 +85,16 @@ temperature. The figure compares two operating points, each trimmed at 25 °C:
 
 The operating point makes a large difference. It is set by the gain of the amplifier (`a`) and the ratio of the two
 capacitances (`ε`). Of the oscillators that are chaotic at 25 °C, only 23 % stay chaotic over the whole range at the
-first point (10 of 44), but 83 % at the second (50 of 60). The lowest point of the first curve is higher than 23 %,
-because some oscillators fail only when they are cooled and others only when they are heated.
+first point (10 of 44), but 83 % at the second (50 of 60). The 95 % confidence intervals are 11 to 38 % and 71 to 92 %.
+The lowest point of the first curve is higher than 23 %, because some oscillators fail only when they are cooled and
+others only when they are heated.
 
 At the second point most failures occur near 60 °C. They come from the losses of the inductor, which rise with
 temperature, together with the change of the diode voltage. The value of the losses is assumed here, so measure them
 for your own inductor.
 
-The script
-[`component_drift.jl`](https://github.com/victor-ci/DynamicsKit.jl/blob/main/docs/examples/component_drift.jl)
-contains the temperature data of all parts with their datasheets.
+The temperature data of all parts and their datasheets are in the script
+[`component_drift.jl`](https://github.com/victor-ci/DynamicsKit.jl/blob/main/docs/examples/component_drift.jl).
 
 ## Settings that matter
 

@@ -59,10 +59,11 @@ The shaded band is the 95 % confidence interval for the random choice of the cir
 the model or of the assumed tolerances.
 
 !!! note "Circuits without a clear result"
-    The result of [`accepted_fraction`](@ref) has two more lists. `failed` contains the circuits that diverged,
-    stopped oscillating or could not be simulated. They always count as not working. `unconfirmed` contains circuits
-    that look periodic although no stable periodic orbit was found. For a chaos source, accept only circuits with
-    `point.closure_period == 0`, which excludes the unconfirmed ones.
+    The result of [`accepted_fraction`](@ref) has two more lists. `failed` contains the circuits that diverged, stopped
+    oscillating or could not be simulated. They always count as not working. `unconfirmed` contains circuits that look
+    periodic although no stable periodic orbit was found. For a chaos source use the rule
+    `point -> point.closure_period == 0`, which excludes the unconfirmed ones. The fields of `point` are listed at
+    [`OperatingPointResult`](@ref).
 
 ## Which parts matter
 
@@ -75,9 +76,10 @@ for part in part_influence(period_one, circuits)
 end
 ```
 
-The separation tells how differently the values of a part are distributed in the two groups, from 0 to 1. Even a part
-without any influence shows some separation by chance, usually below the chance level. Here all five parts lie above
-it. The capacitor has the largest separation, so a tighter capacitor helps most.
+The separation tells how differently the values of a part are distributed in the two groups, from 0 to 1
+(Kolmogorov-Smirnov distance). For a part without any influence, it exceeds the chance level in at most 5 % of cases.
+Here the separation of all five parts lies above it. The capacitor has the largest separation, so a capacitor with a
+tighter tolerance helps most.
 
 ## How wide the tolerances may be
 

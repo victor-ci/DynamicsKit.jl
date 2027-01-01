@@ -1,78 +1,74 @@
 # DynamicsKit.jl
 
+[![Documentation](https://img.shields.io/badge/docs-dev-blue.svg)](https://victor-ci.github.io/DynamicsKit.jl/dev/)
 [![CI](https://github.com/victor-ci/DynamicsKit.jl/actions/workflows/CI.yml/badge.svg)](https://github.com/victor-ci/DynamicsKit.jl/actions/workflows/CI.yml)
 [![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.21327845-blue.svg)](https://doi.org/10.5281/zenodo.21327845)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-A Julia library for bifurcation analysis of discrete maps and continuous-time ODEs, combining direct
-simulation, numerical continuation, and evidence-based robustness analysis. Continuous-time
-workflows use [Poincaré sections and return maps](docs/julia-package.md#continuous-time-systems) for
-sweeps and shooting-based continuation, with orthogonal collocation as an alternative.
+DynamicsKit.jl shows how the behaviour of a nonlinear system changes with its parameters: where it is periodic, where it
+is chaotic, and at which values the behaviour changes (the bifurcations). It works with iterated maps, differential
+equations and switching circuits.
 
-| Area | Core capabilities |
-| --- | --- |
-| **Parameter-space exploration** | Threaded 1-D sweeps; basins of attraction; uniform and adaptive 2-D period, status, and Lyapunov maps; Lyapunov spectra, phase portraits, and power spectra. |
-| **Continuation and local bifurcations** | [`BifurcationKit.jl`](https://github.com/bifurcationkit/BifurcationKit.jl) pseudo-arclength continuation; periodic-orbit shooting and collocation; branch refinement; [codim-2 curve tracking and normal-form classification](docs/julia-package.md#codim-2-curve-tracking-and-normal-form-classification) (cusp, generalized-flip, Bautin, fold-flip, strong-resonance); [connecting orbits](docs/julia-package.md#connecting-orbit-continuation-homoclinic--heteroclinic--saddle-cycle--cycle-to-cycle) (homoclinic, heteroclinic, saddle-cycle, cycle-to-cycle); [border-collision classification and scenario prediction](docs/julia-package.md#border-collision-classification); and [Filippov grazing/sliding diagnostics](docs/julia-package.md#filippov-grazing-and-sliding-for-flows) for piecewise-smooth flows. |
-| **Automatic structure discovery** | Periodic-skeleton searches and an atlas combining reconnaissance sweeps with targeted seeding and recovery to map periodic branches and windows. |
-| **Robustness and design** | Multistability-aware branch reachability; regime-boundary and tolerance maps; [circuit Monte Carlo from part tolerances](docs/julia-package.md#circuit-monte-carlo-from-part-tolerances), [widest acceptable tolerances](docs/julia-package.md#widest-acceptable-tolerances), [circuit drift with temperature and ageing](docs/julia-package.md#drift-with-temperature-and-ageing), [clock jitter and current-reference noise](docs/julia-package.md#clock-jitter-and-current-reference-noise), and [noise in circuit equations](docs/julia-package.md#noise-in-circuit-equations); layered robust-chaos evidence and [two-parameter region certification](docs/julia-package.md#two-parameter-region-certificates); [hardware acceptance testing](docs/julia-package.md#hardware-acceptance-against-certificates); and [inverse chaos-source design](docs/julia-package.md#chaos-source-inverse-design). |
+![Periodic orbits, Lyapunov exponent and two-parameter map of a boost converter](docs/src/assets/boost-converter.png)
 
-[GPU acceleration](docs/julia-package.md#optional-gpu-acceleration) is available through CUDA.jl or
-AMDGPU.jl for eligible cell-independent discrete-map sweeps, independent-trajectory ODE bifurcation
-maps and basin sweeps, and the variational continuous-flow Lyapunov field. Continuation and the
-coupled two-trajectory Lyapunov method remain CPU-only; Metal is unavailable because its lack of
-Float64 support is incompatible with the validated classification tolerances.
+A boost converter. Left: simulated output voltage (grey) with the stable (thick) and unstable (thin) orbits of period 1
+to 6, and below it the Lyapunov exponent, which is positive (red) where the converter is chaotic. Right: the period when
+slope compensation is added. The figure was drawn by the script
+[`boost_converter_overview.jl`](docs/examples/boost_converter_overview.jl).
+
+A few lines find the orbits at one current and follow them as the current changes:
 
 ```julia
-using DynamicsKit
+using DynamicsKit, Plots
 
-sys = henon_map()
-diagram = brute_force_diagram(sys, BruteForceConfig(param_min=0.0, param_max=1.4, param_steps=400,
-                                                    iterations=400, transient=300))
-branch  = continuation_branch(sys, ContinuationConfig(p_min=0.0, p_max=1.4))
+sys = boost_converter()
+params = [2.5, 10.0, 20.0, 0.0]    # Iref (A), E (V), R (Ω), slope (A/s)
+sweep = BruteForceConfig(param_min=1.0, param_max=5.5, param_steps=600,
+                         iterations=330, transient=300, fixed_params=params)
+diagram = brute_force_diagram(sys, sweep; initial_point=[15.0, 0.8])
+
+orbits = find_periodic_skeleton(sys, 1:4, 2.5; params,
+                                search_min=[5.0, 0.0], search_max=[45.0, 2.5])
+settings = ContinuationConfig(p_min=1.0, p_max=5.5, dsmax=0.05)
+branches = [continuation_branch(sys, settings, orbit.period; initial_point=orbit.point,
+                                params, trim_to_minimal_period=true) for orbit in orbits]
+plot_overlay(diagram, branches; system=sys, params, title="",
+             xlabel="reference current (A)", ylabel="output voltage (V)")
 ```
+
+A message "Failure to converge" means that a branch ended inside the range.
 
 ## Install
 
-Registered in the Julia General registry:
-
 ```julia
-using Pkg; Pkg.add("DynamicsKit")
+using Pkg
+Pkg.add(["DynamicsKit", "Plots"])
 ```
 
-Or track the development version directly from the repository:
+Julia 1.11 or newer is needed.
 
-```julia
-using Pkg; Pkg.add(url="https://github.com/victor-ci/DynamicsKit.jl")
-```
+## What it does
 
-Requires Julia 1.11+.
+- [Sweeps and two-parameter maps](https://victor-ci.github.io/DynamicsKit.jl/dev/sweeps/), also on a GPU
+- [Lyapunov exponents](https://victor-ci.github.io/DynamicsKit.jl/dev/lyapunov/), phase portraits and power spectra
+- [Continuation](https://victor-ci.github.io/DynamicsKit.jl/dev/continuation/) of stable and unstable periodic orbits
+- [Bifurcation points](https://victor-ci.github.io/DynamicsKit.jl/dev/bifurcation-points/) and their curves in two
+  parameters
+- [Border collisions, grazing and sliding](https://victor-ci.github.io/DynamicsKit.jl/dev/nonsmooth/) in systems that
+  switch
+- [Robust chaos](https://victor-ci.github.io/DynamicsKit.jl/dev/robust-chaos/): intervals without periodic windows
+- [Component tolerances](https://victor-ci.github.io/DynamicsKit.jl/dev/tolerances/), drift and noise of real circuits
 
-## Documentation
+To begin, see [Getting started](https://victor-ci.github.io/DynamicsKit.jl/dev/getting-started/).
 
-See [`docs/`](docs/README.md):
+## Citing
 
-- [`docs/setup.md`](docs/setup.md) — install, threading, tests
-- [`docs/julia-package.md`](docs/julia-package.md) — exported API, configs, result types, examples
-- [`docs/analysis-methods.md`](docs/analysis-methods.md) — choosing among the analyses
-- [`docs/scientific-interpretation.md`](docs/scientific-interpretation.md) — periods, status codes, multipliers, Lyapunov, multistability
-- [`docs/systems-catalog.md`](docs/systems-catalog.md) — built-in systems and parameters
-- [`docs/examples.md`](docs/examples.md) — example scripts and cookbook snippets
-- [`docs/benchmarks.md`](docs/benchmarks.md) — benchmark commands, metrics, and reporting guidance
-- [`docs/validation.md`](docs/validation.md) — regression targets, quality gates, and validation practices
-
-## Tests
-
-```sh
-julia --project=. -e 'using Pkg; Pkg.test()'
-```
-
-See [`docs/validation.md`](docs/validation.md) for focused test targets, CI details, and quality gates.
+Please cite the article that introduces the library, [A Bifurcation-Based Design Procedure for Operationally Robust
+Chaos in the Vilnius Oscillator](https://doi.org/10.3390/electronics0004707946), Electronics 2027, 16(1), 208.
 
 ## Related
 
-The interactive browser **workbench** lives in the separate [DynamicsKitWorkbench.jl](https://github.com/victor-ci/DynamicsKitWorkbench.jl) package,
-which depends on this library. This library never depends on the workbench.
+[DynamicsKitWorkbench.jl](https://github.com/victor-ci/DynamicsKitWorkbench.jl) is a graphical interface for this
+library that runs in the browser. To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## License
-
-[MIT](LICENSE) © Victor Iheanacho.
+[MIT](LICENSE) © Victor Iheanacho

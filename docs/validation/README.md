@@ -5,8 +5,8 @@ about DynamicsKit against a closed-form analytic result, an independent
 reference implementation already shipped in this repository (e.g. the
 hand-coded `buck_converter()` vs. the generator-based
 `buck_converter_description()`), or a cited external literature source. This
-is different from `examples/` (cookbook demos showing how to use the library)
-and from `bench/` (wall-clock performance measurement): every script here
+is different from `docs/examples/` (longer studies) and from `docs/benchmarks/`
+(wall-clock performance measurement): every script here
 reports a pass/fail verdict for each claim it checks.
 
 ## Running a script

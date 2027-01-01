@@ -1,4 +1,4 @@
-include(joinpath(@__DIR__, "..", "examples", "scientific_diagnostics_suite.jl"))
+include(joinpath(@__DIR__, "scientific_diagnostics_suite.jl"))
 
 using Dates
 using Printf

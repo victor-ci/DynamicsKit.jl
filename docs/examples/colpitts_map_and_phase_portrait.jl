@@ -5,9 +5,7 @@ Colpitts (exponential model): a 2D bifurcation map over two circuit
 parameters (`C1` vs `C2`, both swept, `C1` linked to `C2`) and a phase
 portrait at a representative operating point. Demonstrates
 `bifurcation_map`/`plot_bifurcation_map` and
-`phase_portrait`/`plot_phase_portrait`, which the other Colpitts examples
-(`colpitts_simple_continuation.jl`) do not
-cover.
+`phase_portrait`/`plot_phase_portrait`.
 
 Environment variables:
 
@@ -19,7 +17,7 @@ Environment variables:
 
 Run:
 
-    julia --project=. examples/colpitts_map_and_phase_portrait.jl
+    julia --project=. docs/examples/colpitts_map_and_phase_portrait.jl
 """
 
 using DynamicsKit

@@ -3,8 +3,7 @@ Two-parameter robust-chaos region certification validation.
 
 `robust_chaos_region_certificate` composes adaptive-map candidate discovery,
 Lyapunov-field coverage, atlas branch-absence slices, and basin censuses into
-certified regions of an operating plane (see `docs/analysis-methods.md`,
-"Robust-chaos region certificate"). This script checks two independent claims:
+certified regions of an operating plane. This script checks two independent claims:
 
   1. Analytic: on a parameter plane that is Arnold's cat map (a strong,
      uniformly hyperbolic chaotic map with no attracting low-period orbit)
@@ -14,13 +13,13 @@ certified regions of an operating plane (see `docs/analysis-methods.md`,
      exclude the strip entirely, replay deterministically, and never certify
      *more* area when given a smaller adaptive-refinement budget.
   2. Physical: on the peak-current-mode buck converter's `(Iref, R)` plane
-     (see `docs/systems-catalog.md`), a robust design (`C = 2 uF`) certifies a
+     a robust design (`C = 2 uF`) certifies a
      region crossing the published `Iref = 2 A` robust band, while a fragile
      design (`C = 0.1 uF`) does not certify the corresponding window cluster.
 
 Run:
 
-    julia --project=. validation/robust_chaos_region_certification.jl
+    julia --project=. docs/validation/robust_chaos_region_certification.jl
 """
 
 using DynamicsKit
@@ -164,8 +163,8 @@ record_gate!(gates, "edge censoring reported",
     "edge_censored_regions=$(count(region -> region.boundary_edge_censored, full.regions))")
 
 # ── Section 2: physical buck-converter (Iref, R) grounding ──────────────────
-# Peak-current-mode buck converter analytic map (see `docs/systems-catalog.md`
-# for the closed-form used by `buck_converter`). Reused here at two different
+# Peak-current-mode buck converter analytic map (closed form in the
+# docstring of `buck_converter`). Reused here at two different
 # output-capacitor values: a robust design and a fragile one, both operating
 # points documented alongside the buck converter's switching guards.
 @inline function pcmc_step(Vn, In, Iref, R, b, tn; C, L, T, E)
