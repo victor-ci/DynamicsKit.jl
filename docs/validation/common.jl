@@ -13,7 +13,7 @@ cross-tool comparison pending a reference artifact that isn't available yet).
 
 Every script is self-contained and runnable from the repository root:
 
-    julia --project=. validation/<script>.jl
+    julia --project=. docs/validation/<script>.jl
 
 Exit code 0 means every required gate passed; nonzero means at least one
 required gate failed (see the printed summary for which).

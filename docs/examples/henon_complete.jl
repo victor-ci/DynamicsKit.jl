@@ -7,7 +7,7 @@ periods 1-10, overlaid into two saved figures.
 
 Run:
 
-    julia --project=. examples/henon_complete.jl
+    julia --project=. docs/examples/henon_complete.jl
 """
 
 using DynamicsKit

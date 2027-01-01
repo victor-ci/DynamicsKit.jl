@@ -71,10 +71,13 @@ Periods count crossings of the section. For ``\rho`` between 154.4 and 166 the o
 has period 4. Below that interval two mirror-image orbits coexist, and the sweep shows one or the other. Above it the
 motion is chaotic.
 
+`projection` lists the state variables that are kept at a crossing, and `template` gives the values of the others. The
+section function must accept `t` and `integrator`, but its value may depend on the state only.
+
 If an analysis fails, check these settings of [`PoincareSection`](@ref) and [`ContinuousODE`](@ref) first:
 
 - **Section.** Every orbit of interest must cross it, and at a clear angle. A plane through the middle of the attractor
-  is a good first try. The surface may depend on the state only.
+  is a good first try.
 - **Direction.** Choose `:up` or `:down`, so that one turn gives one crossing.
 - **`tspan_hint`.** Give a time a little above the longest one between two crossings, in the time unit of your
   equations. Crossings are lost if it is far too small, and sometimes also if it is far too large.
@@ -188,6 +191,8 @@ Arrays that are only read, such as `A`, are safe.
 
 The same rule applies to every function you supply: the function of a map, the Poincaré section, and the matrices and
 durations of a switching circuit.
+
+To check your equations, run an analysis once with one thread and once with several. The results should agree.
 
 ## Use with DynamicalSystems.jl
 

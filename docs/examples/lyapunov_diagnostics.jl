@@ -9,7 +9,7 @@ signature of a chaotic flow).
 
 Run:
 
-    julia --project=. examples/lyapunov_diagnostics.jl
+    julia --project=. docs/examples/lyapunov_diagnostics.jl
 """
 
 using DynamicsKit

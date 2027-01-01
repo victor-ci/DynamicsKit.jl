@@ -61,8 +61,7 @@ savefig("henon-branches.png"); nothing # hide
 ![The sweep with the period-1 and period-2 branches](henon-branches.png)
 
 The stable parts (blue) lie on the points of the sweep. The unstable parts (red) continue through the chaotic region,
-where no simulation shows them. [Reading the results](reading-results.md) explains what it means when a sweep and a
-stable branch disagree.
+where no simulation shows them. If a sweep and a stable branch disagree, see [Reading the results](reading-results.md).
 
 ## Saving
 

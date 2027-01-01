@@ -78,13 +78,14 @@ savefig("robust-chaos.png"); nothing # hide
 | Basin | Do all starting points lead to chaos at the middle of the interval? | one of them leads to a motion that is not chaotic |
 
 An interval is `:certified` if it passes all three checks and `:fragile` if it fails one. It is `:inconclusive` if a
-check could not be decided.
+check could not be decided. A certificate is numerical evidence for the sampled values. A window between two samples can
+remain undetected.
 
 The two fragile intervals fail in different ways:
 
 - **4.5 to 5.1 A:** all three checks fail, because a wide window of period 3 lies in the interval.
-- **3.7 to 4.3 A:** only the exponent fails. One of its 201 samples lies in a window that is 4 mA wide, which the
-  search for orbits missed.
+- **3.7 to 4.3 A:** only the exponent fails. One of its 201 samples lies in a window that is 4 mA wide. The atlas missed
+  this window: it samples only 80 values by default (`recon_steps`) and needs at least three of them inside a window.
 
 The interval from 3.7 to 4.3 A also contains other narrow windows, which all three checks missed. The one near 4.06 A
 even contains three of the samples, but the circuit still looked chaotic there because the transient was too short. If
@@ -121,8 +122,8 @@ for region in result.regions
 end
 ```
 
-The whole rectangle is certified, so the supply voltage may vary between 9.5 and 10.5 V as well. For more than two
-parameters, simulate circuits with random values, as described in [component tolerances](tolerances.md).
+The whole rectangle is certified, so the result also holds for the sampled supply voltages between 9.5 and 10.5 V. For
+more than two parameters, simulate circuits with random values, as described in [component tolerances](tolerances.md).
 
 ## Design a chaos source
 

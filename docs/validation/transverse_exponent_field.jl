@@ -3,8 +3,7 @@ Transverse-exponent field validation.
 
 Continuous `lyapunov_field` defaults to a flow-time-normalized variational
 transverse estimator (tangent-space/QR), replacing the two-trajectory
-estimator as the field of record (see `docs/analysis-methods.md`, "Lyapunov
-diagram", and `docs/julia-package.md`). This script checks two claims:
+estimator as the field of record. This script checks two claims:
 
   1. Analytic: `r' = alpha*(1-r^2)*r, theta' = 1` has the unit limit cycle
      with known closed-form transverse exponent `-2*alpha`. The variational
@@ -19,14 +18,11 @@ diagram", and `docs/julia-package.md`). This script checks two claims:
      most chaotic cells.
 
 This uses a small, self-computed operating-map grid (no precomputed/external
-artifacts) so it runs in a few minutes; it demonstrates the same qualitative
-behavior as the full high-resolution operating-map campaign described in
-`docs/validation.md`, at a scale suitable for routine, citable, in-repo
-reproduction rather than a multi-hour run.
+artifacts) so it runs in a few minutes.
 
 Run:
 
-    julia --project=. validation/transverse_exponent_field.jl
+    julia --project=. docs/validation/transverse_exponent_field.jl
 """
 
 using DynamicsKit

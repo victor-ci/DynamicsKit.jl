@@ -3,15 +3,14 @@ Compact scientific diagnostics suite: exercises the main analysis modes
 (period detection with a hidden window, multistability + Lyapunov
 diagnostics, continuation branch multiplier diagnostics, switching-event
 guards, and a multistability parameter map) on well-known systems, asserting
-each case's expected behavior. Runtimes are printed for information only and
-are not benchmark claims — see `bench/` for that.
+each case's expected behavior. Runtimes are printed for information only.
 
-Prints a JSON summary (via a small dependency-free encoder, so this example
+Prints a JSON summary (via a small dependency-free encoder, so this script
 does not require adding a JSON package to the project) after all cases pass.
 
 Run:
 
-    julia --project=. examples/scientific_diagnostics_suite.jl
+    julia --project=. docs/benchmarks/scientific_diagnostics_suite.jl
 """
 
 using DynamicsKit
@@ -20,7 +19,7 @@ using StaticArrays
 
 # ── Minimal dependency-free JSON encoder (this script's only use of JSON is a
 #    flat, human-readable summary printout, so a full JSON package is not
-#    warranted as a project dependency just for one example script). ──────────
+#    warranted as a project dependency just for one script). ──────────
 
 _json_escape(s::AbstractString) = replace(s, "\\" => "\\\\", "\"" => "\\\"", "\n" => "\\n")
 

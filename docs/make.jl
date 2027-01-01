@@ -16,8 +16,12 @@ makedocs(;
     pages=[
         "Home" => "index.md",
         "Start" => ["getting-started.md", "your-own-system.md", "reading-results.md"],
+        "Methods" => [
+            "sweeps.md", "lyapunov.md", "continuation.md", "atlas.md", "coexistence.md", "bifurcation-points.md",
+            "nonsmooth.md",
+        ],
         "Circuits in practice" => ["robust-chaos.md", "tolerances.md", "drift.md", "noise.md"],
-        "Performance" => "performance.md",
+        "More" => ["systems.md", "performance.md", "validation.md"],
         "Reference" => [
             "Systems and simulation" => "api/" .* ["systems.md", "sweeps.md", "lyapunov.md", "coexistence.md"],
             "Periodic orbits and bifurcations" => "api/" .* [

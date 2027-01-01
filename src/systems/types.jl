@@ -88,7 +88,8 @@ end
 A map `x_{n+1} = f(x_n, p)`.
 
 # Fields
-- `f`: function `(x::SVector, p) -> SVector`.
+- `f`: function `(x::SVector, p) -> SVector`. As for [`ContinuousODE`](@ref), it must not change memory that several
+  threads share.
 - `dim`: number of state variables.
 - `param_names`: names of the parameters, in the order of the parameter vector `p`.
 - `name`: label used in results and plots.

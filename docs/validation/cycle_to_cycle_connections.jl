@@ -2,9 +2,8 @@
 Cycle-to-cycle connecting-orbit validation.
 
 `cycle_connection_seed`/`cycle_connection_continuation` continue a connecting
-orbit between two saddle limit cycles as a projection boundary-value problem
-(see `docs/analysis-methods.md`, "Automatic continuation atlas" and
-`docs/julia-package.md`'s cycle-connection section). This script checks:
+orbit between two saddle limit cycles as a projection boundary-value problem.
+This script checks:
 
   1. Analytic: a rotating Nagumo front lifts the exact transverse
      heteroclinic `s(t) = 1/(1+exp(t/sqrt(2)))` to a connecting orbit between
@@ -23,7 +22,7 @@ orbit between two saddle limit cycles as a projection boundary-value problem
 
 Run:
 
-    julia --project=. validation/cycle_to_cycle_connections.jl
+    julia --project=. docs/validation/cycle_to_cycle_connections.jl
 """
 
 using DynamicsKit

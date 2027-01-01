@@ -40,7 +40,7 @@ would not return by itself, or would return shifted by one or more cycles.
 | `regime` | Meaning |
 | :--- | :--- |
 | `:periodic` | the circuit never left its orbit |
-| `:intermittent` | it left the orbit at least once, but spent more than half of the cycles on it |
+| `:intermittent` | the noise drove it off the orbit at least once, but it spent more than half of the cycles on the orbit |
 | `:chaotic` | the exponent is positive, and the circuit has no orbit to stay on or was mostly away from it |
 | `:irregular` | the circuit does not stay on an orbit, but the exponent is negative, so the motion is not chaotic |
 | `:undetermined` | the sign of the exponent is not certain; simulate more `cycles` |
@@ -81,13 +81,14 @@ limit = acceptable_noise(levels, 1_000)
 println("acceptable for 1000 cycles: ", 100 * only(limit.noise).amplitude, " % jitter")
 ```
 
-Longer operation needs a longer simulation, about `60 N` cycles at each level for a limit that holds for `N` cycles.
-The script [`cycle_noise.jl`](https://github.com/victor-ci/DynamicsKit.jl/blob/main/docs/examples/cycle_noise.jl) does
-this for 100,000 cycles, once for clock jitter and once for noise on the current reference:
+Longer operation needs a longer simulation, about `60 N` cycles at each level for a limit that holds for `N` cycles. The
+figure compares clock jitter with noise on the current reference for 100,000 cycles. It was drawn by the script
+[`cycle_noise.jl`](https://github.com/victor-ci/DynamicsKit.jl/blob/main/docs/examples/cycle_noise.jl):
 
 ![Average number of cycles between escapes for clock jitter and reference noise](assets/cycle-noise.png)
 
-The converter is about eight times more sensitive to noise on the current reference than to clock jitter.
+Compared in per cent of the nominal value, the converter is about eight times more sensitive to noise on the current
+reference than to clock jitter.
 
 ## Spread-spectrum clocks
 
@@ -101,7 +102,7 @@ result = noise_regime(converter, operating_point(2.9), clock; initial_point=star
 println(result.regime, ", exponent ", round(result.exponent; digits=2), " per cycle")
 ```
 
-The converter stays chaotic with this clock.
+The converter is as chaotic with this clock as without it.
 
 ## Noise in a circuit equation
 
@@ -115,11 +116,12 @@ A narrow window is lost at a much lower noise level than a wide one. In the narr
 about once in 100 cycles when the noise is 30 times that of the amplifier. In the wide period-4 window this takes 1500
 times the noise of the amplifier.
 
-At 10 times the noise of the amplifier no escape occurred in 4000 cycles, even in the narrow window. The amplifier
-alone is therefore unlikely to drive the circuit out of either window.
+At 10 times the noise of the amplifier no escape occurred in 4000 cycles, even in the narrow window. For longer
+operation, simulate more cycles, as described in [How much noise is acceptable](#How-much-noise-is-acceptable).
 
-The script [`circuit_noise.jl`](https://github.com/victor-ci/DynamicsKit.jl/blob/main/docs/examples/circuit_noise.jl)
-also shows how the noise density of a datasheet is converted to the units of the equations.
+The figure above was drawn by the script
+[`circuit_noise.jl`](https://github.com/victor-ci/DynamicsKit.jl/blob/main/docs/examples/circuit_noise.jl), where the
+noise density of a datasheet is also converted to the units of the equations.
 
 Choose a Poincaré section that the orbit crosses at a clear angle in every turn, and set its direction to `:up` or
 `:down`. Otherwise the noise itself adds or removes crossings.
@@ -128,8 +130,8 @@ Choose a Poincaré section that the orbit crosses at a clear angle in every turn
 
 - **`kind` of jitter.** The default, `:independent`, describes a free-running oscillator, whose timing errors add up
   from cycle to cycle. If your clock is locked to a stable reference, use `:edge`.
-- **`bandwidth`** of [`CircuitNoise`](@ref). About ten times the oscillation frequency is usually enough, which you
-  can check by doubling it.
+- **`bandwidth`** of [`CircuitNoise`](@ref). About ten times the oscillation frequency is usually enough. To check,
+  double the bandwidth and compare the results.
 
 Supply ripple and interference are often stronger than the noise of the parts. They are not random, so `CircuitNoise`
 describes them only roughly.
