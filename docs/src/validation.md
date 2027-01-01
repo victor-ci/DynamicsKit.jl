@@ -1,8 +1,8 @@
 # Validation
 
 The test suite compares the results with exact solutions and with DynamicalSystems.jl. It runs for every change of the
-code, on the oldest supported and the newest version of Julia. The comparisons with MatContM, with published converters
-and between a graphics card and the processor were made separately.
+code, on the oldest supported and the newest version of Julia. The comparisons with MatContM and between a graphics card
+and the processor were made separately.
 
 ## Exact solutions
 
@@ -11,6 +11,7 @@ and between a graphics card and the processor were made separately.
 | Bifurcation points | fold and period doubling of the Hénon map, known as formulas |
 | Lyapunov exponents | logistic map at ``r = 4`` (``\ln 2``), Arnold's cat map, sum of the exponents of the Hénon, Ikeda and Lorenz systems |
 | Periodic orbits of differential equations | an oscillator with known period, amplitude and multipliers |
+| Chaotic regions of two parameters | a chaotic map with a periodic strip of known width |
 | Reachability of branches | a map with two symmetric fixed points, each reached from exactly half of the starting points |
 | Border collisions | the four cases of [Simpson (2016)](https://doi.org/10.1137/15M1006982) with known outcome |
 | Grazing and sliding | oscillators for which the time of contact is known |
@@ -45,6 +46,5 @@ The tests check the numerical methods. To find out whether the equations describ
 measurement. [`assimilate_mode_sequence`](@ref) and [`hardware_acceptance_test`](@ref) do this for a measured sequence
 of regimes.
 
-Larger examples are checked by the scripts in
-[`docs/validation`](https://github.com/victor-ci/DynamicsKit.jl/tree/main/docs/validation). The checks that you should
-make yourself are listed in [Reading the results](reading-results.md#Before-you-rely-on-a-result).
+The checks that you should make yourself are listed in [Reading the
+results](reading-results.md#Before-you-rely-on-a-result).

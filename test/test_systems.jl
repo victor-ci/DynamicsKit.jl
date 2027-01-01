@@ -22,6 +22,10 @@
         x1 = sys.f(x0, [1.4, 0.3])
         @test length(x1) == 2
         @test all(isfinite.(x1))
+
+        for (a, period) in (0.3 => 1, 0.8 => 2, 1.0 => 4, 1.25 => 7)
+            @test detect_discrete_map_period(sys, [a, 0.3], SVector(0.1, 0.1), 800, 12, 1e-6, Inf).period == period
+        end
     end
 
     @testset "Vilnius oscillator" begin

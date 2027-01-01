@@ -299,6 +299,19 @@
         @test any(isfinite(λ) for λ in r_gpu.exponents)
     end
 
+    @testset "Vilnius oscillator: the exponent is negative exactly where the motion is periodic" begin
+        sys = vilnius_oscillator()
+        for method in (:variational, :two_trajectory)
+            plane = BifurcationMapConfig(
+                a_min=0.1, a_max=0.58, a_steps=3, b_min=0.1, b_max=0.25, b_steps=1, a_index=1, b_index=3,
+                base_params=[0.2, 30.0, 0.2], max_period=16, precision=1e-4, iterations=600,
+                lyapunov_iterations=60, lyapunov_transient=60, lyapunov_method=method)
+            periodic = bifurcation_map(sys, plane).periodicity .> 0
+            @test count(periodic) == 5
+            @test periodic == (lyapunov_field(sys, plane).exponents .< 0)
+        end
+    end
+
     @testset "Cache hook semantics for variational CPU field" begin
         sys = rossler_oscillator()
         cfg = BifurcationMapConfig(

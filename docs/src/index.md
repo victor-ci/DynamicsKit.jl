@@ -69,15 +69,12 @@ Longer studies are available as scripts in
 
 | Script | Study |
 | :--- | :--- |
-| `atlas_continuation.jl` | periodic orbits of a boost converter between 1 and 3 A |
 | `boost_converter_overview.jl` | orbits, Lyapunov exponent and two-parameter map of a boost converter (figure of the README) |
-| `colpitts_map_and_phase_portrait.jl` | two-parameter map and phase portrait of a Colpitts oscillator |
-| `vilnius_oscillator_reference_figures.jl` | published bifurcation diagrams of the Vilnius oscillator |
+| `vilnius_oscillator.jl` | published bifurcation diagram of the Vilnius oscillator |
+| `colpitts_oscillator.jl` | two-parameter map and phase portrait of a Colpitts oscillator |
 | `component_drift.jl` | oscillator between 0 and 60 °C, converter with an ageing capacitor |
 | `cycle_noise.jl` | boost converter with clock jitter and a noisy reference |
 | `circuit_noise.jl` | Vilnius oscillator with amplifier noise |
-| `henon_complete.jl` | Hénon map from the sweep to the periodic orbits |
-| `lyapunov_diagnostics.jl` | Lyapunov exponents of a map and of a differential equation |
 
 ## Citing
 

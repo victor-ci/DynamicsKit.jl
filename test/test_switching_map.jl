@@ -639,6 +639,22 @@ using StaticArrays
         end
     end
 
+    @testset "Cuk and SEPIC lose period 1 in a period doubling at the published reference currents" begin
+        # Cuk: https://doi.org/10.5120/8735-2810, SEPIC: https://doi.org/10.1109/ICIT.2002.1189317
+        for (sys, published, Vin, start) in (
+            (cuk_converter(), 4.0, 20.0, SVector(18.0, 1.8, 33.0, 2.2)),
+            (sepic_converter(), 5.25, 24.0, SVector(24.0, 3.0, 0.0, 3.0)),
+        )
+            below, above = [published - 0.05, Vin, 10.0], [published + 0.05, Vin, 10.0]
+            period(params) = detect_discrete_map_period(sys, params, start, 20_000, 4, 1e-6, Inf).period
+            @test period(below) == 1
+            @test period(above) != 1
+            orbit = foldl((x, _) -> sys.f(x, below), 1:20_000; init=start)
+            multipliers = eigvals(Matrix(ForwardDiff.jacobian(x -> sys.f(x, below), orbit)))
+            @test minimum(real, multipliers) ≈ -1 atol=0.02
+        end
+    end
+
     @testset "switching_map forwards switching events" begin
         desc = buck_converter_description()
         sys  = switching_map(desc)

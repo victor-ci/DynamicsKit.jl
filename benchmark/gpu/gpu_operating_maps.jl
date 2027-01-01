@@ -1,3 +1,12 @@
+"""
+Two-parameter maps, basins of attraction and a Lyapunov field on an NVIDIA GPU and on the CPU. The run ends
+with an error if the results of the two differ. The settings are listed in `benchmark/README.md`.
+
+Run:
+
+    julia --threads 4 --project=benchmark/gpu benchmark/gpu/gpu_operating_maps.jl
+"""
+
 using CUDA
 using Dates
 using DynamicsKit
