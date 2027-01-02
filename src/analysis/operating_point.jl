@@ -192,22 +192,29 @@ _is_stable_equilibrium(::DiscreteMap, params, point, config) = false
 # A decaying oscillation keeps crossing the section and closes like a period-one orbit. An equilibrium
 # farther from `point` than the closure tolerance does not count, because a stable cycle may surround it.
 function _is_stable_equilibrium(sys::ContinuousODE, params, point, config)
+    scale = _state_scale(_lift_section_state(sys.section, point, sys.dim))
+    equilibrium = _nearby_equilibrium(sys, params, point, config.precision * scale)
+    return !isnothing(equilibrium) && all(value -> real(value) < 0, eigvals(equilibrium.jacobian))
+end
+
+# The offset of `point` from an equilibrium within `tolerance` and the Jacobian there, or `nothing`.
+function _nearby_equilibrium(sys::ContinuousODE, params, point, tolerance::Float64)
     state = _lift_section_state(sys.section, point, sys.dim)
-    _is_driven(sys, params, state) && return false
+    _is_driven(sys, params, state) && return nothing
     field(u) = _ode_rhs_vector(sys, u, params, 0.0)
-    scale = _state_scale(state)
     equilibrium = state
     for _ in 1:_MAX_REFINEMENT_STEPS
         jacobian = _fd_jacobian(field, equilibrium)
-        all(isfinite, jacobian) || return false
+        all(isfinite, jacobian) || return nothing
         factors = lu(jacobian; check=false)
-        issuccess(factors) || return false
+        issuccess(factors) || return nothing
         step = factors \ field(equilibrium)
         equilibrium = equilibrium .- step
-        norm(equilibrium .- state) <= config.precision * scale || return false
-        norm(step) <= 1e-9 * scale && return all(value -> real(value) < 0, eigvals(jacobian))
+        offset = state .- equilibrium
+        norm(offset) <= tolerance || return nothing
+        norm(step) <= 1e-3 * tolerance && return (; offset, jacobian)
     end
-    return false
+    return nothing
 end
 
 # Returns the result and whether it is final. A result that is not final calls for the second run.

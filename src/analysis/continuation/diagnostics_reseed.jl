@@ -199,7 +199,8 @@ end
 function _run_continuation_direction(prob, config::ContinuationConfig;
                                      p_min::Float64,
                                      p_max::Float64,
-                                     ds::Float64)
+                                     ds::Float64,
+                                     shortest_rejected::Float64=_SHORTEST_REJECTED_AT_CORNERS)
     newton_opts = NewtonPar(
         tol = config.newton_tol,
         max_iterations = config.newton_max_iter
@@ -221,7 +222,37 @@ function _run_continuation_direction(prob, config::ContinuationConfig;
         save_sol_every_step = config.save_sol_every_step
     )
 
-    continuation(prob, PALC(bls=_SingularSafeBorderedSolver()), cont_opts; normC=norminf, verbosity=0)
+    # Very short steps are always accepted. A rejection at `dsmin` ends the run, and the error of Newton's method can
+    # look like a bend.
+    shortest = max(shortest_rejected * config.dsmax, 1.01 * config.dsmin, 100 * config.newton_tol)
+    continuation(prob, PALC(bls=_SingularSafeBorderedSolver()), cont_opts; normC=norminf, verbosity=0,
+                 callback_newton=_RejectBentSteps(shortest))
+end
+
+# A step that ends much farther away than predicted has passed a bend or reached another part of the curve. It is
+# repeated with half the length, down to the length `shortest`. The values were found by trial.
+const _LONGEST_REGULAR_STEP = 1.2
+# In multiples of `dsmax`. A tight bend needs short steps, but at a corner Newton's method can fail with them.
+const _SHORTEST_REJECTED_AT_BENDS = 0.01
+const _SHORTEST_REJECTED_AT_CORNERS = 0.2
+
+mutable struct _RejectBentSteps
+    shortest::Float64
+    start::Vector{Float64}
+    predicted::Float64
+end
+_RejectBentSteps(shortest) = _RejectBentSteps(shortest, Float64[], 0.0)
+
+function (check::_RejectBentSteps)(state; fromNewton, kwargs...)
+    fromNewton && return true
+    point = [state.x; state.p]
+    if state.step == 0 && hasproperty(state, :z0)
+        check.start = [state.z0.u; state.z0.p]
+        check.predicted = _arclength(point .- check.start)
+    end
+    state.residual < state.contparams.newton_options.tol || return true
+    return check.predicted <= check.shortest ||
+           _arclength(point .- check.start) <= _LONGEST_REGULAR_STEP * check.predicted
 end
 
 # Takes a least-squares step if the matrix is singular. The exception would end the run and lose all its points.
@@ -261,11 +292,10 @@ end
 _warn_lost_direction(messages) =
     @warn "The branch has no points on one side of its start. " * join(messages, "; ")
 
-# The norm of BifurcationKit, in which a regular step is about as long as its `ds`.
-function _step_length(a, b)
-    n = max(1, length(_branch_point_state(b)))
-    return sqrt((_branch_point_distance(a, b)^2 / n + (b.param - a.param)^2) / 2)
-end
+# The norm of BifurcationKit, in which a regular step is about as long as its `ds`. The parameter is the last entry.
+_arclength(change) = sqrt((sum(abs2, change[1:(end - 1)]) / max(1, length(change) - 1) + change[end]^2) / 2)
+
+_step_length(a, b) = _arclength([_branch_point_state(b) .- _branch_point_state(a); b.param - a.param])
 
 # A much longer step has either passed a sharp bend or reached another orbit. Smaller steps lead to the same point only
 # at a bend.
@@ -304,9 +334,10 @@ function _run_continuation_direction_safe(prob_builder::Function, config::Contin
                                           ds::Float64,
                                           check::Function=identity,
                                           on_error::Union{Nothing, Function}=nothing,
-                                          context::AbstractString="Continuation direction failed")
+                                          context::AbstractString="Continuation direction failed",
+                                          options...)
     try
-        return check(_run_continuation_direction(prob_builder(), config; p_min=p_min, p_max=p_max, ds=ds))
+        return check(_run_continuation_direction(prob_builder(), config; p_min, p_max, ds, options...))
     catch err
         err isa InterruptException && rethrow()
         _report_continuation_error(on_error, context, err)
@@ -411,7 +442,8 @@ function _run_continuation_direction_with_reseed(prob_from_seed::Function,
                                                  ds::Float64,
                                                  check::Function=identity,
                                                  on_error::Union{Nothing, Function}=nothing,
-                                                 context::AbstractString="Continuation direction failed")
+                                                 context::AbstractString="Continuation direction failed",
+                                                 options...)
     direction = ds >= 0 ? 1.0 : -1.0
     prange = p_max - p_min
     step = direction * min(abs(ds), 0.1 * prange)
@@ -419,7 +451,7 @@ function _run_continuation_direction_with_reseed(prob_from_seed::Function,
 
     result = _run_continuation_direction_safe(
         () -> prob_from_seed(collect(Float64, x0), p0), config;
-        p_min=p_min, p_max=p_max, ds=ds, check=check, on_error=on_error, context=context)
+        p_min=p_min, p_max=p_max, ds=ds, check=check, on_error=on_error, context=context, options...)
 
     isnothing(result) && return nothing, ReseedDiagnostics(0, Float64[], :initial_failure)
 
@@ -480,7 +512,7 @@ function _run_continuation_direction_with_reseed(prob_from_seed::Function,
         seg = _run_continuation_direction_safe(
             () -> prob_from_seed(new_seed, p_query), config;
             p_min=p_min, p_max=p_max, ds=ds, check=check, on_error=on_error,
-            context="Re-seeded continuation failed near parameter $(round(p_query, sigdigits=6))")
+            context="Re-seeded continuation failed near parameter $(round(p_query, sigdigits=6))", options...)
 
         if isnothing(seg)
             reason = :resume_failed; break
@@ -517,13 +549,15 @@ function _recorded_length(result)
 end
 
 # `passes` lists settings and problems from coarse to accurate. A direction that stops early in one is repeated with
-# the next, and the longest result is kept.
+# the next, and the longest result is kept. Only the first pass shortens the
+# steps enough for tight bends, so a single entry is used twice.
 function _complete_continuous_branch(passes::Vector, p0::Float64, x0::AbstractVector;
                                      on_error::Union{Nothing, Function}=nothing,
                                      reseed_cfg::ReseedConfig=ReseedConfig(),
                                      reseed_skeleton::Union{Nothing, Function}=nothing,
                                      on_reseed::Union{Nothing, Function}=nothing)
     config = first(last(passes))
+    length(passes) == 1 && (passes = repeat(passes, 2))
     messages = String[]
     messages_lock = ReentrantLock()
     use_reseed = reseed_cfg.enabled && !isnothing(reseed_skeleton)
@@ -532,16 +566,16 @@ function _complete_continuous_branch(passes::Vector, p0::Float64, x0::AbstractVe
     run_backward = p0 > config.p_min + margin
     run_forward = p0 < config.p_max - margin
 
-    run_pass = function (pass_config, prob_from_seed, p_lo, p_hi, dsdir, ctx, report)
+    run_pass = function (pass_config, prob_from_seed, shortest_rejected, p_lo, p_hi, dsdir, ctx, report)
         check = result -> _without_jumps(result, prob_from_seed, pass_config)
         if use_reseed
             return _run_continuation_direction_with_reseed(
                 prob_from_seed, reseed_skeleton, pass_config, reseed_cfg, x0, p0;
-                p_min=p_lo, p_max=p_hi, ds=dsdir, check=check, on_error=report, context=ctx)
+                p_min=p_lo, p_max=p_hi, ds=dsdir, check=check, on_error=report, context=ctx, shortest_rejected)
         end
         res = _run_continuation_direction_safe(
             () -> prob_from_seed(x0, p0), pass_config; p_min=p_lo, p_max=p_hi, ds=dsdir,
-            check=check, on_error=report, context=ctx)
+            check=check, on_error=report, context=ctx, shortest_rejected)
         return res, nothing
     end
 
@@ -552,7 +586,8 @@ function _complete_continuous_branch(passes::Vector, p0::Float64, x0::AbstractVe
                 lock(() -> push!(messages, message), messages_lock)
                 isnothing(on_error) || on_error(message)
             end
-            res, diag = run_pass(pass_config, prob_from_seed, p_lo, p_hi, dsdir, ctx, report)
+            shortest_rejected = i == 1 ? _SHORTEST_REJECTED_AT_BENDS : _SHORTEST_REJECTED_AT_CORNERS
+            res, diag = run_pass(pass_config, prob_from_seed, shortest_rejected, p_lo, p_hi, dsdir, ctx, report)
             if _recorded_length(res) >= _recorded_length(kept)
                 kept, kept_diag = res, diag
             end

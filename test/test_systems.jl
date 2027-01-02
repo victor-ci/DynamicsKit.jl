@@ -228,6 +228,17 @@
             @test isapprox(du[3], (5.0 - u[1] - u[2] - 33.0 * u[3]) / 80e-6; rtol=1e-12)
         end
 
+        @testset "tspan_hint has the order of a few returns" begin
+            for sys in (colpitts_simple_oscillator(), colpitts_exponential_oscillator(),
+                        colpitts_dynamic_beta_oscillator())
+                crossings = 50
+                run = DynamicsKit._collect_poincare_points(sys, sys.default_params; crossings,
+                                                           return_diagnostics=true)
+                mean_return = run.diagnostics["finalTime"] / crossings
+                @test mean_return < sys.tspan_hint < 50 * mean_return
+            end
+        end
+
         @testset "The equations can be differentiated automatically" begin
             u = [0.2, -0.7, 0.005]
             systems = (colpitts_simple_oscillator(), colpitts_exponential_oscillator(),

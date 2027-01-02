@@ -39,7 +39,7 @@ end
 
 """
     colpitts_simple_oscillator(; C1=40e-9, C2=40e-9, beta=265.0, R1=425.0, RL=33.0, V1=5.0, V2=5.0, L1=80e-6,
-                               RON=400.0, VTH=0.75, V3=0.0, tspan_hint=0.02) -> ContinuousODE
+                               RON=400.0, VTH=0.75, V3=0.0, tspan_hint=1e-4) -> ContinuousODE
 
 Create a Colpitts oscillator with a piecewise-linear transistor model.
 
@@ -70,7 +70,7 @@ function colpitts_simple_oscillator(;
     RON::Float64 = 400.0,
     VTH::Float64 = 0.75,
     V3::Float64 = 0.0,
-    tspan_hint::Float64 = 0.02
+    tspan_hint::Float64 = 1e-4
 )
     f! = function(du, u, p, t)
         C1p = p[1]
@@ -126,7 +126,7 @@ function colpitts_exponential_oscillator(;
     IS::Float64 = 1e-15,
     VT::Float64 = 26e-3,
     V3::Float64 = 0.0,
-    tspan_hint::Float64 = 0.02
+    tspan_hint::Float64 = 1e-4
 )
     f! = function(du, u, p, t)
         C1p = p[1]
@@ -187,7 +187,7 @@ function colpitts_dynamic_beta_oscillator(;
     beta_b::Float64 = 0.00025,
     beta_c::Float64 = 0.0034,
     beta_floor::Float64 = 1e-3,
-    tspan_hint::Float64 = 0.02
+    tspan_hint::Float64 = 1e-4
 )
     f! = function(du, u, p, t)
         C1p = p[1]
