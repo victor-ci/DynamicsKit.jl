@@ -111,6 +111,30 @@ end
         @test seed.stable
     end
 
+    @testset "An equilibrium on the section is not listed as an orbit" begin
+        orbit = only(find_periodic_skeleton(vilnius_oscillator(), [1], 0.3; params=[0.3, 30.0, 0.2]))
+        @test orbit.point ≈ [-46.97, 22.73] atol=0.01
+
+        # At small parameters, the cycle and the equilibrium at the origin are close and less accurate.
+        for p in (1e-5, 1e-4, 1e-2)
+            orbit = only(find_periodic_skeleton(radial_oscillator(), [1], p; search_min=[-2sqrt(p)],
+                                                search_max=[2sqrt(p)]))
+            @test orbit.point ≈ [-sqrt(p)] rtol=0.01
+        end
+
+        # A small cycle is listed if the third state decays very slowly.
+        sys = ContinuousODE((du, u, p, t) -> begin
+            radial = p[1] - 1e5 * (u[1]^2 + u[2]^2)
+            du[1] = u[2] + u[1] * radial
+            du[2] = -u[1] + u[2] * radial
+            du[3] = -1e-6 * u[3]
+            nothing
+        end, 3, PoincareSection((u, t, i) -> u[2]; direction=:up, projection=[1, 3], template=zeros(3)), [:p],
+                            "Slow state"; tspan_hint=7.0)
+        orbits = find_periodic_skeleton(sys, [1], 0.1; search_min=[-2e-3, 0.0], search_max=[-5e-4, 1e-9])
+        @test any(orbit -> isapprox(orbit.point, [-1e-3, 0.0]; atol=1e-5), orbits)
+    end
+
     @testset "Orbits of a piecewise-linear flow are found and listed once" begin
         sys = colpitts_simple_oscillator(tspan_hint=2e-5)
         for (capacitance, value, index) in ((1e-8, 265.0, 3), (20e-9, 5.0, 4))

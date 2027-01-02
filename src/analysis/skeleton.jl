@@ -266,6 +266,7 @@ function find_periodic_skeleton(sys::ContinuousODE, periods::AbstractVector{Int}
             all(isfinite, jacobian) || continue
             multipliers = eigvals(jacobian)
             _is_new_orbit(map_step, point, period, multipliers, found_points, found_periods, tol) || continue
+            _is_equilibrium(sys, base_params, point, tol) && continue
             stable = all(abs.(multipliers) .< 1.0)
 
             push!(results, (period=period, point=point, multipliers=multipliers, stable=stable))
@@ -465,6 +466,18 @@ function _is_new_orbit(map_step, point, period, multipliers, found_points, found
     limit = max(100 * residual, min(100 * residual / gap, 5 * cbrt(residual), 0.05 * norm(point)))
     return _is_true_period(map_step, point, period, limit) &&
            _is_different_regime(map_step, point, found_points, found_periods, limit)
+end
+
+# Close to an equilibrium, every point returns to itself within the tolerance and looks like a period-1 orbit. The
+# multipliers of the map are not accurate there, so the change over one turn is found from the linearised flow.
+function _is_equilibrium(sys::ContinuousODE, params, point, tol)
+    residual = _newton_convergence_threshold(point, tol)
+    equilibrium = _nearby_equilibrium(sys, params, point, 5 * cbrt(residual))
+    isnothing(equilibrium) && return false
+    (; offset, jacobian) = equilibrium
+    frequency = maximum(abs ∘ imag, eigvals(jacobian))
+    change = iszero(frequency) ? offset : exp(2π / frequency * jacobian) * offset .- offset
+    return norm(change) <= 2 * residual
 end
 
 function _is_unique(point, found_points, tol)

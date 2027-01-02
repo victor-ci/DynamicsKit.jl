@@ -937,13 +937,11 @@
             signature_state_tol=0.2
         )
 
-        @test length(results) >= 2
-        @test all(r.period == 1 for r in results)
-        @test all(length(r.branch) > 5 for r in results)
-
-        branch_signatures = [[getproperty(pt, :x1) for pt in r.branch.branch] for r in results]
-        @test any(all(abs.(sig) .< 1e-6) for sig in branch_signatures)
-        @test any(all(sig .< -0.2) for sig in branch_signatures)
+        # The searches at all three values lead to the same branch. The equilibrium at the origin is left out.
+        result = only(results)
+        @test result.period == 1
+        @test length(result.branch) > 5
+        @test all(pt -> isapprox(pt.x1, -sqrt(pt.param); atol=1e-6), branch_points(result))
 
         reuse_results = continuation_branches(
             sys,
@@ -958,8 +956,7 @@
             signature_state_tol=0.2
         )
 
-        @test length(reuse_results) >= 2
-        @test all(r.period == 1 for r in reuse_results)
+        @test only(reuse_results).period == 1
 
         branch_signature(result) = (
             result.period,
@@ -1418,6 +1415,9 @@
             @test extrema(pt.param for pt in points) == (0.0, 1.0)
             @test all(pt -> isapprox(pt.x2, 10 * max(pt.param - 0.5, 0.0); atol=1e-8), points)
         end
+        points = branch_points(continuation_branch(sys, ContinuationConfig(config; ds=0.02, dsmin=0.02);
+                                                   initial_point=[1.0, 0.0], params=[0.107]))
+        @test maximum(pt.param for pt in points) == 1.0
 
         # The cycle satisfies p = 0.5 + 10x / 3 for x < 0 and p = 0.5 - x / 10 for x > 0, so the branch turns back.
         sys = bent((x, p) -> 0.1 * (p - 0.5 - (x < 0 ? 10x / 3 : -x / 10)))
@@ -1425,6 +1425,14 @@
             points = branch_points(continuation_branch(sys, config; initial_point=[1.0, 0.3 * (p0 - 0.5)], params=[p0]))
             @test maximum(pt.x2 for pt in points) > 3
         end
+    end
+
+    @testset "A branch does not jump to another part of the curve that is close" begin
+        config = ContinuationConfig(p_min=0.05, p_max=0.41, dsmax=0.1, max_steps=100)
+        points = branch_points(continuation_branch(vilnius_oscillator(), config, 2; initial_point=[-53.6, 0.0, 22.73],
+                                                   params=[0.4011, 30.0, 0.2]))
+        @test 0.1286 < minimum(pt.param for pt in points) < 0.3
+        @test all(hypot(b.param - a.param, b.x1 - a.x1, b.x2 - a.x2) < 0.5 for (a, b) in zip(points, points[2:end]))
     end
 
     @testset "A period-2 branch started next to its period doubling stays on it" begin
